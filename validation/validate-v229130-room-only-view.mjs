@@ -196,7 +196,7 @@ async function roomViewJar(fx, { user = U_ALIAS, room = ROOM, path = "/my" } = {
   if (!jar.scope()) throw new Error(`no room view session: ${opened.status} ${opened.location} ${lastRoomOpen()}`);
   return jar;
 }
-const coreSnapshot = (fx) => JSON.stringify(["transactions", "households", "household_members", "users", "budgets", "accountbook_user_identities", "accountbook_user_security"].map((table) => fx.db[table] || []));
+const coreSnapshot = (fx) => JSON.stringify(["transactions", "households", "household_members", "users", "accountbook_budgets", "accountbook_user_identities", "accountbook_user_security"].map((table) => fx.db[table] || []));
 // 설정 표까지 넣은 모습(독립 검토 1 P2). 방 열기 진단 기록(누를 때마다 시각이 바뀐다)만 뺀다.
 const settingsSnapshot = (fx) => JSON.stringify((fx.db.accountbook_settings || []).filter((row) => !String(row.key).startsWith("kakao_room_open_probe_v229105:")).map((row) => [row.key, row.value]).sort());
 const hasAny = (text, words) => words.filter((word) => String(text).includes(word));

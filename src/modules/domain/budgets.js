@@ -813,7 +813,7 @@ function kakaoWeekRangeTextV229163(start = "", endExclusive = "") {
 // V22.9.182: 앞 달 예산 복사(my/groups-budget-bulk.js handleMyBudgetCopyV229182)의 결과는 달 이름으로 말한다(month = 보고 있는 달 — ‘지난달’ 이라 하면 12월에 1월 화면을 열었을 때
 // 11월인지 12월인지 헷갈린다). 답 없이 끊긴 때(unknown)만 넣었는지 모르고, 나머지 오류는 넣지 않은 것이 분명하다.
 // V22.9.183: 매달 같은 예산(my/monthly-budget-v229183.js handleMyMonthlyBudgetV229183)의 결과. next = 화면이 방금 읽은 다음에 넣는 달과 때({ month, when }) — 없으면(못 읽음·그사이 꺼짐) 때를 말하지 않는다.
-// target = 켤 때 바로 넣는 달(오늘의 넣을 달). 없으면 ‘다음 달’ 이라 한다.
+// target = 켜거나 바꾸면서 바로 넣은 달(결과 주소의 put). 없거나 달 꼴이 아니면 ‘다음 달’ 이라 한다.
 function budgetPlanMessage(code = "", { month = "", next = null, target = "" } = {}) {
   const text = String(code || "");
   if (/^고정항목 \d{1,6}건 기록(?: · \d{1,6}건은 지출자가 활성 참여자가 아니어서 건너뜀)?$/.test(text)) return escapeHtml(text);

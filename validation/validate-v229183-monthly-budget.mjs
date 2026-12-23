@@ -33,14 +33,14 @@ check(() => {
   assert(!wrong.length && day > "2028-12-29", wrong.slice(0, 5).join(" "));
 }, "1 2년 동안 어느 날이든 넣는 달이 그 달의 시작일과 맞는다(윤년 포함)");
 for (const [label, value] of [["JSON 아님", "{"], ["판이 다름", JSON.stringify({ version: 2, rows: [["식비", 1]] })], ["줄 목록이 없음", JSON.stringify({ version: 1 })], ["줄 꼴이 다름", JSON.stringify({ version: 1, rows: [{ category: "식비", amount: 1 }] })],
-  ["빈 이름", planText([["  ", 1]])], ["이름이 글자가 아님", planText([[7, 1]])], ["0원", planText([["식비", 0]])], ["음수", planText([["식비", -5]])], ["소수", planText([["식비", 0.5]])], ["글자 금액", planText([["식비", "500"]])], ["20억 초과", planText([["식비", 2000000001]])],
+  ["빈 이름", planText([["  ", 1]])], ["이름이 글자가 아님", planText([[7, 1]])], ["저장소가 담지 못하는 NUL 글자", planText([["가\u0000나", 1]])], ["짝 없는 유니코드 앞 반쪽", planText([["가\ud83d", 1]])], ["짝 없는 유니코드 뒤 반쪽", planText([["\udc36가", 1]])], ["0원", planText([["식비", 0]])], ["음수", planText([["식비", -5]])], ["소수", planText([["식비", 0.5]])], ["글자 금액", planText([["식비", "500"]])], ["20억 초과", planText([["식비", 2000000001]])],
   ["같은 이름 두 줄", planText([["식비", 1], ["식비", 2]])], ["101줄", planText(Array.from({ length: 101 }, (_, i) => [`분류${i}`, 1]))]]) same(monthly.parseMonthlyBudgetV229183(value), { broken: true, from: "", rows: [] }, `1 저장된 값(${label})은 쓰지 않는다`);
 same([undefined, null, ""].map((value) => monthly.parseMonthlyBudgetV229183(value)), [null, null, null], "1 저장된 값이 없으면 없는 것이다");
-same(monthly.parseMonthlyBudgetV229183(planText([["식비", 2000000000], ["__income:급여", 1]])), { broken: false, from: "2026-12", rows: [{ category: "식비", amount: 2000000000 }, { category: "__income:급여", amount: 1 }] }, "1 저장된 값을 그대로 푼다");
+same(monthly.parseMonthlyBudgetV229183(planText([["식비", 2000000000], ["__income:급여", 1], ["🐶 간식", 2]])), { broken: false, from: "2026-12", rows: [{ category: "식비", amount: 2000000000 }, { category: "__income:급여", amount: 1 }, { category: "🐶 간식", amount: 2 }] }, "1 저장된 값을 그대로 푼다(그림 글자가 든 이름도)");
 check(() => assert(monthly.parseMonthlyBudgetV229183(planText(Array.from({ length: 100 }, (_, i) => [`분류${i}`, 1]))).rows.length === 100, "100줄을 못 읽는다"), "1 100줄까지 푼다");
 for (const [due, now, month, when] of [
   ["2026-12-29", "2026-12-24 12:00", "2027-01", "12월 29일 아침"], ["2026-12-29", "2026-12-28 09:29", "2027-01", "12월 29일 아침"], ["2026-12-29", "2026-12-28 09:30", "2027-01", "내일 아침"],
-  ["2026-12-29", "2026-12-29 00:05", "2027-01", "오늘 아침"], ["2026-12-29", "2026-12-29 09:29", "2027-01", "오늘 아침"], ["2026-12-29", "2026-12-29 09:30", "2027-01", "내일 아침"],
+  ["2026-12-29", "2026-12-29 00:05", "2027-01", "오늘 아침"], ["2026-12-29", "2026-12-29 09:09", "2027-01", "오늘 아침"], ["2026-12-29", "2026-12-29 09:10", "2027-01", "오늘이나 내일 아침"], ["2026-12-29", "2026-12-29 09:29", "2027-01", "오늘이나 내일 아침"], ["2026-12-29", "2026-12-29 09:30", "2027-01", "내일 아침"],
   ["2026-12-29", "2027-01-05 12:00", "2027-01", "내일 아침"], ["2026-12-29", "2027-01-28 12:00", "2027-02", "내일 아침"], ["2027-02-26", "2027-01-29 12:00", "2027-03", "2월 26일 아침"],
 ]) await clock(now, () => same(monthly.monthlyBudgetCardV229183({ state: { on: true, rows: [{ category: "식비", amount: 1 }], due }, budgets: [{ category: "식비", amount: 1 }], month: "2026-11" }).next, { month, when }, `1 다음에 넣는 때: 날 ${due}, 지금 ${now}`));
 same(monthly.monthlyBudgetCardV229183({ state: { on: true, due: "2026-12-29", rows: [{ category: "식비", amount: 10 }, { category: "교통", amount: 5 }, { category: "__total", amount: 100 }] }, month: "2026-12", budgets: [{ category: "식비", amount: 12 }, { category: "여행", amount: 40 }, { category: "__total", amount: 100 }, { category: "__income:급여", amount: 3 }, { category: "__income", amount: 1 }, { category: "간식", amount: 0 }] }).diff,
@@ -63,13 +63,16 @@ const VIEWS = [
   ["켜짐·두 달 뒤가 비었다", { plans: { "2026-12": PLAN }, on: PLAN }, "2027-02", EMPTY(2, "1월 29일 아침에 저절로 들어가요.")],
   ["켜짐·0원 줄만 있는 다음 달", { plans: { "2027-01": [["식비", 0]] }, on: PLAN }, "2027-01", EMPTY(1, "12월 29일 아침에 저절로 들어가요.")],
   ["켜짐·다음 달에 이미 예산(두 달 뒤를 말한다)", { plans: { "2027-01": PLAN }, on: PLAN }, "2027-01", ON(2, "1월 29일 아침")],
+  ["켜짐·세 달 뒤에만 예산이 있다(정말 다음에 넣는 달을 말한다)", { plans: { "2027-03": PLAN }, on: PLAN }, "2027-03", ON(1, "12월 29일 아침")],
   ["켜짐·이번 달이 비었고 다음 달 차례다", { on: PLAN }, "2026-12", EMPTY(12, "다음에 저절로 넣는 달은 1월이에요.")],
   ["켜짐·넣은 뒤 비운 1월", { on: PLAN, due: "2027-01-29" }, "2027-01", EMPTY(1, "다음에 저절로 넣는 달은 2월이에요.")],
   ["켜짐·금액 하나가 다르다", { plans: { "2026-12": [["식비", 700000], ...PLAN.slice(1)] }, on: PLAN }, "2026-12", `매달 같은 예산 켜짐 ${SUM} 12월 예산과 달라요 — 식비 500,000원 → 700,000원 12월 예산으로 바꾸기 끄기 그대로 두면 12월만 다르게 쓰고, 다음에 넣는 달에는 위 금액이 들어가요.`],
   ["켜짐·여럿이 다르다", { plans: { "2026-12": [["식비", 700000], ["통신", 90000], ["여행", 300000], ["보험", 120000], ["__income:급여", 3100000]] }, on: PLAN }, "2026-12", `매달 같은 예산 켜짐 ${SUM} 12월 예산과 달라요 — 여행 없음 → 300,000원 · 식비 500,000원 → 700,000원 · 예상 수입 부수입 200,000원 → 없음 · 그 밖 4개 12월 예산으로 바꾸기 끄기 그대로 두면 12월만 다르게 쓰고, 다음에 넣는 달에는 위 금액이 들어가요.`],
   ["켜짐·전체 예산 한 줄이 다르다", { plans: { "2026-12": [["__total", 1600000]] }, on: [["__total", 1500000]] }, "2026-12", "매달 같은 예산 켜짐 전체 예산 1,500,000원 한 줄 12월 예산과 달라요 — 전체 예산 1,500,000원 → 1,600,000원 12월 예산으로 바꾸기 끄기 그대로 두면 12월만 다르게 쓰고, 다음에 넣는 달에는 위 금액이 들어가요."],
   ["지난 달 화면", { plans: { "2026-11": PLAN }, on: PLAN }, "2026-11", ""],
-  ["매달 값만 있고 넣는 날이 없다 — 꺼짐", { plans: { "2026-12": PLAN }, on: PLAN, due: "" }, "2026-12", OFF],
+  ["매달 값만 있고 넣는 날의 줄이 없다 — 꺼짐", { plans: { "2026-12": PLAN }, on: PLAN, due: null }, "2026-12", OFF],
+  ["넣는 날이 빈 글자다 — 꺼짐", { plans: { "2026-12": PLAN }, on: PLAN, due: "" }, "2026-12", OFF],
+  ["넣는 날이 달력에 없는 날이다 — 꺼짐", { plans: { "2026-12": PLAN }, on: PLAN, due: "2026-02-30" }, "2026-12", OFF],
   ["줄 없는 매달 값 — 꺼짐", { plans: { "2026-12": PLAN }, on: [] }, "2026-12", OFF],
   ["깨진 매달 값 — 꺼짐", { plans: { "2026-12": PLAN }, raw: "{깨짐" }, "2026-12", OFF],
   ["다른 가계부의 매달 값", { plans: { "2026-12": PLAN }, trip: PLAN }, "2026-12", OFF],
@@ -177,6 +180,27 @@ for (const [label, when, view, plans, expected, due, filled, line] of [
   check(() => assert(flash === line, flash), `3 ${label}: 알림`);
   check(() => assert(log.length <= 20 && !locks(fx).length && log.filter(isInsert).length === (expected.endsWith("filled") ? 1 : 0), `DB ${log.length} 잠금 ${show(locks(fx))} 넣기 ${log.filter(isInsert).length}`), `3 ${label}: 호출 수·잠금·넣기`);
 }, { when });
+for (const [label, on, expected, due, line] of [
+  ["켜기", false, "msg=monthly_budget_on", "2027-03-29", "매달 같은 예산을 켰어요. 4월 예산이 비어 있으면 3월 29일 아침에 넣어요."],
+  ["바꾸기", true, "msg=monthly_budget_changed", "2026-12-29", "매달 같은 예산을 3월 예산으로 바꿨어요. 이미 들어 있는 달은 그대로예요. 1월 예산이 비어 있으면 12월 29일 아침에 넣어요."],
+]) await scene(`3 먼 달(3월) 화면에서 ${label}`, async (fx) => {
+  seedPlan(fx, "2027-03", [["식비", 700000]]);
+  if (on) turnOn(fx);
+  const result = await press(fx, "save", "2027-03"), after = await follow(fx, result);
+  same([code(result.location), savedRows(fx), savedDue(fx), flashOf(after)], [expected, "식비=700000", due, line], `3 먼 달(3월) 화면에서 ${label}: 알림이 정말 다음에 넣는 달과 날을 말한다`);
+  check(() => assert(strip(cardOf(after)).includes(line.slice(line.lastIndexOf(". ") + 2)), strip(cardOf(after))), `3 먼 달(3월) 화면에서 ${label}: 카드도 같은 말이다`);
+});
+await scene("3 결과 화면을 날이 바뀐 뒤에 연다", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN);
+  const result = await press(fx, "save", "2026-12"), to = here(result.location);
+  check(() => assert(to === `${budgetsAt("2026-12")}&msg=monthly_budget_on_filled&put=2027-01`, to), "3 켜면서 넣은 달을 결과 주소에 싣는다");
+  const late = await clock("2027-01-29 00:00", async () => flashOf((await page(fx, to)).html));
+  check(() => assert(late === "매달 같은 예산을 켰어요. 비어 있던 1월 예산에는 지금 넣었어요.", late), "3 결과 화면을 다음 차례가 된 뒤에 열어도 넣은 달을 말한다");
+  for (const put of ["", "2027-13", "<b>1</b>"]) {
+    const other = flashOf((await page(fx, `${budgetsAt("2026-12")}&msg=monthly_budget_on_filled&put=${encodeURIComponent(put)}`)).html);
+    check(() => assert(other === "매달 같은 예산을 켰어요. 비어 있던 다음 달 예산에는 지금 넣었어요.", other), `3 주소의 달이 틀리면(${put || "없음"}) 달 이름을 말하지 않는다`);
+  }
+}, { when: "2027-01-28 23:59" });
 await scene("3 바꾸기", async (fx) => {
   seedPlan(fx, "2026-12", [["식비", 700000], ["교통", 150000]]); seedPlan(fx, "2027-01", [["식비", 1]]); turnOn(fx, PLAN, "2027-01-29");
   const { result, log } = await watch(() => press(fx, "save", "2026-12"));
@@ -250,6 +274,13 @@ for (const [label, month, due, seed, expected, plan, dueAfter, line] of [
   const flash = flashOf(await follow(fx, result));
   check(() => assert(code(result.location) === expected && planOf(fx, month) === plan && savedDue(fx) === dueAfter && savedRows(fx) === FULL && flash === line, `${result.decoded} ${planOf(fx, month)} ${savedDue(fx)} ${flash}`), `4 ${label}`);
   check(() => assert(log.length <= 10 && !locks(fx).length && log.filter(isInsert).length <= 1 && !log.some((r) => isInsert(r) && /resolution=/.test(r.prefer)), `DB ${log.length}`), `4 ${label}: DB 호출 10 이하, 한 번에 넣고 겹침을 덮는 표시가 없다`);
+});
+await scene("4 저장소가 1,000줄에서 자른 달", async (fx) => {
+  // 0원 줄 1,000개 뒤에 값 있는 줄이 있으면 앞 1,000줄만 보고는 빈 달로 보인다.
+  const rows = [...Array.from({ length: 1000 }, (_, i) => [`가 ${String(i).padStart(4, "0")}`, 0]), ["힣 여행", 70000]];
+  seedPlan(fx, "2027-01", rows); seedPlan(fx, "2026-12", PLAN); turnOn(fx); fx.db.__max_rows = 1000;
+  const { result, log } = await watch(async () => [await press(fx, "fill", "2027-01"), await post(fx, "/my/budget-copy/save", { household_id: HH, month: "2027-01" })]);
+  same([result.map((one) => code(one.location)), log.some((r) => isInsert(r) || r.method === "DELETE"), planOf(fx, "2027-01") === text(rows)], [["err=monthly_budget_fill_configured", "err=budget_copy_configured"], false, true], "4 다 읽지 못한 달은 비었다고 보지 않는다(앞 달 복사도)");
 });
 await scene("4 꺼져 있다", async (fx) => {
   const result = await press(fx, "fill", "2027-01"), flash = flashOf(await follow(fx, result));
@@ -401,6 +432,14 @@ await scene("7 예산을 고친 뒤", async (fx) => {
   const back = await save(500000), equal = await follow(fx, back);
   check(() => assert(/^msg=budget_saved/.test(code(back.location)) && !flashOf(equal).includes("매달 같은 예산"), flashOf(equal)), "7 매달 값과 같은 금액으로 저장하면 덧붙이지 않는다");
 });
+await scene("7 그 달 예산을 비운 뒤", async (fx) => {
+  seedPlan(fx, "2026-12", PLAN); turnOn(fx);
+  const { fields } = formFields(await open(fx, "2026-12"), "/my/budget-bulk/save"), sent = new URLSearchParams();
+  for (const key of ["household_id", "month", "plan_fingerprint", "return_to"]) if (fields.has(key)) sent.set(key, fields.get(key));
+  sent.append("budget_category", ""); sent.append("budget_amount", "");
+  const result = await post(fx, "/my/budget-bulk/save", sent), after = await follow(fx, result);
+  same([code(result.location), planOf(fx, "2026-12"), savedRows(fx), flashOf(after), strip(cardOf(after))], ["msg=budget_saved", "", FULL, "예산을 저장했습니다. 매달 같은 예산은 켜져 있어요. 그만 쓰려면 아래에서 ‘끄기’를 눌러 주세요.", EMPTY(12, "다음에 저절로 넣는 달은 1월이에요.")], "7 그 달 예산을 모두 비워 저장하면 매달 같은 예산이 켜져 있다는 것과 끄는 길을 말한다");
+});
 for (const [label, on, msg, expected] of [
   ["단건 저장", [["식비", 1]], "budget_saved", `예산을 저장했습니다.${KEEP}`],
   ["꺼져 있다", null, "budget_saved", "예산을 저장했습니다."],
@@ -413,6 +452,11 @@ for (const [label, on, msg, expected] of [
   if (on) turnOn(fx, on);
   const flash = flashOf((await page(fx, `${budgetsAt("2026-12")}&msg=${msg}`)).html);
   check(() => assert(expected === KEEP ? flash.endsWith(KEEP.trim()) : expected ? flash === expected.trim() : !flash.includes("매달"), flash), `7 ${label}`);
+});
+await scene("7 빈 달의 다른 결과 글", async (fx) => {
+  turnOn(fx);
+  const flash = flashOf((await page(fx, `${budgetsAt("2027-01")}&msg=budget_deleted`)).html);
+  check(() => assert(flash && !flash.includes("매달 같은 예산"), flash || "알림 없음"), "7 예산 저장이 아닌 알림에는 켜져 있다는 말을 붙이지 않는다");
 });
 await scene("7 구성원이 본 저장 알림", async (fx) => {
   seedPlan(fx, "2026-12", [["식비", 500000]]); turnOn(fx, [["식비", 1]]); setRole(fx, "member");

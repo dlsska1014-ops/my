@@ -29,7 +29,6 @@ import {
 } from "../my/groups-budget-bulk.js";
 import {
   monthlyBudgetCardV229183, monthlyBudgetKeysV229183, monthlyBudgetStateV229183,
-  monthlyBudgetTargetMonthV229183,
 } from "../my/monthly-budget-v229183.js";
 import {
   findRecentDuplicateRecurringRule, markRecurringAppliedIfRecordedThisMonth,
@@ -209,10 +208,12 @@ async function handleBudgetCenterPage(request, env, url, budgetDraft = null) {
   // V22.9.183: 그 달 예산이나 설정 두 줄을 읽지 못했으면 카드가 없다(모르는 것을 ‘꺼짐’ 으로 보이지 않는다).
   const monthlyCardV229183 = budgetRead.ok && monthlyReadV229183?.values ? monthlyBudgetCardV229183({ state: monthlyBudgetStateV229183(monthlyReadV229183.values, householdId), budgets, month }) : null;
   const monthlyHtml = renderMonthlyBudgetCardV229183({ card: monthlyCardV229183, center: budgetCenterSummary([], safeArray(monthlyCardV229183?.rows)), month, householdId });
-  // 예산을 저장한 뒤 매달 값과 다르면 그대로라는 것을, 앞 달을 복사한 뒤 꺼져 있으면 켜 둘 수 있다는 것을 알림 끝에 붙인다.
-  const monthlyNote = monthlyCardV229183?.kind === "diff" && /^budget_saved(?:_|$)/.test(msg) ? " 매달 같은 예산은 그대로예요. 앞으로도 이 금액을 쓰려면 아래 ‘매달 같은 예산’에서 바꿔 주세요."
+  // 예산을 저장한 뒤 매달 값과 다르면 그대로라는 것을, 그 달을 비웠으면 켜져 있다는 것을, 앞 달을 복사한 뒤 꺼져 있으면 켜 둘 수 있다는 것을 알림 끝에 붙인다.
+  const savedV229183 = /^budget_saved(?:_|$)/.test(msg);
+  const monthlyNote = savedV229183 && monthlyCardV229183?.kind === "diff" ? " 매달 같은 예산은 그대로예요. 앞으로도 이 금액을 쓰려면 아래 ‘매달 같은 예산’에서 바꿔 주세요."
+    : savedV229183 && monthlyCardV229183?.kind === "empty" ? " 매달 같은 예산은 켜져 있어요. 그만 쓰려면 아래에서 ‘끄기’를 눌러 주세요."
     : monthlyCardV229183?.kind === "off" && msg === "budget_copied" ? " 매달 그대로 쓰려면 아래 ‘매달 같은 예산’을 켜 두세요." : "";
-  const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg, { month, next: monthlyCardV229183?.next || null, target: monthlyBudgetTargetMonthV229183(formatDate(nowKstDate())) }) || escapeHtml(householdPageMessage(msg))}${monthlyNote}</p>` : "")
+  const flashHtml = (msg ? `<p class="k2Flash" role="status">${budgetPlanMessage(msg, { month, next: monthlyCardV229183?.next || null, target: String(url.searchParams.get("put") || "") }) || escapeHtml(householdPageMessage(msg))}${monthlyNote}</p>` : "")
     + (err ? `<p class="k2Flash is-error" role="alert">${budgetPlanMessage(err, { month }) || escapeHtml(householdPageMessage(err))}</p>` : "");
   const heroHtml = renderBudgetPlanHeroV229151({ center, monthLabel: budgetMonthLabel, elapsedRate, refundNote: budgetRefundNote, readFailed: !budgetRead.ok, refundFailed: Boolean(refund.failed) });
   const copyHtml = monthlyCardV229183?.kind === "empty" ? monthlyHtml : renderBudgetCopyCardV229182({ center: budgetCenterSummary([], safeArray(budgetRead.copyFrom)), month, previousMonth: prevMonth, householdId });

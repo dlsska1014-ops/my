@@ -7,7 +7,8 @@ export const HH = "house-home", TRIP = "house-trip";
 export const PLAN = [["식비", 500000], ["교통", 150000], ["통신", 80000], ["보험", 120000], ["카페/간식", 60000], ["__income:급여", 3000000], ["__income:부수입", 200000]];
 export const planKey = (hid = HH) => `monthly-budget:v1:${hid}`, dueKey = (hid = HH) => `monthly-budget-due:v1:${hid}`;
 export const planText = (rows, from = "2026-12") => JSON.stringify({ version: 1, from, rows });
-export const turnOn = (fx, rows = PLAN, due = "2026-12-29", hid = HH) => { putSetting(fx, planKey(hid), planText(rows)); putSetting(fx, dueKey(hid), due); };
+export const dropSetting = (fx, key) => { fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => row.key !== key); };
+export const turnOn = (fx, rows = PLAN, due = "2026-12-29", hid = HH) => { putSetting(fx, planKey(hid), planText(rows)); if (due === null) dropSetting(fx, dueKey(hid)); else putSetting(fx, dueKey(hid), due); }; // due = null: 넣는 날 줄이 없음
 export const savedRows = (fx, hid = HH) => { try { return text(JSON.parse(settingValue(fx, planKey(hid))).rows); } catch { return settingValue(fx, planKey(hid)) === undefined ? "없음" : "깨짐"; } };
 export const savedDue = (fx, hid = HH) => settingValue(fx, dueKey(hid)) ?? "없음";
 
@@ -58,6 +59,7 @@ export async function watch(task, hook = null) {
   try { return { result: await task(), log }; } finally { stop(); }
 }
 export const isInsert = (r) => r.method === "POST" && r.table === "accountbook_budgets";
+export const isClaim = (r) => r.table === "rpc/accountbook_claim_operation" && r.body.includes("cron:monthly-budget");
 export const isPlanWrite = (r) => r.method === "POST" && r.table === "accountbook_settings" && r.body.includes("monthly-budget:v1:");
 export const isDueMove = (r) => r.method === "PATCH" && r.table === "accountbook_settings" && r.query.includes("monthly-budget-due:v1:");
 export const isMonthRead = (month) => (r) => r.method === "GET" && r.table === "accountbook_budgets" && r.query.includes(`month=eq.${month}`);

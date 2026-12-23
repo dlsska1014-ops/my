@@ -44,14 +44,15 @@ function monthlyBudgetTargetMonthV229183(today = "") {
   return kakaoShiftYmdV229163(today, MONTHLY_BUDGET_LEAD_DAYS_V229183).slice(0, 7);
 }
 
-// 저장된 매달 값. 없으면 null, 풀 수 없거나 예산 표가 받지 않을 줄이 있으면 broken 이다(한 줄 때문에 예약 실행의 한꺼번에 넣기가 통째로 막히지 않게 여기서 거른다).
+// 저장된 매달 값. 없으면 null, 풀 수 없거나 예산 표가 받지 않을 줄(저장소가 담지 못하는 글자 — NUL·짝 없는 유니코드 반쪽 — 가 든 이름 포함)이 있으면 broken 이다(한 줄 때문에 예약 실행의 한꺼번에 넣기가
+// 통째로 막히지 않게 여기서 거른다).
 function parseMonthlyBudgetV229183(value) {
   if (value === undefined || value === null || value === "") return null;
   let saved = null;
   try { saved = typeof value === "string" ? JSON.parse(value) : value; } catch (_) { saved = null; }
   const listed = saved?.version === 1 && Array.isArray(saved.rows) && saved.rows.length <= MONTHLY_BUDGET_MAX_ROWS_V229183 ? saved.rows : null;
   const rows = safeArray(listed).map((row) => ({ category: Array.isArray(row) && typeof row[0] === "string" ? row[0] : "", amount: Array.isArray(row) ? row[1] : 0 }));
-  const sound = listed && rows.every((row) => row.category.trim() && Number.isSafeInteger(row.amount) && row.amount > 0 && row.amount <= MAX_TRANSACTION_AMOUNT) && new Set(rows.map((row) => row.category)).size === rows.length;
+  const sound = listed && rows.every((row) => row.category.trim() && !/[\u0000\ud800-\udfff]/u.test(row.category) && Number.isSafeInteger(row.amount) && row.amount > 0 && row.amount <= MAX_TRANSACTION_AMOUNT) && new Set(rows.map((row) => row.category)).size === rows.length;
   return sound ? { broken: false, from: validMonth(saved.from) || "", rows } : { broken: true, from: "", rows: [] };
 }
 
@@ -73,11 +74,11 @@ async function readMonthlyBudgetSettingsV229183(env, householdId = "") {
   return new Map(rows.map((row) => [row?.key, row?.value]));
 }
 
-// 다음에 넣는 달과 때. 예약 실행은 매일 09:10(KST)이고, 09:30 이 지나면 그날 몫은 끝난 것으로 본다. 넣는 날이 앞에 있으면 그 날짜, 이미 되었으면(못 넣고 남은 때) 바로 다음 실행이다.
+// 다음에 넣는 달과 때. 예약 실행은 매일 09:10(KST)에 돈다. 넣는 날이 앞에 있으면 그 날짜, 이미 되었으면(못 넣고 남은 때) 바로 다음 실행이다 — 09:10 부터 09:30 까지는 오늘 실행이 이 가계부를 지나갔는지 모르므로 둘 다 말한다.
 function monthlyBudgetNextV229183(due = "", now = nowKstDate()) {
-  const today = formatDate(now), before = now.getHours() * 60 + now.getMinutes() < 570;
-  const run = before ? today : kakaoShiftYmdV229163(today, 1);
-  return due > run ? monthlyBudgetFillsAtV229183(monthlyBudgetTargetMonthV229183(due)) : { month: monthlyBudgetTargetMonthV229183(run), when: before ? "오늘 아침" : "내일 아침" };
+  const today = formatDate(now), minute = now.getHours() * 60 + now.getMinutes();
+  const run = minute < 570 ? today : kakaoShiftYmdV229163(today, 1);
+  return due > run ? monthlyBudgetFillsAtV229183(monthlyBudgetTargetMonthV229183(due)) : { month: monthlyBudgetTargetMonthV229183(run), when: minute < 550 ? "오늘 아침" : minute < 570 ? "오늘이나 내일 아침" : "내일 아침" };
 }
 function monthlyBudgetFillsAtV229183(month = "") {
   const date = monthlyBudgetFillDateV229183(month);
@@ -94,14 +95,15 @@ function monthlyBudgetDiffV229183(planRows = [], monthRows = []) {
 
 // 예산 화면의 카드. budgets = 그 달에 저장된 줄. 돌려주는 kind(그리기는 admin/budget-plan-render-v229151.js renderMonthlyBudgetCardV229183):
 //  off 꺼짐(그 달에 예산이 있을 때만) · on 켜짐 · diff 켜짐이고 그 달 금액이 다름 · empty 켜짐이고 그 달이 빔. 꺼져 있고 그 달도 비었으면 null(앞 달 복사 카드의 자리다).
-//  next = 다음에 저절로 넣는 달과 때(이 화면의 달에 예산이 있으면 그 뒤 달), passed = 이 달의 차례가 이미 지나갔는지(넣은 뒤 비운 달 — 다시 넣지 않는다).
+//  next = 다음에 저절로 넣는 달과 때. 이 화면의 달이 바로 그 차례인데 예산이 있으면 그 뒤 달이고, 이 화면의 달이 비어 있고 더 먼 달이면 그 달의 차례다(먼 달을 미리 넣었다가 비워도 그 차례에는 다시 넣는다 — 카드가 그 날을 말한다).
+//  passed = 이 달의 차례가 이미 지나갔는지(넣은 뒤 비운 달 — 다시 넣지 않는다).
 function monthlyBudgetCardV229183({ state = null, budgets = [], month = "", now = nowKstDate() } = {}) {
   if (!state) return null;
   const monthRows = budgetCopyRowsV229182(budgets);
   if (!state.on) return monthRows.length ? { kind: "off", rows: monthRows, next: null } : null;
   const first = monthlyBudgetNextV229183(state.due, now);
-  const from = monthRows.length ? addMonthsYm(month, 1) : month;
-  const next = from > first.month ? monthlyBudgetFillsAtV229183(from) : first;
+  const later = !monthRows.length && month > first.month ? month : monthRows.length && month === first.month ? addMonthsYm(month, 1) : "";
+  const next = later ? monthlyBudgetFillsAtV229183(later) : first;
   if (!monthRows.length) return { kind: "empty", rows: state.rows, next, passed: month < first.month };
   const diff = monthlyBudgetDiffV229183(state.rows, monthRows);
   return { kind: diff.length ? "diff" : "on", rows: state.rows, next, diff };
@@ -109,7 +111,7 @@ function monthlyBudgetCardV229183({ state = null, budgets = [], month = "", now 
 
 // 켜기·바꾸기: 보고 있는 달의 예산 한 벌을 매달 값으로. 이미 켜져 있으면 매달 값만 바꾸고 넣는 날은 그대로 둔다. 새로 켤 때는 그 달의 다음 달부터 넣는다.
 // 넣는 날이 이미 되었으면(달이 바뀌기 3일 전부터, 또는 지난 달 화면에서 눌렀을 때) 내일 아침을 기다리지 않고 오늘의 넣을 달(비어 있을 때만)에 바로 넣는다 — 넣지 못해도 켜기는 된 것이고 예약 실행이 잇는다.
-// status: on · changed · empty(그 달에 예산이 없음) · too_many. filled: saved(지금 넣음) · same/configured(이미 예산이 있어 그대로) · ""(아직 때가 아니거나 못 넣음).
+// status: on · changed · empty(그 달에 예산이 없음) · too_many. filled: saved(지금 넣음) · same/configured(이미 예산이 있어 그대로) · ""(아직 때가 아니거나 못 넣음). target = 그때 넣은(또는 그대로 둔) 달.
 async function saveMonthlyBudgetV229183(env, householdId = "", month = "") {
   const keys = monthlyBudgetKeysV229183(householdId), today = formatDate(nowKstDate());
   const saved = await withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
@@ -126,11 +128,12 @@ async function saveMonthlyBudgetV229183(env, householdId = "", month = "") {
     return { status: before.on ? "changed" : "on", due };
   });
   if (!saved.due || saved.due > today) return { ...saved, filled: "" };
-  const filled = await fillMonthFromMonthlyBudgetV229183(env, householdId, monthlyBudgetTargetMonthV229183(today)).catch((err) => {
+  const target = monthlyBudgetTargetMonthV229183(today);
+  const filled = await fillMonthFromMonthlyBudgetV229183(env, householdId, target).catch((err) => {
     rememberOpsEvent({ kind: "my_monthly_budget_failed", severity: "warn", path: "/my/monthly-budget/save", method: "POST", detail: `fill:${safeError(err)}` });
     return "";
   });
-  return { ...saved, filled: ["saved", "same", "configured"].includes(filled) ? filled : "" };
+  return { ...saved, target, filled: ["saved", "same", "configured"].includes(filled) ? filled : "" };
 }
 
 // 끄기: 두 줄을 한 요청으로 지운다. 이미 꺼져 있어도 같은 결과다. 들어 있는 예산은 건드리지 않는다.
@@ -156,7 +159,7 @@ async function fillMonthFromMonthlyBudgetV229183(env, householdId = "", month = 
   });
 }
 
-// 카드의 단추 셋: save(켜기·바꾸기) · off(끄기) · fill(그 달에 지금 넣기). 검사 차례는 앞 달 복사와 같다(세션 → 가계부 → 권한 → 달). 결과는 정한 코드로만 싣는다(글은 domain/budgets.js budgetPlanMessage).
+// 카드의 단추 셋: save(켜기·바꾸기) · off(끄기) · fill(그 달에 지금 넣기). 검사 차례는 앞 달 복사와 같다(세션 → 가계부 → 권한 → 달). 결과는 정한 코드로만 싣는다(글은 domain/budgets.js budgetPlanMessage). 켜면서 다른 달에 넣었으면 그 달(put)도 싣는다 — 결과 화면을 날이 바뀐 뒤에 열어도 넣은 달을 말한다.
 async function handleMyMonthlyBudgetV229183(request, env, action = "save") {
   const { response, selected, month, answer } = await budgetFormGateV229183(request, env);
   if (response) return response;
@@ -172,9 +175,9 @@ async function handleMyMonthlyBudgetV229183(request, env, action = "save") {
       if (status === "unknown") failed("monthly_budget_fill_unconfirmed");
       return answer({ err: `monthly_budget_fill_${status}` });
     }
-    const { status, filled } = await saveMonthlyBudgetV229183(env, selected.id, month);
+    const { status, filled, target } = await saveMonthlyBudgetV229183(env, selected.id, month);
     if (status !== "on" && status !== "changed") return answer({ err: `monthly_budget_${status}` });
-    return answer({ msg: `monthly_budget_${status}${filled === "saved" ? "_filled" : filled && status === "on" ? "_kept" : ""}` });
+    return answer({ msg: `monthly_budget_${status}${filled === "saved" ? "_filled" : filled && status === "on" ? "_kept" : ""}`, put: filled ? target : "" });
   } catch (err) {
     const busy = /settings_rmw_busy/.test(safeError(err));
     if (!busy) failed(safeError(err));
@@ -183,9 +186,8 @@ async function handleMyMonthlyBudgetV229183(request, env, action = "save") {
 }
 // @build:exports-start
 export {
-  MONTHLY_BUDGET_DUE_PREFIX_V229183, MONTHLY_BUDGET_PLAN_PREFIX_V229183,
-  handleMyMonthlyBudgetV229183, monthlyBudgetCardV229183, monthlyBudgetFillDateV229183,
-  monthlyBudgetKeysV229183, monthlyBudgetPlanTextV229183, monthlyBudgetStateV229183,
-  monthlyBudgetTargetMonthV229183, parseMonthlyBudgetV229183,
+  MONTHLY_BUDGET_DUE_PREFIX_V229183, handleMyMonthlyBudgetV229183, monthlyBudgetCardV229183,
+  monthlyBudgetFillDateV229183, monthlyBudgetKeysV229183, monthlyBudgetPlanTextV229183,
+  monthlyBudgetStateV229183, monthlyBudgetTargetMonthV229183, parseMonthlyBudgetV229183,
 };
 // @build:exports-end

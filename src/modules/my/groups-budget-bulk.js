@@ -366,6 +366,7 @@ async function fillEmptyBudgetMonthV229183(env, householdId = "", month = "", ro
   const taken = (list) => (planKey(list) === planKey(rows) ? "same" : "configured");
   const configured = budgetCopyRowsV229182(current);
   if (configured.length) return taken(configured);
+  if (current.length >= 1000) return "configured"; // 저장소는 한 번에 1,000줄까지만 답한다 — 0원 줄만 보여도 그 뒤에 값 있는 줄이 있을 수 있어 비었다고 보지 않는다
   if (!rows.length) return "empty";
   // 여기까지 오면 그 달에 남은 줄은 0원뿐이다. 이름이 겹치면 넣기가 막히므로 0원인 줄만 먼저 지운다(그사이 금액이 들어간 줄은 지우지 않는다).
   if (current.length) {
