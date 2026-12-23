@@ -82,9 +82,9 @@ export function beforeNumbersTrustV22989(block) {
   return block;
 }
 
-// V22.9.184 (사용자 2026-12-23 시안 승인 — 소비 분석 ‘월급날 기준’ 보기) changes insightClientMain (V2 §8 R3 보호 화면) in exactly seven places. All of them run only when the
-// server sends DATA.cycle; without it the client is the previous one: the CYCLE/DATA_END/cycleRange lines, the two preset names·ranges, one setPreset call before readUrl,
-// cyclePrevWindow, its use in observedPeriod and two ‘기준 월’ sentences (the budget card hides because the server sends no total). Reversing them keeps the whole-client hashes
+// V22.9.184 (사용자 2026-12-23 시안 승인 — 소비 분석 ‘월급날 기준’ 보기) changes insightClientMain (V2 §8 R3 보호 화면) in exactly nine places. All of them run only when the
+// server sends DATA.cycle; without it the client is the previous one: the CYCLE/DATA_END/cycleRange lines, the presets (two names·ranges, two calendar ends), one setPreset call before
+// readUrl, cyclePrevWindow, its use and its hold in observedPeriod, two reasons and two ‘기준 월’ sentences (the budget card hides because the server sends no total). Reversing them keeps the whole-client hashes
 // (validate-ux-principles·validate-ads-gate-v22940·validate-polish-v22940 through beforePrelaunchP1V229116) guarding every other byte.
 export function beforePaydayViewV229184(block) {
   const reversals = [
@@ -100,6 +100,8 @@ export function beforePaydayViewV229184(block) {
       String.raw`  if (CYCLE) {
     PRESETS[0] = { id: "month", label: CYCLE.live ? "이번 기간" : "이 기간", range: function () { return cycleRange(CYCLE.at); } };
     PRESETS[1] = { id: "prevMonth", label: CYCLE.live ? "지난 기간" : "앞 기간", range: function () { return cycleRange(CYCLE.at - 1); } };
+    PRESETS[5].range = function () { return [addMonthsYm(MONTH, -5) + "-01", monthEnd(MONTH)]; };
+    PRESETS[6].range = function () { return [DATA_START, monthEnd(MONTH)]; };
   }
 `,
       "",
@@ -111,16 +113,19 @@ export function beforePaydayViewV229184(block) {
     ],
     [
       String.raw`  // V22.9.184: 보는 범위가 한 월급 기간이면 앞 기간과 견준다. 진행 중이면 앞 기간의 ‘지난달 같은 날짜’ 까지다(domain/payday-cycle-v229184.js paydayCompareWindowV229184 와 같은 규칙).
+  // hold = 위 요약과 똑같이 견주지 않는 까닭: 지난달 같은 날짜가 앞 기간의 첫날보다 앞이거나(막 시작한 기간), 가계부를 앞 기간의 첫날보다 뒤에 시작했다.
   function cyclePrevWindow() {
     var at = CYCLE ? CYCLE.starts.indexOf(state.start) : -1;
     if (at < 1 || at > CYCLE.starts.length - 2 || state.end !== cycleRange(at)[1]) return null;
-    var before = cycleRange(at - 1), stop = before[1];
-    if (state.start <= TODAY && TODAY < state.end) {
+    var before = cycleRange(at - 1), stop = before[1], hold = "";
+    if (state.start <= TODAY && TODAY <= state.end) {
       var pm = addMonthsYm(ymOf(TODAY), -1), same = pm + TODAY.slice(7);
       if (same > monthEnd(pm)) same = monthEnd(pm);
-      stop = same < before[0] ? before[0] : same > before[1] ? before[1] : same;
+      if (same < before[0]) { same = before[0]; hold = "cycle-early"; }
+      if (same < stop) stop = same;
     }
-    return { start: before[0], end: stop, span: dayDiff(before[0], stop) + 1, label: CYCLE.live && at === CYCLE.at ? "지난 기간" : "앞 기간" };
+    if (CYCLE.since > before[0]) hold = "cycle-since";
+    return { start: before[0], end: stop, span: dayDiff(before[0], stop) + 1, label: CYCLE.live && at === CYCLE.at ? "지난 기간" : "앞 기간", hold: hold };
   }
 `,
       "",
@@ -130,8 +135,18 @@ export function beforePaydayViewV229184(block) {
       String.raw`unreceived: "조회 범위 밖의 자료입니다. 기준 월을 바꿔 주세요.",`,
     ],
     [
+      String.raw`      "cycle-early": "기간이 막 시작해 앞 기간과 견줄 날이 아직 없습니다.",
+      "cycle-since": "앞 기간이 시작된 뒤에 쓰기 시작한 가계부라 비교를 보류합니다.",
+`,
+      "",
+    ],
+    [
       String.raw`var pw = cyclePrevWindow() || prevWindow();`,
       String.raw`var pw = prevWindow();`,
+    ],
+    [
+      String.raw`"before" : pw.hold || insightPeriodCoverage({ start: pw.start,`,
+      String.raw`"before" : insightPeriodCoverage({ start: pw.start,`,
     ],
     [
       String.raw`var message = "선택 기간의 자료를 수신하지 못했습니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꾸거나 조회 기간을 다시 선택해 주세요.";`,

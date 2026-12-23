@@ -88,12 +88,35 @@ async function handleMyAnalysisPage(request, env, url) {
 // 서버는 데이터와 껍데기만 내려주고 모든 집계·차트는 클라이언트에서 즉시 계산한다.
 // ---------------------------------------------------------------------------
 
+// V22.9.184: 챌린지 설정과 월급날 설정을 한 요청(key=in.)으로 읽어 이 화면이 어느 기간인지 정한다. 월급날 기준인데 보는 기간이 다음 달로 넘어가면 넘어간 날의 기록만 이어서 읽는다 —
+// 그때만 요청이 하나 는다. 그 달까지의 기록은 1일 기준이든 월급날 기준이든 예전과 같은 요청으로 읽는다(설정을 알기 전에 뒤까지 넉넉히 읽으면 앞날에 적어 둔 기록이
+// 9,000건 한도를 먼저 차지해 1일 기준 화면까지 달라진다). 방 전용 보기는 예전처럼 챌린지 설정만 읽는다.
+async function readInsightSettingsV229184(env, { householdId, userId, plan, url }) {
+  const challengeKey = reportChallengeSettingsKey(householdId), paydayKey = plan.roomView ? "" : paydayViewKeyV229184(householdId, userId);
+  let failed = false;
+  const settings = await fetchSettingValuesByKeysV22995(env, [challengeKey, paydayKey], { onFailure: () => { failed = true; } });
+  const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed, plan, url });
+  const ahead = payday.period && payday.period.next > plan.monthNext
+    ? await fetchAdminRowsRange(env, { householdId, start: plan.monthNext, end: payday.period.next, limit: 9001, complete: false, analysisReceipt: true })
+    : null;
+  return { challengeValue: settings.get(challengeKey) || "", payday, ahead };
+}
+
+// 이어 읽은 것까지 하나로 본 받은 정보. 둘 다 온전할 때만 온전하다.
+function joinedReceiptV229184(ahead, main) {
+  return {
+    status: main.status === "complete" ? ahead.status : main.status,
+    total: ahead.total === null || main.total === null ? null : ahead.total + main.total,
+    received: ahead.received + main.received, pages: ahead.pages + main.pages,
+  };
+}
+
 async function handleMyInsightPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
   const user = await fetchUserById(env, userId);
   if (!user) return handleMyLogout();
-  // V22.9.184: 월급날 기준 보기(my/payday-view-v229184.js)는 기간이 다음 달로 넘어가므로 이번 달과 기간 주소(cycle)를 열 때만 기록을 조금 더 뒤까지 읽는다.
+  // V22.9.184: 월급날 기준 보기(my/payday-view-v229184.js)의 기간 주소(cycle)는 그 기간이 가장 많이 든 달로 연다.
   const plan = paydayReadPlanV229184(url, { today: formatDate(nowKstDate()), roomView: !!env?.__AB_ROOM_VIEW });
   const month = plan.month;
   const { households, selected, restricted, invalidRequested } = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
@@ -107,29 +130,22 @@ async function handleMyInsightPage(request, env, url) {
   // V22.9.79 V76 W-7: ‘월말 예상 지출’에 남은 고정지출·정기지출을 넣으려고 규칙·정기 항목을 같은 단계에서 읽는다(+2, 직렬 깊이 그대로).
   // V22.9.80 V76 M-7: 이번 달 환불 차감(위 요약·예산 속도·월말 예상에만 반영, 아래 분석 그래프는 기록 그대로)도 같은 단계에서 읽는다.
   // V22.9.126 FC-5: 예산 읽기가 잠깐 실패한 달을 ‘월 예산 미설정’ 으로 그리지 않도록 엄격하게 읽고, 실패는 표시만 해 둔다(빈 목록으로 계산한다).
-  // V22.9.184: 월급날 기준 설정은 챌린지 설정과 한 요청(key=in.)으로 읽는다 — 이 화면의 DB 요청 수와 차례는 그대로다. 방 전용 보기는 예전처럼 챌린지 설정만 읽는다.
-  let budgetReadFailed = false, paydayReadFailed = false;
-  const challengeKey = reportChallengeSettingsKey(selected.id), paydayKey = plan.roomView ? "" : paydayViewKeyV229184(selected.id, userId);
-  const [members, budgets, history, settings, recurring, reservePlans, refund] = await Promise.all([
+  let budgetReadFailed = false;
+  const [members, budgets, history, { challengeValue, payday, ahead }, recurring, reservePlans, refund] = await Promise.all([
     fetchHouseholdMembers(env, selected.id),
     fetchBudgets(env, selected.id, month, { strict: true }).catch(() => { budgetReadFailed = true; return []; }),
-    // 뒤까지 읽을 때의 한도 9,999 는 9,001 과 쪽 수(1,000건씩 10쪽)가 같다 — 그 달 뒤의 줄이 999건 섞여도 그 달까지의 9,000건 판정은 달라지지 않는다.
-    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: plan.readEnd, limit: plan.readEnd > plan.monthNext ? 9999 : 9001, complete: false, analysisReceipt: true }),
-    fetchSettingValuesByKeysV22995(env, [challengeKey, paydayKey], { onFailure: () => { paydayReadFailed = true; } }),
+    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: plan.monthNext, limit: 9001, complete: false, analysisReceipt: true }),
+    readInsightSettingsV229184(env, { householdId: selected.id, userId, plan, url }),
     fetchRecurringStrict(env, selected.id).catch(() => null),
     fetchReservePlans(env, selected.id, { strict: true }).catch(() => null),
     loadRefundDeductions(env, { householdId: selected.id, start: `${month}-01`, end: nextMonthStart(month) }),
   ]);
-  const challengeValue = settings.get(challengeKey) || "";
-  const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed: paydayReadFailed, plan, url });
   if (payday.go) return redirectResponse(payday.go);
   const refundDeductions = refund.entries || [];
-  // 보여 줄 범위 뒤의 줄은 뺀다(1일 기준 = 그 달까지, 월급날 기준 = 그 달과 그 기간 가운데 늦은 쪽까지). 받은 정보의 건수도 그만큼 줄여 1일 기준의 자료는 예전과 같다.
-  const dataEnd = payday.period && payday.period.next > plan.monthNext ? payday.period.next : plan.monthNext;
-  const rawRows = history.rows.filter((row) => String(row.transaction_date || "").slice(0, 10) < dataEnd);
-  const later = history.rows.length - rawRows.length;
-  const truncated = rawRows.length > 9000 || history.receipt.status === "limit";
-  const receipt = { ...history.receipt, total: history.receipt.total === null ? null : history.receipt.total - later, received: history.receipt.received - later, ...(truncated ? { status: "limit" } : {}) };
+  // 이어 읽은 날은 모두 그 달 뒤라 앞에 붙이면 날짜 내림차순 그대로다.
+  const rawRows = ahead ? [...ahead.rows, ...history.rows] : history.rows;
+  const truncated = rawRows.length > 9000;
+  const receipt = { ...(ahead ? joinedReceiptV229184(ahead.receipt, history.receipt) : history.receipt), ...(truncated ? { status: "limit" } : {}) };
   const rows = attachSpenderNames(rawRows.slice(0, 9000), members);
   const currentStart = `${month}-01`;
   const currentEnd = nextMonthStart(month);
@@ -138,7 +154,7 @@ async function handleMyInsightPage(request, env, url) {
   const challenge = await buildReportChallengeForHousehold(env, { householdId: selected.id, month, rows: currentRows, value: challengeValue, startedOn: householdStartYmd(selected, currentRows) });
   const outlook = monthSpendingOutlook({ month, rows: currentRows, receipt, recurring, plans: reservePlans, refundDeductions, members });
   const dashboard = { ...buildReportDashboardSummary(currentRows, budget, month, { outlook, refundDeductions, refundFailed: !!refund.failed }), householdId: selected.id };
-  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, dataEnd, truncated, receipt, payday, refundEnabled: !!refund.enabled });
+  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, dataEnd: ahead ? payday.period.next : plan.monthNext, truncated, receipt, payday, refundEnabled: !!refund.enabled });
   return htmlResponse(budgetReadFailed ? budgetReadFailedCockpitV229126(html) : html);
 }
 
@@ -179,7 +195,7 @@ function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], bud
     today: payday.period ? payday.today : formatDate(nowKstDate()),
     // V22.9.184 월급날 기준: end = 받은 기록의 마지막 날(그 달 말일을 넘을 수 있다), cycle = 기간 첫날들과 보고 있는 자리. 1일 기준이면 두 칸이 없다.
     // 예산은 1일부터 말일까지 기준이라 월급날 기준에서는 총액을 0 으로 보내 아래 ‘이번 달 예산’ 칸을 그리지 않는다.
-    ...(payday.period ? { end: paydayAddDaysV229184(dataEnd, -1), cycle: paydayClientCycleV229184(payday) } : {}),
+    ...(payday.period ? { end: paydayAddDaysV229184(dataEnd, -1), cycle: paydayClientCycleV229184(payday, householdStartYmd(selected, rows)) } : {}),
     // V22.9.116: 가계부를 만든 날(KST). 무지출일은 이 날(그 기간에 더 앞선 기록이 있으면 그 날)부터 센다 — 생활비 리포트와 같은 값(householdStartYmd 행 없이).
     started: householdStartYmd(selected),
     name: String(selected.name || ""),

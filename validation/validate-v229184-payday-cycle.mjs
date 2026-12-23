@@ -1,7 +1,7 @@
 // V22.9.184 월급날 기준 한 달 — 기간 셈(domain/payday-cycle-v229184.js)과 주소·읽는 범위의 정하기(my/payday-view-v229184.js 의 순수 함수 둘). 화면·저장은 validate-v229184-payday-view.mjs.
 //  · 월급날 N일(없는 날은 말일), 쉬는 날이면 앞 평일·다음 평일·날짜 그대로. 한 기간 = 월급날 ~ 다음 월급날 전날 → 어느 규칙에서도 모든 날이 기간 하나에만 든다.
-//  · 앞 기간과 견줄 범위는 ‘지난달 같은 날짜’ 까지다. 1일·그대로면 지금 화면의 비교(지난달 1일 ~ 같은 날짜)와 같다.
-//  · 어떤 설정·주소·날에도 화면은 많아야 한 번 넘어가고, 넘어간 화면은 읽은 기록이 그 기간을 모두 덮는다.
+//  · 진행 중인 기간을 앞 기간과 견줄 범위는 ‘지난달 같은 날짜’ 까지다(마지막 날도). 1일·그대로면 지금 화면의 비교(지난달 1일 ~ 같은 날짜)와 같다.
+//  · 어떤 설정·주소·날에도 화면은 많아야 한 번 넘어가고, 넘어간 화면이 읽는 기록(그 달까지 + 다음 달로 넘어간 날)이 그 기간과 앞 기간을 모두 덮는다.
 // 기대값은 이 파일에서 따로 셈한다(하루씩 세거나 달력 자료에서 옮긴 표). 오프라인 — DB·화면·바깥 요청 없음.
 import assert from "node:assert/strict";
 import {
@@ -46,7 +46,8 @@ eq([["2024-05", 1], ["2028-05", 1], ["2028-07", 17], ["2028-03", 1], ["2028-08",
 // ── 2. 규칙·날짜 풀기 ─────────────────────────────────────────────────────────────────────────
 eq([...PAYDAY_OFF_RULES_V229184], OFFS, "2 쉬는 날 규칙은 셋이고 앞 평일이 맨 앞이다");
 for (const [label, value, want] of [["숫자", { day: 25, off: "before" }, { day: 25, off: "before" }], ["글자", { day: "31", off: "after" }, { day: 31, off: "after" }], ["1일", { day: "1", off: "same" }, { day: 1, off: "same" }], ["다른 칸이 섞임", { on: true, day: 9, off: "same", x: 1 }, { day: 9, off: "same" }]]) eq(parseRule(value), want, `2 규칙(${label})`);
-for (const [label, value] of [["없음", null], ["빈 값", {}], ["0일", { day: 0, off: "before" }], ["32일", { day: 32, off: "before" }], ["앞자리 0", { day: "05", off: "before" }], ["소수", { day: "2.5", off: "before" }], ["음수", { day: -1, off: "before" }], ["지수 꼴", { day: "1e1", off: "before" }], ["빈칸", { day: " 25", off: "before" }], ["전각 숫자", { day: "２５", off: "before" }], ["배열", { day: [25, 1], off: "before" }], ["줄바꿈 꼬리", { day: "25\n", off: "before" }],
+for (const [label, value] of [["없음", null], ["빈 값", {}], ["0일", { day: 0, off: "before" }], ["32일", { day: 32, off: "before" }], ["앞자리 0", { day: "05", off: "before" }], ["소수", { day: "2.5", off: "before" }], ["음수", { day: -1, off: "before" }], ["지수 꼴", { day: "1e1", off: "before" }], ["빈칸", { day: " 25", off: "before" }], ["전각 숫자", { day: "２５", off: "before" }], ["배열", { day: [25, 1], off: "before" }], ["줄바꿈 꼬리", { day: "25\n", off: "before" }], ["숫자 하나 든 배열", { day: [25], off: "before" }], ["글자로 바꿀 수 없는 객체", JSON.parse('{"day":{"toString":1},"off":"before"}')], ["참", { day: true, off: "before" }],
+  ["쉬는 날 규칙이 배열", { day: 25, off: ["before"] }], ["쉬는 날 규칙이 객체", JSON.parse('{"day":25,"off":{"toString":1}}')],
   ["쉬는 날 규칙 없음", { day: 25 }], ["모르는 규칙", { day: 25, off: "Before" }], ["원형 이름", { day: 25, off: "constructor" }], ["글자 하나", "25"]]) eq(parseRule(value), null, `2 규칙이 아니면 없는 것과 같다(${label})`);
 for (const [value, want] of [["2026-12-24", "2026-12-24"], ["2028-02-29", "2028-02-29"], ["2027-02-29", ""], ["2026-13-01", ""], ["2026-00-10", ""], ["2026-04-31", ""], ["2026-12-00", ""], ["2026-12-32", ""], ["2026-1-5", ""], ["2026-12-24T00:00", ""], ["", ""], [null, ""], ["1999-12-31", ""], ["2100-01-01", ""], ["' or 1=1--", ""]]) eq(validYmd(value), want, `2 날짜 ${JSON.stringify(value)}`);
 eq([nominal("2026-02", 31), nominal("2028-02", 30), nominal("2026-04", 31), nominal("2026-12", 25)], ["2026-02-28", "2028-02-29", "2026-04-30", "2026-12-25"], "2 없는 날은 말일이다");
@@ -82,15 +83,18 @@ eq([period("2026-12", { day: 25, off: "after" }).start, period("2027-02", { day:
   const wrong = [];
   for (const rule of RULES) for (const today of DAYS) {
     const now = periodOf(today, rule), before = period(addYm(now.ym, -1), rule), got = compareWindow(now, today, rule);
-    // 지난달 같은 날짜(없으면 말일)를 앞 기간 안으로 좁힌다. 기간의 마지막 날이면 앞 기간 전체다.
+    // 지난달 같은 날짜(없으면 말일)를 앞 기간 안으로 좁힌다. 오늘이 든 기간은 마지막 날에도 아직 진행 중이다.
     const [y, m, d] = today.split("-").map(Number), last = stamp(y, m, 0).getUTCDate(), same = ymdOf(stamp(y, m - 1, Math.min(d, last)));
-    const whole = today === now.end, early = !whole && same < before.start, end = whole ? before.end : early ? before.start : same > before.end ? before.end : same;
-    if (got.start !== before.start || got.end !== end || got.whole !== whole || got.early !== early) wrong.push(`${name(rule)} ${today} ${JSON.stringify(got)}`);
+    const early = same < before.start, end = early ? before.start : same > before.end ? before.end : same;
+    if (got.start !== before.start || got.end !== end || got.whole || got.early !== early) wrong.push(`${name(rule)} ${today} ${JSON.stringify(got)}`);
+    const past = compareWindow(before, today, rule), older = period(addYm(now.ym, -2), rule);
+    if (past.start !== older.start || past.end !== older.end || !past.whole || past.early) wrong.push(`${name(rule)} ${today} 지난 기간 ${JSON.stringify(past)}`);
   }
-  none(wrong, "4 진행 중이면 지난달 같은 날짜까지, 마지막 날이면 앞 기간 전체(규칙 93 × 730일)");
+  none(wrong, "4 진행 중이면 지난달 같은 날짜까지, 끝난 기간이면 앞 기간 전체(규칙 93 × 730일)");
 }
-none(DAYS.filter((today) => { const rule = { day: 1, off: "same" }, got = compareWindow(periodOf(today, rule), today, rule), pm = addYm(today.slice(0, 7), -1); const old = [`${pm}-01`, today === nominal(today.slice(0, 7), 31) ? nominal(pm, 31) : nominal(pm, Number(today.slice(8)))]; return got.start !== old[0] || got.end !== old[1]; }), "4 1일·그대로면 지금 화면의 비교(지난달 1일 ~ 같은 날짜)와 같다");
+none(DAYS.filter((today) => { const rule = { day: 1, off: "same" }, got = compareWindow(periodOf(today, rule), today, rule), pm = addYm(today.slice(0, 7), -1); const old = [`${pm}-01`, nominal(pm, Number(today.slice(8)))]; return got.start !== old[0] || got.end !== old[1]; }), "4 1일·그대로면 지금 화면의 비교(지난달 1일 ~ 같은 날짜)와 같다");
 eq(compareWindow(period("2026-12", R25), "2026-12-24", R25), { start: "2026-11-25", end: "2026-11-25", whole: false, early: true }, "4 막 시작한 날(지난달 24일은 앞 기간의 첫날보다 앞)은 견줄 것이 없다");
+eq(["2026-12-22", "2026-12-23"].map((today) => compareWindow(period("2026-11", R25), today, R25)), [{ start: "2026-10-23", end: "2026-11-22", whole: false, early: false }, { start: "2026-10-23", end: "2026-11-23", whole: false, early: false }], "4 월급날 전날(12/23)도 지난달 같은 날짜(11/23)까지다 — 앞 기간의 마지막 날(11/24)은 아직 넣지 않는다");
 eq(compareWindow(period("2026-10", R25), addDays("2026-11-24", 1), R25), { start: "2026-09-23", end: "2026-10-22", whole: true, early: false }, "4 끝난 기간은 앞 기간 전체와 견준다");
 
 // ── 5. 달력 달 ↔ 기간 ───────────────────────────────────────────────────────────────────────────
@@ -137,7 +141,8 @@ const on = (rule) => ({ on: true, ...rule }), off = (rule) => ({ on: false, ...r
       const { period: one, live } = state;
       if (!one) { wrong.push(`${label} 기간이 없음`); continue; }
       const first = `${addYm(plan.month, -11)}-01`, before = period(addYm(one.ym, -1), rule);
-      if (!(plan.readEnd >= one.next && first <= before.start && (!live || plan.readEnd > today))) wrong.push(`${label} 읽는 범위 ${first}~${plan.readEnd} 가 ${before.start}~${one.end} 를 못 덮는다`);
+      // 읽는 기록 = 열한 달 앞의 1일부터 그 달까지 + (기간이 다음 달로 넘어가면) 다음 달 첫날부터 기간 끝까지. 기간이 그 달에 걸쳐 있어 둘 사이에 빈 날이 없다.
+      if (!(first <= before.start && one.start < plan.monthNext && plan.monthNext === `${addYm(plan.month, 1)}-01` && one.next <= addDays(plan.monthNext, 41))) wrong.push(`${label} 읽는 범위 ${first}~${plan.monthNext} 와 이어 읽는 날이 ${before.start}~${one.end} 를 못 덮는다`);
       if (live !== (one.start <= today && today <= one.end) || one.start > today) wrong.push(`${label} 지금 기간 표시 ${live}`);
       if (!live && step.url.searchParams.get("cycle") !== one.start) wrong.push(`${label} 주소가 첫날이 아님`);
       if (live && step.url.searchParams.get("cycle")) wrong.push(`${label} 지금 기간인데 cycle`);
@@ -158,14 +163,14 @@ for (const [label, query, saved, want] of [
   const failed = (query) => { const url = at(`/my/analysis?household_id=h&${query}`), plan = readPlan(url, { today: T }); return viewState({ value: undefined, failed: true, plan, url }); };
   eq([failed("month=2026-10"), failed("cycle=2026-10-23&setup=payday")].map(({ go: to, period: one, failed: bad, setup, shown }) => [to, one, bad, setup, shown]), [["", null, true, false, true], ["", null, true, false, true]], "6 설정을 읽지 못하면 넘기지 않고 정하기 칸도 열지 않는다(1일 기준 + 한 줄)");
   const room = open("/my/analysis?household_id=h&cycle=2026-10-23&setup=payday", T, on(R25), { roomView: true });
-  eq([room.state.shown, room.state.go, room.state.period, room.state.setup, room.plan.cycle, room.plan.month, room.plan.readEnd], [false, "", null, false, "", "2026-12", "2027-01-01"], "6 방 전용 보기는 설정·주소와 상관없이 1일 기준이고 읽는 범위도 그 달까지다");
-  eq([readPlan(at("/my/analysis?month=2026-10"), { today: T }).readEnd, readPlan(at("/my/analysis"), { today: T }).readEnd, readPlan(at("/my/analysis?month=2027-01"), { today: T }).readEnd, readPlan(at("/my/analysis?cycle=2026-10-23"), { today: T }).readEnd, readPlan(at("/my/analysis"), { today: "2026-12-01" }).readEnd, readPlan(at("/my/analysis?cycle=2026-07-17"), { today: T }).readEnd], ["2026-11-01", "2027-01-24", "2027-02-01", "2026-12-07", "2027-01-15", "2026-09-01"], "6 읽는 끝: 지난 달·앞날 달은 그 달까지, 이번 달은 오늘 + 45일, 기간 주소는 첫날 + 45일(보여 주는 달이 더 길면 그 달까지)");
+  eq([room.state.shown, room.state.go, room.state.period, room.state.setup, room.plan.cycle, room.plan.month, room.plan.monthNext], [false, "", null, false, "", "2026-12", "2027-01-01"], "6 방 전용 보기는 설정·주소와 상관없이 1일 기준이고 읽는 범위도 그 달까지다");
+  eq(["", "month=2026-10", "month=2027-01", "month=2026-13", "cycle=2026-10-23", "cycle=2026-10-10", "month=2026-01&cycle=2026-10-23"].map((query) => { const { month, monthNext } = readPlan(at(`/my/analysis?${query}`), { today: T }); return `${month} ${monthNext}`; }), ["2026-12 2027-01-01", "2026-10 2026-11-01", "2027-01 2027-02-01", "2026-12 2027-01-01", "2026-11 2026-12-01", "2026-10 2026-11-01", "2026-11 2026-12-01"], "6 설정을 읽기 전에 정하는 달: 기간 주소는 그 기간이 가장 많이 든 달, 나머지는 예전처럼 고른 달·이번 달이다");
 }
 for (const [label, value, want] of [["켬", '{"on":true,"day":25,"off":"before"}', true], ["끔", '{"on":false,"day":25,"off":"before"}', false], ["이미 풀린 값", { on: true, day: 25, off: "same" }, true], ["on 이 글자", '{"on":"true","day":25,"off":"before"}', false], ["on 이 1", '{"on":1,"day":25,"off":"before"}', false]]) eq(open("/my/analysis", T, value).state.saved.on, want, `6 저장된 값(${label})`);
-for (const [label, value] of [["깨진 글", "{"], ["빈 글", ""], ["배열", "[]"], ["숫자", "7"], ["null", "null"], ["월급날 밖", '{"on":true,"day":40,"off":"before"}'], ["규칙 없음", '{"on":true,"day":25}']]) eq([open("/my/analysis", T, value).state.saved, open("/my/analysis", T, value).state.period], [null, null], `6 저장된 값을 풀 수 없으면 정하지 않은 것과 같다(${label})`);
-eq(["payday_day_required", "payday_save_failed", "payday_save_unknown", "constructor", "household_scope", ""].map((code) => !!open(`/my/analysis?err=${code}`, T, null).state.notice), [true, true, true, false, false, false], "6 알림은 이 기능의 까닭 셋만 보인다");
+for (const [label, value] of [["깨진 글", "{"], ["빈 글", ""], ["배열", "[]"], ["숫자", "7"], ["null", "null"], ["월급날 밖", '{"on":true,"day":40,"off":"before"}'], ["월급날이 배열", '{"on":true,"day":[25],"off":"before"}'], ["월급날이 객체", '{"on":true,"day":{"toString":1},"off":"before"}'], ["규칙 없음", '{"on":true,"day":25}']]) eq([open("/my/analysis", T, value).state.saved, open("/my/analysis", T, value).state.period], [null, null], `6 저장된 값을 풀 수 없으면 정하지 않은 것과 같다(${label})`);
+eq(["payday_day_required", "payday_save_failed", "payday_save_busy", "payday_save_unknown", "constructor", "household_scope", ""].map((code) => !!open(`/my/analysis?err=${code}`, T, null).state.notice), [true, true, true, true, false, false, false], "6 알림은 이 기능의 까닭 넷만 보인다");
 
 // ── 7. 화면 스크립트에 넘기는 기간들 ────────────────────────────────────────────────────────────────
-none(RULES.flatMap((rule) => ["2026-01-02", "2026-06-15", "2026-12-24", "2027-10-05"].filter((today) => { const one = periodOf(today, rule), { starts, at: index, live } = clientCycle({ period: one, rule, live: true }); return !(starts.length === 13 && index === 11 && live === true && starts[11] === one.start && starts[12] === one.next && starts[10] === period(addYm(one.ym, -1), rule).start && starts.every((start, i) => i === 0 || start > starts[i - 1])); }).map((today) => `${name(rule)} ${today}`)), "7 기간 첫날 열셋: 열두째가 보고 있는 기간, 마지막은 그다음 기간의 첫날");
+none(RULES.flatMap((rule) => ["2026-01-02", "2026-06-15", "2026-12-24", "2027-10-05"].filter((today) => { const one = periodOf(today, rule), { starts, at: index, live, since } = clientCycle({ period: one, rule, live: true }, "2026-05-02"); return !(starts.length === 13 && index === 11 && live === true && since === "2026-05-02" && starts[11] === one.start && starts[12] === one.next && starts[10] === period(addYm(one.ym, -1), rule).start && starts.every((start, i) => i === 0 || start > starts[i - 1])); }).map((today) => `${name(rule)} ${today}`)), "7 기간 첫날 열셋: 열두째가 보고 있는 기간, 마지막은 그다음 기간의 첫날");
 
 console.log(`PASS: V22.9.184 월급날 기준 한 달 — 쉬는 날 표·규칙 풀기·기간·비교 범위·달과 기간·넘어가는 주소와 읽는 범위 (${checks} checks)`);

@@ -225,7 +225,7 @@ const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
 const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
 // V22.9.173: 정산 완료 표시와 지출자 한꺼번에 바꾸기 안내를 더한 날 = /group-accountbook(‘모임 총무로 쓰기’)과 /faq(문항 둘)의 수정일이다.
 const SETTLED_GUIDE_DATE_V229173 = "2026-12-16";
-// V22.9.184: 소비 분석의 월급날 기준 보기가 생겨 /payday-budget-cycle 의 ‘말해가계부에서는’ 을 고친 날 = 그 글의 수정일이다. 그 글이 첫 화면의 ‘처음이라면 이 글부터’ 와
+// V22.9.184: 소비 분석의 월급날 기준 보기가 생겨 /payday-budget-cycle 의 ‘말해가계부에서는’ 을, 같은 날 /budget-ratio-guide 의 다음 달 예산 안내를 고친 날 = 두 글의 수정일이다. 두 글이 첫 화면의 ‘처음이라면 이 글부터’ 와
 // 글 목록에 있어 첫 화면(/)과 /articles 의 수정일도 이 날이 된다(content-pages.js — 목록의 글보다 이르지 않게 올린다).
 const PAYDAY_GUIDE_DATE_V229184 = "2026-12-24";
 

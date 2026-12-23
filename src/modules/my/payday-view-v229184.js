@@ -1,6 +1,6 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { safeError } from "../runtime/leases.js";
+import { safeError, withHouseholdSettingsRmw } from "../runtime/leases.js";
 import { redirectResponse } from "../runtime/http.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { verifyUserSession } from "../auth/user-session.js";
@@ -25,13 +25,13 @@ import { escapeHtml, nextMonthStart, numberWithCommas } from "../domain/transact
 // 이 화면에서 pay* 는 결제수단(payTitle·payChart)이라 화면의 이름은 cycle* 로 쓴다.
 // 방 전용 보기(카카오톡 단톡방에서 연 조회 전용 세션)는 저장할 수 없어 전환을 보이지 않고 1일 기준으로 그린다.
 const PAYDAY_VIEW_PREFIX_V229184 = "payday-view:v1";
-const PAYDAY_READ_AHEAD_DAYS_V229184 = 45; // 한 기간은 길어야 41일이라 첫날(또는 오늘)에서 45일이면 끝까지 들어간다.
 const PAYDAY_LIST_COUNT_V229184 = 12; // 이동 줄의 목록에 늘어놓는 최근 기간 수.
 const PAYDAY_WEEKDAYS_V229184 = "일월화수목금토";
 const PAYDAY_OFF_LABELS_V229184 = Object.freeze({ before: "앞 평일에 받아요", after: "다음 평일에 받아요", same: "날짜 그대로 볼게요" });
 const PAYDAY_NOTICES_V229184 = Object.freeze({
   payday_day_required: "월급날을 골라 주세요.",
   payday_save_failed: "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.",
+  payday_save_busy: "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 다시 눌러 주세요.",
   payday_save_unknown: "저장됐는지 확인하지 못했어요. 지금 보이는 기준이 고른 것과 다르면 다시 눌러 주세요.",
 });
 
@@ -47,16 +47,13 @@ function parsePaydayViewV229184(value) {
   return rule ? { on: saved.on === true, rule } : null;
 }
 
-// 설정을 읽기 전에 정하는 것: 어느 달의 예산을 읽고 기록을 어느 날 전까지 읽을지. 설정은 다른 읽기와 나란히 한 번에 읽으므로(호출 수·차례 그대로) 월급날 기준인지 아직 모른다 —
-// 그래서 이번 달과 기간 주소를 열 때는 기간이 끝날 수 있는 날까지 넉넉히 읽고, 1일 기준이면 그 달 뒤의 줄을 빼고 그린다.
+// 설정을 읽기 전에 정하는 것: 어느 달의 예산과 기록을 읽을지. 설정은 다른 읽기와 나란히 읽으므로 월급날 기준인지 아직 모르지만, 기간의 첫날만 알면 그 기간이 가장 많이 든 달을 정할 수 있다.
+// 기록은 켜든 끄든 그 달까지만 읽고, 월급날 기준인 기간이 다음 달로 넘어가면 넘어간 날만 이어서 읽는다(my/insight-page.js).
 function paydayReadPlanV229184(url, { today = "", roomView = false } = {}) {
   const asked = validMonth(url.searchParams.get("month")) || "";
   const cycle = roomView ? "" : paydayYmdV229184(url.searchParams.get("cycle"));
   const month = cycle ? paydayMonthOfStartV229184(cycle) : asked || today.slice(0, 7);
-  const monthNext = nextMonthStart(month);
-  const from = roomView ? "" : cycle || (month === today.slice(0, 7) ? today : "");
-  const ahead = from ? paydayAddDaysV229184(from, PAYDAY_READ_AHEAD_DAYS_V229184) : "";
-  return { asked, cycle, month, today, roomView, monthNext, readEnd: ahead > monthNext ? ahead : monthNext };
+  return { asked, cycle, month, today, roomView, monthNext: nextMonthStart(month) };
 }
 
 function paydayUrlV229184(householdId, extra = {}) {
@@ -101,39 +98,56 @@ function paydayViewStateV229184({ value = "", failed = false, plan, url }) {
 }
 
 // 화면 스크립트에 넘기는 기간들. starts 는 기간 첫날을 옛것부터 늘어놓은 것이고 starts[at] 이 보고 있는 기간, 마지막은 그다음 기간의 첫날이다.
-function paydayClientCycleV229184({ period, rule, live }) {
+// since 는 가계부를 시작한 날(만든 날, 더 앞선 기록이 있으면 그 날) — 위 요약과 같은 날을 보고 견줄지 정한다.
+function paydayClientCycleV229184({ period, rule, live }, since = "") {
   const starts = [];
   for (let shift = -(PAYDAY_LIST_COUNT_V229184 - 1); shift <= 1; shift += 1) starts.push(paydayPeriodV229184(paydayAddMonthsV229184(period.ym, shift), rule).start);
-  return { starts, at: PAYDAY_LIST_COUNT_V229184 - 1, live };
+  return { starts, at: PAYDAY_LIST_COUNT_V229184 - 1, live, since };
 }
 
 // ---------- 저장
 // 정하기 칸(월급날·쉬는 날 규칙을 함께 보냄)과 전환 단추(켜고 끄기만 보냄 — 저장된 월급날은 그대로)가 같은 주소로 온다. 내 보기만 바꾸는 일이라 그 가계부를 볼 수 있는
 // 사람이면 조회 전용도 바꿀 수 있다. 방 전용 보기는 라우터가 세션을 떼고 넘기므로 로그인하지 않은 사람과 같다.
+// 읽고 쓰는 일은 가계부 설정 잠금(챌린지 저장·가계부 지우기와 같은 잠금) 안에서 한다 — 전환 단추는 저장된 월급날을 그대로 다시 적으므로 다른 탭에서 방금 바꾼 월급날을
+// 옛 값으로 되돌릴 수 있고, 지우는 중인 가계부에 설정 한 줄이 되살아날 수 있다.
+// month 는 보던 달, cycle 은 보던 지난 기간의 첫날(지난 기간을 볼 때만)이다. 켜거나 월급날을 바꾸면 보던 기간의 가운데(첫날 + 15일)가 든 기간으로, 끄면 그 달로 돌아간다.
 async function handlePaydayViewSaveV229184(request, env) {
   const path = "/my/payday-view/save";
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
   const form = await request.formData();
   const text = (name) => String(form.get(name) || "").trim();
-  const householdId = text("household_id"), month = validMonth(text("month")) || "", on = text("on") === "1";
+  const householdId = text("household_id"), month = validMonth(text("month")) || "", cycle = paydayYmdV229184(text("cycle")), on = text("on") === "1";
   const { role, failed } = await readHouseholdRoleOrFailure(env, userId, householdId, { path });
   if (failed) return redirectResponse("/app?err=household_role_check_failed");
   if (!role || ["pending", "blocked"].includes(role)) return redirectResponse("/app?err=household_scope");
   const today = formatDate(nowKstDate()), thisMonth = today.slice(0, 7);
-  const back = (extra = {}, hash = "") => redirectResponse(`${paydayUrlV229184(householdId, { ...(month && month !== thisMonth ? { month } : {}), ...extra })}${hash}`);
+  const monthOnly = month && month !== thisMonth ? { month } : {};
+  const back = (extra = {}, hash = "") => redirectResponse(`${paydayUrlV229184(householdId, { ...(cycle ? { cycle } : monthOnly), ...extra })}${hash}`);
+  const typed = form.has("day"), chosen = typed ? paydayRuleV229184({ day: text("day"), off: text("off") }) : null;
+  if (typed && !chosen) return back({ setup: "payday", err: "payday_day_required" }, "#payday");
+  const key = paydayViewKeyV229184(householdId, userId);
+  let rule = null, writing = false;
   try {
-    const typed = form.has("day");
-    const rule = typed ? paydayRuleV229184({ day: text("day"), off: text("off") }) : parsePaydayViewV229184(await getSettingValueStrict(env, paydayViewKeyV229184(householdId, userId)))?.rule;
-    // 월급날을 고르지 않았거나, 정한 적이 없는데 켜기만 왔다 → 정하기 칸을 연다. 정한 적이 없는데 끄기가 왔으면 이미 1일 기준이다.
-    if (!rule) return on ? back({ setup: "payday", ...(typed ? { err: "payday_day_required" } : {}) }, "#payday") : back();
-    await saveSettingValue(env, paydayViewKeyV229184(householdId, userId), JSON.stringify({ on, day: rule.day, off: rule.off }));
-    if (!on || !month || month >= thisMonth) return on ? redirectResponse(paydayUrlV229184(householdId)) : back();
-    return redirectResponse(paydayUrlV229184(householdId, { cycle: paydayCycleParamV229184(paydayPeriodForMonthV229184(month, today, rule), rule, today) }));
+    rule = await withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
+      const next = chosen || parsePaydayViewV229184(await getSettingValueStrict(env, key))?.rule;
+      if (!next) return null;
+      assertFresh();
+      writing = true;
+      await saveSettingValue(env, key, JSON.stringify({ on, day: next.day, off: next.off }));
+      return next;
+    });
   } catch (err) {
-    rememberOpsEvent({ kind: "my_payday_view_failed", severity: "warn", path, method: "POST", detail: safeError(err) });
-    return back({ err: isUncertainStorageWrite(err) ? "payday_save_unknown" : "payday_save_failed" });
+    const detail = safeError(err);
+    if (/settings_rmw_busy/.test(detail)) return back({ err: "payday_save_busy" });
+    rememberOpsEvent({ kind: "my_payday_view_failed", severity: "warn", path, method: "POST", detail });
+    return back({ err: writing && isUncertainStorageWrite(err) ? "payday_save_unknown" : "payday_save_failed" });
   }
+  // 정한 적이 없는데 켜기만 왔다 → 정하기 칸을 연다. 정한 적이 없는데 끄기가 왔으면 이미 1일 기준이다.
+  if (!rule) return on ? back({ setup: "payday" }, "#payday") : back();
+  if (!on) return redirectResponse(paydayUrlV229184(householdId, monthOnly));
+  const period = cycle ? paydayPeriodOfV229184(paydayAddDaysV229184(cycle, 15), rule) : paydayPeriodForMonthV229184(month && month < thisMonth ? month : thisMonth, today, rule);
+  return redirectResponse(paydayUrlV229184(householdId, { cycle: paydayCycleParamV229184(period, rule, today) }));
 }
 
 // ---------- 그리기 (화면 CSS 는 1년 캐시 자산 assets/payday-view-css-v229184.js)
@@ -149,22 +163,25 @@ const paydayRangeV229184 = (period, live, today) => `${paydayYearV229184(period,
 // 전환 줄. 단추에 붙인 secondary 는 화면 공용의 ‘보내는 단추는 파란 바탕’ 규칙을 비켜 간다 — 없으면 고르지 않은 쪽이 칠해져 둘 다 고른 것처럼 보인다. 고른 쪽은 이 화면을 다시 여는 링크라, 정하기 칸을 열어 둔 화면에서는 칸을 닫는다. 반대쪽은 저장하고 넘어가는 단추다 — 다음에 열 때도 그 기준이다.
 function renderPaydayBarV229184({ state, householdId = "", month = "" }) {
   const { saved, period, setup, failed, notice } = state;
-  if (failed) return `<p class="cycleNotice" role="status">월급날 보기 설정을 불러오지 못해 1일 기준으로 보여 드려요. 잠시 뒤 새로고침해 주세요.</p>`;
-  const here = period ? (state.live ? {} : { cycle: period.start }) : { month };
+  const told = notice ? `<p class="cycleNotice" role="status">${escapeHtml(notice)}</p>` : "";
+  if (failed) return `<p class="cycleNotice" role="status">월급날 보기 설정을 불러오지 못해 1일 기준으로 보여 드려요. 잠시 뒤 새로고침해 주세요.</p>${told}`;
+  const cycle = period && !state.live ? period.start : "", here = period ? { cycle } : { month };
   const plain = escapeHtml(paydayUrlV229184(householdId, here)), open = escapeHtml(paydayUrlV229184(householdId, { ...here, setup: "payday" }));
   const link = (label, href, current) => `<a href="${href}"${current ? ' aria-current="true"' : ""}>${label}</a>`;
-  const toggle = (label, on) => `<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="on" value="${on}"/><button type="submit" class="secondary">${label}</button></form>`;
+  const toggle = (label, on) => `<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/>${paydaySeenFieldsV229184(month, cycle)}<input type="hidden" name="on" value="${on}"/><button type="submit" class="secondary">${label}</button></form>`;
   const first = period ? toggle("1일 기준", "0") : link("1일 기준", plain, !setup);
   const second = period ? link("월급날 기준", plain, true) : setup || !saved ? link("월급날 기준", `${open}#payday`, setup) : toggle("월급날 기준", "1");
-  const told = notice ? `<p class="cycleNotice" role="status">${escapeHtml(notice)}</p>` : "";
   const rule = period ? `<span class="cycleRule">월급날 ${paydayDayNameV229184(saved.rule.day)}<a href="${open}#payday" aria-label="월급날 바꾸기">바꾸기</a></span>` : "";
-  return `<div class="cycleBar"><div class="cycleSeg" role="group" aria-label="한 달을 나누는 기준">${first}${second}</div>${rule}</div>${setup ? renderPaydaySetupV229184({ rule: saved?.rule, householdId, month, close: plain, notice: told }) : told}`;
+  return `<div class="cycleBar"><div class="cycleSeg" role="group" aria-label="한 달을 나누는 기준">${first}${second}</div>${rule}</div>${setup ? renderPaydaySetupV229184({ rule: saved?.rule, householdId, month, cycle, close: plain, notice: told }) : told}`;
 }
 
-function renderPaydaySetupV229184({ rule = null, householdId = "", month = "", close = "", notice = "" }) {
+// 저장한 뒤 보던 자리로 돌아오게 함께 보내는 칸.
+const paydaySeenFieldsV229184 = (month, cycle) => `<input type="hidden" name="month" value="${escapeHtml(month)}"/>${cycle ? `<input type="hidden" name="cycle" value="${escapeHtml(cycle)}"/>` : ""}`;
+
+function renderPaydaySetupV229184({ rule = null, householdId = "", month = "", cycle = "", close = "", notice = "" }) {
   const days = Array.from({ length: 31 }, (_, index) => index + 1).map((day) => `<option value="${day}"${rule?.day === day ? " selected" : ""}>${paydayDayNameV229184(day)}</option>`).join("");
   const offs = PAYDAY_OFF_RULES_V229184.map((off) => `<label><input type="radio" name="off" value="${off}"${off === (rule?.off || "before") ? " checked" : ""}/><span>${PAYDAY_OFF_LABELS_V229184[off]}</span></label>`).join("");
-  return `<section class="cycleSet" id="payday" aria-labelledby="cycleSetTitle"><div class="cycleSetHead"><h2 id="cycleSetTitle">월급날이 며칠인가요?</h2><a href="${close}">닫기</a></div><p>월급날부터 다음 월급날 전날까지를 한 달로 묶어 보여 드려요. 나에게만 이렇게 보이고, 예산과 정산은 바뀌지 않아요.</p>${notice}<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="on" value="1"/><label class="cycleSetDay"><span>월급날</span><select name="day" required>${rule ? "" : '<option value="" selected>골라 주세요</option>'}${days}</select></label><fieldset><legend>월급날이 쉬는 날이면</legend><div class="cycleSetOffs">${offs}</div></fieldset><button type="submit">월급날 기준으로 보기</button></form></section>`;
+  return `<section class="cycleSet" id="payday" aria-labelledby="cycleSetTitle"><div class="cycleSetHead"><h2 id="cycleSetTitle">월급날이 며칠인가요?</h2><a href="${close}">닫기</a></div><p>월급날부터 다음 월급날 전날까지를 한 달로 묶어 보여 드려요. 나에게만 이렇게 보이고, 예산과 정산은 바뀌지 않아요.</p>${notice}<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/>${paydaySeenFieldsV229184(month, cycle)}<input type="hidden" name="on" value="1"/><label class="cycleSetDay"><span>월급날</span><select name="day" required>${rule ? "" : '<option value="" selected>골라 주세요</option>'}${days}</select></label><fieldset><legend>월급날이 쉬는 날이면</legend><div class="cycleSetOffs">${offs}</div></fieldset><button type="submit">월급날 기준으로 보기</button></form></section>`;
 }
 
 // 이동 줄(달 이동 줄과 같은 모양). 목록에서 고르면 ‘이동’ 단추가 나타나고, 단추를 눌러야 넘어간다(달 고르개와 같다 — 고르는 중에 넘어가지 않게).
@@ -182,12 +199,13 @@ function renderPaydayNavigatorV229184({ state, householdId = "" }) {
 // 시작이나 다음 월급날이 적은 날짜와 다를 때의 까닭 한 줄.
 function paydayMovedNotesV229184({ period, rule, live }) {
   const notes = [], from = paydayNominalV229184(period.ym, rule.day), next = paydayNominalV229184(paydayAddMonthsV229184(period.ym, 1), rule.day);
-  if (period.start !== from) notes.push(`${paydayShortV229184(from)}은 쉬는 날이라 ${paydayShortV229184(period.start)} ${paydayWeekdayNameV229184(period.start)}요일부터 셌어요.`);
-  if (period.next !== next) notes.push(`${paydayShortV229184(next)}은 쉬는 날이라 ${live ? `다음 월급날은 ${paydayShortV229184(period.next)} ${paydayWeekdayNameV229184(period.next)}요일이에요.` : `${paydayShortV229184(period.end)} ${paydayWeekdayNameV229184(period.end)}요일까지 셌어요.`}`);
+  const say = (ymd) => `${paydayLongV229184(ymd)} ${paydayWeekdayNameV229184(ymd)}요일`;
+  if (period.start !== from) notes.push(`${paydayLongV229184(from)}은 쉬는 날이라 ${say(period.start)}부터 셌어요.`);
+  if (period.next !== next) notes.push(`${paydayLongV229184(next)}은 쉬는 날이라 ${live ? `다음 월급날은 ${say(period.next)}이에요.` : `${say(period.end)}까지 셌어요.`}`);
   return notes;
 }
 
-// 기간 요약의 숫자. 쓴 돈·들어온 돈은 그 기간의 기록 전부(오늘 뒤 날짜로 미리 적은 것 포함 — 위 1일 기준 요약과 같다)이고, 앞 기간과의 비교는 오늘까지만 센다.
+// 기간 요약의 숫자. 쓴 돈·들어온 돈은 그 기간의 기록 전부(오늘 뒤 날짜로 미리 적은 것 포함 — 1일 기준 요약과 같다. 포함했으면 그 칸에 적는다)이고, 앞 기간과의 비교는 오늘까지만 센다.
 // 비교는 가계부를 만든 날(더 앞선 기록이 있으면 그 날)이 앞 기간의 첫날보다 뒤면 하지 않는다 — 기록하지 않은 날과 견주면 늘 ‘더 썼어요’ 가 된다.
 function paydaySummaryV229184({ period, rule, live, today }, rows = [], startedOn = "") {
   const sum = (income, from, to) => rows.reduce((total, row) => {
@@ -200,7 +218,7 @@ function paydaySummaryV229184({ period, rule, live, today }, rows = [], startedO
   const comparable = !compare.early && !(startedOn && startedOn > compare.start);
   const previous = comparable ? sum(false, compare.start, compare.end) : 0;
   return {
-    expense, income, balance: income - expense, planned: expense - seen, seen,
+    expense, income, balance: income - expense, planned: expense - seen, plannedIncome: income - sum(true, period.start, seenEnd),
     compare: comparable && previous > 0 ? { ...compare, amount: previous, gap: seen - previous } : null,
     nth: paydayDayGapV229184(period.start, seenEnd) + 1, left: live ? paydayDayGapV229184(today, period.next) : 0,
   };
@@ -211,16 +229,17 @@ function renderPaydaySummaryV229184({ state, rows = [], householdId = "", month 
   const hasIncome = data.income > 0, percent = hasIncome ? Math.round(data.expense / data.income * 100) : 0;
   const rate = hasIncome ? Math.min(100, percent) : Math.round(data.nth / period.days * 100);
   const query = `month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`;
+  const early = (value) => (value > 0 ? ` · 미리 적은 ${paydayWonV229184(value)} 포함` : "");
   const tiles = [
-    [`쓴 돈${data.planned > 0 ? ` · 미리 적은 ${paydayWonV229184(data.planned)} 포함` : ""}`, paydayWonV229184(data.expense)],
-    ["들어온 돈", hasIncome ? paydayWonV229184(data.income) : "적은 수입 없음"],
+    [`쓴 돈${early(data.planned)}`, paydayWonV229184(data.expense)],
+    [`들어온 돈${early(data.plannedIncome)}`, hasIncome ? paydayWonV229184(data.income) : "적은 수입 없음"],
     [hasIncome && data.balance < 0 ? "더 쓴 돈" : "남은 돈", hasIncome ? paydayWonV229184(Math.abs(data.balance)) : "–"],
     live ? [`다음 월급날 ${paydayShortV229184(period.next)}(${paydayWeekdayNameV229184(period.next)})`, `${data.left}일 남음`] : ["하루 평균 쓴 돈", paydayWonV229184(data.expense / period.days)],
   ];
   const lines = [], perDay = data.left > 1 ? Math.floor(data.balance / data.left / 100) * 100 : 0;
   if (live && hasIncome && data.balance > 0) {
     if (data.left === 1) lines.push("내일이 월급날이에요.");
-    else if (perDay > 0) lines.push(`남은 돈을 다음 월급날까지 나누면 하루 <b>${paydayWonV229184(perDay)}</b>이에요.`);
+    else if (perDay > 0) lines.push(`남은 돈을 다음 월급날까지 나누면 하루 <b>${paydayWonV229184(perDay)}</b>이에요.${data.plannedIncome > 0 ? " 미리 적은 수입까지 넣은 금액이에요." : ""}`);
   }
   if (!hasIncome) lines.push(live ? "월급을 수입으로 적어 두면 남은 돈과 하루에 쓸 수 있는 돈도 보여 드려요." : "월급을 수입으로 적어 두면 남은 돈도 보여 드려요.");
   if (data.compare) {

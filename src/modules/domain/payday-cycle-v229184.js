@@ -51,10 +51,11 @@ function isPaydayOffDayV229184(ymd) {
   return weekday === 0 || weekday === 6 || PAYDAY_HOLIDAYS_V229184.has(ymd) || PAYDAY_FIXED_HOLIDAYS_V229184.has(monthDay) || (monthDay === "07-17" && ymd >= "2026");
 }
 
-// 저장·폼에서 온 값을 규칙으로. 월급날이 1~31 의 정수가 아니거나 쉬는 날 규칙이 셋 중 하나가 아니면 null.
+// 저장·폼에서 온 값을 규칙으로. 월급날이 1~31 의 정수(숫자나 글자)가 아니거나 쉬는 날 규칙이 셋 중 하나가 아니면 null.
+// 글자로 바꾸기 전에 자료형부터 본다 — 저장된 값이 깨져 그 칸에 객체·배열이 들어 있어도 화면이 멈추거나 그 값을 월급날로 읽지 않게.
 function paydayRuleV229184(value) {
-  const day = String(value?.day ?? ""), off = String(value?.off ?? "");
-  if (!/^(?:[1-9]|[12]\d|3[01])$/.test(day) || !PAYDAY_OFF_RULES_V229184.includes(off)) return null;
+  const day = value?.day, off = value?.off;
+  if (!["number", "string"].includes(typeof day) || !/^(?:[1-9]|[12]\d|3[01])$/.test(String(day)) || !PAYDAY_OFF_RULES_V229184.includes(off)) return null;
   return { day: Number(day), off };
 }
 
@@ -98,11 +99,12 @@ function paydayMonthOfStartV229184(start) {
   return paydayAddDaysV229184(start, 15).slice(0, 7);
 }
 
-// 앞 기간과 견줄 범위. 끝난 기간은 앞 기간 전체와, 진행 중이면 앞 기간의 ‘지난달 같은 날짜’ 까지와 견준다 — 날수로 맞추면 매달 1일에 나가는 월세처럼
-// 날짜가 정해진 지출이 한쪽에만 들어 며칠 동안 크게 어긋난다. 1일 기준에서는 두 방법이 같다. early = 지난달 같은 날짜가 아직 앞 기간의 첫날보다 앞(기간이 막 시작함).
+// 앞 기간과 견줄 범위. 끝난 기간은 앞 기간 전체와, 진행 중이면(마지막 날도) 앞 기간의 ‘지난달 같은 날짜’ 까지와 견준다 — 날수로 맞추면 매달 1일에 나가는 월세처럼
+// 날짜가 정해진 지출이 한쪽에만 들어 며칠 동안 크게 어긋난다. 1일 기준에서는 두 방법이 같다. early = 지난달 같은 날짜가 아직 앞 기간의 첫날보다 앞(기간이 막 시작함) — 견주지 않는다.
+// 화면 스크립트의 cyclePrevWindow(client/insight-main.js)가 같은 규칙이다.
 function paydayCompareWindowV229184(period, today, rule) {
   const before = paydayPeriodV229184(paydayAddMonthsV229184(period.ym, -1), rule);
-  if (today >= period.end) return { start: before.start, end: before.end, whole: true, early: false };
+  if (today > period.end) return { start: before.start, end: before.end, whole: true, early: false };
   const same = paydayNominalV229184(paydayAddMonthsV229184(today.slice(0, 7), -1), Number(today.slice(8)));
   const early = same < before.start;
   return { start: before.start, end: early ? before.start : same > before.end ? before.end : same, whole: false, early };
