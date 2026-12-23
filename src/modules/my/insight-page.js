@@ -19,8 +19,9 @@ import {
   reportChallengeSettingsKey, reportUxCss,
 } from "./report-challenge.js";
 import {
-  paydayClientCycleV229184, paydayReadPlanV229184, paydayViewKeyV229184, paydayViewStateV229184,
-  renderPaydayBarV229184, renderPaydayNavigatorV229184, renderPaydaySummaryV229184,
+  paydayAheadRangeV229184, paydayClientCycleV229184, paydayReadPlanV229184, paydayViewKeyV229184,
+  paydayViewStateV229184, renderPaydayBarV229184, renderPaydayNavigatorV229184,
+  renderPaydaySummaryV229184,
 } from "./payday-view-v229184.js";
 import {
   budgetExpenseRows, insightClientMain, insightObservedWindow, insightPaceComparison,
@@ -96,18 +97,23 @@ async function readInsightSettingsV229184(env, { householdId, userId, plan, url 
   let failed = false;
   const settings = await fetchSettingValuesByKeysV22995(env, [challengeKey, paydayKey], { onFailure: () => { failed = true; } });
   const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed, plan, url });
-  const ahead = payday.period && payday.period.next > plan.monthNext
-    ? await fetchAdminRowsRange(env, { householdId, start: plan.monthNext, end: payday.period.next, limit: 9001, complete: false, analysisReceipt: true })
-    : null;
+  const range = paydayAheadRangeV229184(payday, plan);
+  const ahead = range ? await fetchAdminRowsRange(env, { householdId, ...range, limit: 9001, complete: false, analysisReceipt: true }) : null;
   return { challengeValue: settings.get(challengeKey) || "", payday, ahead };
 }
 
-// 이어 읽은 것까지 하나로 본 받은 정보. 둘 다 온전할 때만 온전하다.
-function joinedReceiptV229184(ahead, main) {
+// 이어 읽은 날(ahead)과 그 달까지의 기록(main)을 하나로. 이어 읽은 날은 모두 그 달 뒤라 앞에 붙이면 날짜 내림차순 그대로다. 받은 정보는 둘 다 온전할 때만 온전하다.
+// 두 읽기 사이에 날짜를 고친 기록은 양쪽에 들어올 수 있다 — 한 번만 세고, 한 읽기 안에서 겹쳤을 때(fetchPostgrestRows)처럼 ‘어긋남’ 으로 알린다. 양쪽에서 빠진 것은 알 수 없다(새로고침하면 맞는다).
+function joinAheadV229184(ahead, main) {
+  const seen = new Set(ahead.rows.map((row) => row.id)), rest = main.rows.filter((row) => !seen.has(row.id));
+  const one = ahead.receipt, two = main.receipt;
   return {
-    status: main.status === "complete" ? ahead.status : main.status,
-    total: ahead.total === null || main.total === null ? null : ahead.total + main.total,
-    received: ahead.received + main.received, pages: ahead.pages + main.pages,
+    rows: [...ahead.rows, ...rest],
+    receipt: {
+      status: rest.length < main.rows.length ? "inconsistent" : two.status === "complete" ? one.status : two.status,
+      total: one.total === null || two.total === null ? null : one.total + two.total,
+      received: one.received + two.received, pages: one.pages + two.pages,
+    },
   };
 }
 
@@ -142,10 +148,9 @@ async function handleMyInsightPage(request, env, url) {
   ]);
   if (payday.go) return redirectResponse(payday.go);
   const refundDeductions = refund.entries || [];
-  // 이어 읽은 날은 모두 그 달 뒤라 앞에 붙이면 날짜 내림차순 그대로다.
-  const rawRows = ahead ? [...ahead.rows, ...history.rows] : history.rows;
+  const { rows: rawRows, receipt: received } = ahead ? joinAheadV229184(ahead, history) : history;
   const truncated = rawRows.length > 9000;
-  const receipt = { ...(ahead ? joinedReceiptV229184(ahead.receipt, history.receipt) : history.receipt), ...(truncated ? { status: "limit" } : {}) };
+  const receipt = { ...received, ...(truncated ? { status: "limit" } : {}) };
   const rows = attachSpenderNames(rawRows.slice(0, 9000), members);
   const currentStart = `${month}-01`;
   const currentEnd = nextMonthStart(month);

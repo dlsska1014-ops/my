@@ -2,8 +2,8 @@
 //  · 정하지 않은 사람의 화면은 전환 줄 하나 말고 예전과 같고, 받는 기록에 그 달 뒤의 것이 섞이지 않는다. 정한 사람에게만, 그 가계부의 소비 분석에서만 바뀐다.
 //  · 요약의 숫자는 이 파일에서 손으로 더한 값과 견준다. 앞 기간과의 비교는 ‘지난달 같은 날짜’ 까지다.
 //  · 내 보기만 바꾸는 저장이라 조회 전용도 되고, 로그인하지 않았거나 그 가계부 사람이 아니면(승인 대기·막힘·방 전용 보기 포함) 저장하지 않는다.
-//  · 1일 기준의 DB 요청(9번)과 받는 자료는 앞날에 적어 둔 기록이 몇 건이든 예전과 같다. 월급날 기준에서 기간이 다음 달로 넘어갈 때만 넘어간 날을 한 번 더 읽는다.
-//  · 설정을 읽지 못하면 1일 기준으로 그리고 한 줄로 알린다. 저장은 가계부 설정 잠금 안에서 해 겹친 저장이 서로의 값을 되돌리지 않는다.
+//  · 1일 기준의 DB 요청(9번)과 받는 자료는 앞날에 적어 둔 기록이 몇 건이든 예전과 같다. 월급날 기준에서 기간이 다음 달로 넘어갈 때만 넘어간 날을 이어 읽는다(그 날의 기록 1,000건마다 요청 하나).
+//  · 설정을 읽지 못하면 1일 기준으로 그리고 한 줄로 알린다. 저장은 가계부 설정 잠금 안에서 해 겹친 저장이 서로의 값을 되돌리지 않고, 결과를 모르는 저장은 잠금을 남겨 늦게 닿은 쓰기가 뒤에 고른 값을 덮지 않는다.
 // 오프라인: 픽스처 + app.fetch(DB·바깥 요청 없음), 시계 2026-12-10 12:00 KST.
 import { app, BASE, beforePaydayViewV229184, ctx, failure, formFields, intercept, page, post, putSetting, settingValue } from "./lib-audit-v22934.mjs";
 import { insightBrowser } from "./lib-insight-browser.mjs";
@@ -148,6 +148,13 @@ for (const [when, parts, not] of [
   ["2026-12-24 12:00", ["12월 24일 ~ 1월 24일", "12월 25일은 쉬는 날이라 12월 24일 목요일부터 셌어요.", "32일 남음"], ["썼어요", "내일이"]],
   ["2026-11-25 12:00", ["11월 25일 ~ 12월 23일", "29일 남음", "지난달 25일까지(10/23 ~ 10/25)보다"], ["내일이"]],
 ]) await scene(`3 ${when}`, async (fx) => { seedRows(fx); setView(fx, true); const text = words(sumOf((await open(fx)).html)); has(text, parts, `3 ${when.slice(0, 10)} 의 요약`); hasNot(text, not, `3 ${when.slice(0, 10)} 에 없는 글`); }, { when });
+await scene("3 앞 기간을 다 견주는 진행 중인 날", async (fx) => {
+  // 11/1 은 일요일이라 월급날이 11/2 로 밀렸고, 지난달 같은 날짜(10/1)는 앞 기간(9/1~9/30) 뒤다.
+  seedRows(fx, [["2026-09-30", "expense", 100, "식비", "앞 기간의 마지막 날"], ["2026-10-01", "expense", 100, "식비", "이번 기간의 첫날"]]); setView(fx, true, 1, "after");
+  const text = words(sumOf((await open(fx)).html));
+  has(text, ["10월 1일 ~ 11월 1일", "1일 남음", "앞 기간(9/1 ~ 9/30)과 같은 금액을 썼어요."], "3 앞 기간의 끝까지 다 견주면 ‘앞 기간’ 이라고 적는다");
+  hasNot(text, ["지난달"], "3 9월 30일을 ‘지난달 30일’ 이라고 하지 않는다(11월 1일의 지난달은 10월이다)");
+}, { when: "2026-11-01 12:00" });
 await scene("3 달을 넘기는 기간", async (fx) => {
   seedRows(fx); setView(fx, true);
   const { html } = await open(fx), data = dataOf(html);
@@ -246,8 +253,23 @@ await scene("6 건수 경계", async (fx) => {
   const look = async (count, ahead, on, day = 25) => { seedRows(fx, [...many(count), ...later(ahead)]); setView(fx, on, day, "same"); const { result, log } = await watch(() => open(fx)), data = dataOf(result.html), { status, total, received, pages } = data.receipt; return [log.length, data.rows.length, data.truncated, status, total, received, pages, result.html.includes("data-insight-incomplete"), !!sumOf(result.html) || result.html.includes('id="reportCockpitTitle"')].join(" "); };
   const plain = []; for (const [count, ahead] of [[0, 1001], [999, 2], [1000, 1], [8999, 3], [9000, 1000], [9001, 3], [9002, 0]]) plain.push(await look(count, ahead, false));
   same(plain, ["9 0 false complete 0 0 1 false true", "9 999 false complete 999 999 1 false true", "9 1000 false complete 1000 1000 1 false true", "17 8999 false complete 8999 8999 9 false true", "17 9000 false complete 9000 9000 9 false true", "18 9000 true limit 9001 9001 10 true false", "18 9000 true limit 9002 9001 10 true false"], "6 1일 기준: 앞날 기록은 요청 수·건수·판정에 들지 않는다(요청·줄·넘침·상태·전체·받은 수·쪽·모자람 안내·요약)");
-  const cycle = []; for (const [count, ahead, day] of [[8990, 3, 25], [999, 2, 10], [8998, 2, 10], [8999, 2, 10], [9001, 0, 10]]) cycle.push(await look(count, ahead, true, day));
-  same(cycle, ["17 8990 false complete 8990 8990 9 false true", "10 1001 false complete 1001 1001 2 false true", "18 9000 false complete 9000 9000 10 false true", "18 9000 true limit 9001 9001 10 true false", "19 9000 true limit 9001 9001 11 true false"], "6 월급날 기준: 넘어간 날의 기록까지 더해 9,000건이면 모두 받은 것이고, 넘으면 요약을 그리지 않는다");
+  const cycle = []; for (const [count, ahead, day] of [[8990, 3, 25], [999, 2, 10], [0, 999, 10], [0, 1000, 10], [0, 1001, 10], [8998, 2, 10], [8999, 2, 10], [9001, 0, 10]]) cycle.push(await look(count, ahead, true, day));
+  same(cycle, ["17 8990 false complete 8990 8990 9 false true", "10 1001 false complete 1001 1001 2 false true", "10 999 false complete 999 999 2 false true", "10 1000 false complete 1000 1000 2 false true", "11 1001 false complete 1001 1001 3 false true", "18 9000 false complete 9000 9000 10 false true", "18 9000 true limit 9001 9001 10 true false", "19 9000 true limit 9001 9001 11 true false"], "6 월급날 기준: 넘어간 날의 기록까지 더해 9,000건이면 모두 받은 것이고, 넘으면 요약을 그리지 않는다. 넘어간 날도 1,000건씩 끝까지 읽는다");
+});
+await scene("6 두 읽기 사이에 날짜를 고침", async (fx) => {
+  // 그 달까지의 기록을 읽은 뒤, 넘어간 날을 읽기 전에 12/30 의 지출이 1/5 로 옮겨진다 → 두 읽기에 모두 들어온다.
+  seedRows(fx, [["2026-12-10", "expense", 4000, "식비", "가"], ["2026-12-30", "expense", 100, "식비", "옮긴 기록"]]); setView(fx, true, 10, "same");
+  const stop = intercept(async ({ url, method, forward }) => {
+    if (method !== "GET" || !url.pathname.endsWith("/transactions") || !url.search.includes("transaction_date=gte.2027-01-01")) return null;
+    await new Promise((done) => setTimeout(done, 40));
+    fx.db.transactions.find((row) => row.memo === "옮긴 기록").transaction_date = "2027-01-05";
+    return forward();
+  });
+  try {
+    const { status, html } = await open(fx), data = dataOf(html);
+    same([status, data.rows.map((row) => [row[0], row[2]]), data.receipt.status, html.includes("data-insight-incomplete"), !!sumOf(html)], [200, [["2027-01-05", 100], ["2026-12-10", 4000]], "inconsistent", true, false], "6 같은 기록이 두 읽기에 들어오면 한 번만 세고, 다 받지 못한 화면으로 그린다(두 배가 된 금액을 맞는 것처럼 보이지 않는다)");
+  } finally { stop(); }
+  has(words(sumOf((await open(fx)).html)), "쓴 돈 · 미리 적은 100원 포함 4,100원", "6 다시 열면 맞는 금액이다");
 });
 await scene("6 이어 읽기가 온전하지 않음", async (fx) => {
   seedRows(fx); setView(fx, true, 10, "same");
@@ -318,7 +340,7 @@ await scene("7 겹친 저장", async (fx) => {
   const count = ops("my_payday_view_failed").length;
   const locked = intercept(async (request) => (request.url.pathname.endsWith("/rpc/accountbook_claim_operation") ? new Response(JSON.stringify([{ acquired: false, locked_until: "2026-12-10T03:05:00.000Z" }]), { status: 200, headers: { "content-type": "application/json" } }) : null));
   try { const busy = await save(fx, { on: "1", month: "2026-11", cycle: "2026-10-23" }); same([here(busy.location), savedView(fx), ops("my_payday_view_failed").length - count], [`${ANALYSIS}&cycle=2026-10-23&err=payday_save_busy`, '{"on":false,"day":10,"off":"same"}', 0], "7 다른 저장이 잠금을 쥐고 있으면 바꾸지 않고 겹쳤다고 한다(운영 사건은 아니다)"); } finally { locked(); }
-  has(noticeOf((await open(fx, "&err=payday_save_busy")).html), "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 다시 눌러 주세요.", "7 겹친 저장의 안내 한 줄");
+  has(noticeOf((await open(fx, "&err=payday_save_busy")).html), "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 잠시 뒤 다시 눌러 주세요.", "7 겹친 저장의 안내 한 줄");
   const gone = intercept(async (request) => (request.method === "GET" && request.url.pathname.endsWith("/households") && request.url.searchParams.get("select") === "id" ? new Response("[]", { status: 200, headers: { "content-type": "application/json" } }) : null));
   try { const late = await save(fx, { on: "1" }); same([here(late.location), savedView(fx)], [`${ANALYSIS}&err=payday_save_failed`, '{"on":false,"day":10,"off":"same"}'], "7 그 사이 가계부가 지워졌으면 설정 한 줄을 되살리지 않는다"); } finally { gone(); }
 });
@@ -332,7 +354,7 @@ await scene("7 저장 실패", async (fx) => {
   const lost = await broken(isWrite, async (request) => { await request.forward(); throw new TypeError("connection lost"); }, { on: "1", month: "2026-10" });
   same([lost, savedView(fx)], [[`${ANALYSIS}&month=2026-10&err=payday_save_unknown`, 1], '{"on":true,"day":25,"off":"before"}'], "7 답만 잃으면 확인하지 못했다고 하고 보던 달로 돌아간다");
   setView(fx, false);
-  has(noticeOf((await open(fx, "&err=payday_save_failed")).html), "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.", "7 실패 안내 한 줄"); has(noticeOf((await open(fx, "&err=payday_save_unknown")).html), "저장됐는지 확인하지 못했어요.", "7 모르는 결과의 안내 한 줄");
+  has(noticeOf((await open(fx, "&err=payday_save_failed")).html), "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.", "7 실패 안내 한 줄"); has(noticeOf((await open(fx, "&err=payday_save_unknown")).html), "저장됐는지 확인하지 못했어요. 지금 보이는 기준이 고른 것과 다르면 2분쯤 뒤에 다시 눌러 주세요.", "7 모르는 결과의 안내 한 줄");
   same(noticeOf((await open(fx, "&err=%3Cscript%3E")).html), "", "7 모르는 까닭은 적지 않는다");
   // 설정 읽기 실패: 1일 기준 + 한 줄, 켜 둔 사람도 넘기지 않는다.
   setView(fx, true);
@@ -340,6 +362,41 @@ await scene("7 저장 실패", async (fx) => {
   try { for (const query of ["", "&cycle=2026-10-23", "&month=2026-10&setup=payday"]) { const { status, html } = await open(fx, query); same([status, noticeOf(html), !!barOf(html), !!setOf(html), !!sumOf(html), html.includes('id="reportCockpitTitle"'), Object.hasOwn(dataOf(html), "cycle")], [200, "월급날 보기 설정을 불러오지 못해 1일 기준으로 보여 드려요. 잠시 뒤 새로고침해 주세요.", false, false, false, true, false], `7 설정을 읽지 못하면 1일 기준과 한 줄(${query || "주소 값 없음"})`); }
     const both = (await open(fx, "&err=payday_save_unknown")).html; same([...both.matchAll(/<p class="cycleNotice"[^>]*>([\s\S]*?)<\/p>/g)].map(([, line]) => strip(line).split(". ")[0]), ["월급날 보기 설정을 불러오지 못해 1일 기준으로 보여 드려요", "저장됐는지 확인하지 못했어요"], "7 저장 결과를 모르는데 설정도 읽지 못하면 두 줄을 모두 적는다"); } finally { stop(); }
   for (const value of ["{", "[]", "", '{"on":true,"day":99,"off":"before"}', '{"on":true,"day":[25],"off":"before"}', '{"on":true,"day":{"toString":1},"off":"before"}', '{"on":true,"day":25,"off":{"toString":1}}']) { putSetting(fx, key(), value); const { status, html } = await open(fx); same([status, words(barOf(html)), !!sumOf(html)], [200, "1일 기준 월급날 기준", false], `7 풀 수 없는 설정(${value || "빈 글"})은 정하지 않은 것과 같다`); }
+});
+
+const isSettingWrite = ({ url, method }) => method === "POST" && url.pathname.endsWith("/accountbook_settings");
+await scene("7 늦게 닿은 저장", async (fx) => {
+  // 25일로 바꾸는 저장의 연결이 끊기고, 그 쓰기는 한참 뒤에 저장소에 닿는다.
+  seedRows(fx); setView(fx, true, 10, "same");
+  let arrive = null;
+  const stop = intercept(async (request) => { if (!isSettingWrite(request) || arrive) return null; arrive = () => request.forward(); throw new TypeError("connection lost"); });
+  try {
+    const first = await save(fx, { on: "1", day: "25", off: "same" }), second = await save(fx, { on: "1", day: "5", off: "same" });
+    same([here(first.location), here(second.location), savedView(fx)], [`${ANALYSIS}&err=payday_save_unknown`, `${ANALYSIS}&err=payday_save_busy`, '{"on":true,"day":10,"off":"same"}'], "7 결과를 모르는 저장이 남아 있는 동안에는 다음 저장을 받지 않는다(받았다고 해 놓고 늦게 닿은 쓰기가 덮지 않게)");
+    await arrive();
+    const lock = fx.db.accountbook_operation_locks.find((row) => row.operation_key === `household-settings-rmw:${HH}`), held = (Date.parse(lock.locked_until) - Date.now()) / 1000;
+    same([savedView(fx), held > 60 && held <= 90], ['{"on":true,"day":25,"off":"same"}', true], "7 늦게 닿은 쓰기는 그대로 들어가고, 남긴 잠금은 90초 안에 풀린다(안내의 ‘2분쯤 뒤’)");
+    lock.locked_until = new Date(Date.now() - 1000).toISOString();
+    same([here((await save(fx, { on: "1", day: "5", off: "same" })).location), savedView(fx)], [ANALYSIS, '{"on":true,"day":5,"off":"same"}'], "7 시한이 지난 뒤 다시 누르면 고른 월급날로 바뀐다");
+    const free = fx.db.accountbook_operation_locks.find((row) => row.operation_key === `household-settings-rmw:${HH}`);
+    same(Date.parse(free.locked_until) <= Date.now(), true, "7 끝난 저장은 잠금을 남기지 않는다");
+  } finally { stop(); }
+});
+// 답만 잃은 저장은 옛 월급날로도 새 월급날로도 읽힐 수 있다. 어느 쪽이든 보던 기간이 다시 열려야 한다(정상 저장 뒤와 같은 자리).
+for (const [label, arrives, form, first, last, title] of [
+  ["저장은 됨", true, { on: "1", day: "5", off: "same" }, "&cycle=2026-11-09&err=payday_save_unknown", "&err=payday_save_unknown&cycle=2026-11-05", "11월 5일 ~ 12월 4일"],
+  ["저장도 안 됨", false, { on: "1", day: "5", off: "same" }, "&cycle=2026-11-09&err=payday_save_unknown", "&err=payday_save_unknown&cycle=2026-10-25", "10월 25일 ~ 11월 24일"],
+  ["끄기 — 저장은 됨", true, { on: "0" }, "&cycle=2026-10-25&err=payday_save_unknown", "&err=payday_save_unknown&month=2026-11", ""],
+  ["끄기 — 저장도 안 됨", false, { on: "0" }, "&cycle=2026-10-25&err=payday_save_unknown", "", "10월 25일 ~ 11월 24일"],
+]) await scene(`7 지난 기간에서 답을 잃음: ${label}`, async (fx) => {
+  seedRows(fx); setView(fx, true, 25, "same");
+  const stop = intercept(async (request) => { if (!isSettingWrite(request)) return null; if (arrives) await request.forward(); throw new TypeError("connection lost"); });
+  let sent;
+  try { sent = await save(fx, { ...form, month: "2026-11", cycle: "2026-10-25" }); } finally { stop(); }
+  same(here(sent.location), `${ANALYSIS}${first}`, `7 돌아가는 주소(${label})`);
+  const once = await open(fx, first), shown = once.location ? await open(fx, here(once.location).replace(ANALYSIS, "")) : once;
+  same([once.location ? here(once.location) : "", shown.status], [last ? `${ANALYSIS}${last}` : "", 200], `7 많아야 한 번 넘어간다(${label})`);
+  has(`${words(sumOf(shown.html))} ${noticeOf(shown.html)}`, [title, "저장됐는지 확인하지 못했어요."], `7 보던 기간과 안내(${label})`);
 });
 
 // ── 8. 누가 바꾸고 누구에게 보이나 ────────────────────────────────────────────────────────────────────

@@ -31,8 +31,8 @@ const PAYDAY_OFF_LABELS_V229184 = Object.freeze({ before: "앞 평일에 받아�
 const PAYDAY_NOTICES_V229184 = Object.freeze({
   payday_day_required: "월급날을 골라 주세요.",
   payday_save_failed: "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.",
-  payday_save_busy: "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 다시 눌러 주세요.",
-  payday_save_unknown: "저장됐는지 확인하지 못했어요. 지금 보이는 기준이 고른 것과 다르면 다시 눌러 주세요.",
+  payday_save_busy: "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 잠시 뒤 다시 눌러 주세요.",
+  payday_save_unknown: "저장됐는지 확인하지 못했어요. 지금 보이는 기준이 고른 것과 다르면 2분쯤 뒤에 다시 눌러 주세요.",
 });
 
 function paydayViewKeyV229184(householdId = "", userId = "") {
@@ -48,12 +48,17 @@ function parsePaydayViewV229184(value) {
 }
 
 // 설정을 읽기 전에 정하는 것: 어느 달의 예산과 기록을 읽을지. 설정은 다른 읽기와 나란히 읽으므로 월급날 기준인지 아직 모르지만, 기간의 첫날만 알면 그 기간이 가장 많이 든 달을 정할 수 있다.
-// 기록은 켜든 끄든 그 달까지만 읽고, 월급날 기준인 기간이 다음 달로 넘어가면 넘어간 날만 이어서 읽는다(my/insight-page.js).
+// 기록은 켜든 끄든 그 달까지만 읽고, 월급날 기준인 기간이 다음 달로 넘어가면 넘어간 날만 이어서 읽는다(아래 paydayAheadRangeV229184, my/insight-page.js).
 function paydayReadPlanV229184(url, { today = "", roomView = false } = {}) {
   const asked = validMonth(url.searchParams.get("month")) || "";
   const cycle = roomView ? "" : paydayYmdV229184(url.searchParams.get("cycle"));
   const month = cycle ? paydayMonthOfStartV229184(cycle) : asked || today.slice(0, 7);
   return { asked, cycle, month, today, roomView, monthNext: nextMonthStart(month) };
+}
+
+// 이어 읽을 날 = 다음 달 첫날부터 그 기간의 끝까지. 기간이 그 달 안에서 끝나면 null 이라 요청이 늘지 않는다.
+function paydayAheadRangeV229184({ period }, { monthNext }) {
+  return period && period.next > monthNext ? { start: monthNext, end: period.next } : null;
 }
 
 function paydayUrlV229184(householdId, extra = {}) {
@@ -109,7 +114,8 @@ function paydayClientCycleV229184({ period, rule, live }, since = "") {
 // 정하기 칸(월급날·쉬는 날 규칙을 함께 보냄)과 전환 단추(켜고 끄기만 보냄 — 저장된 월급날은 그대로)가 같은 주소로 온다. 내 보기만 바꾸는 일이라 그 가계부를 볼 수 있는
 // 사람이면 조회 전용도 바꿀 수 있다. 방 전용 보기는 라우터가 세션을 떼고 넘기므로 로그인하지 않은 사람과 같다.
 // 읽고 쓰는 일은 가계부 설정 잠금(챌린지 저장·가계부 지우기와 같은 잠금) 안에서 한다 — 전환 단추는 저장된 월급날을 그대로 다시 적으므로 다른 탭에서 방금 바꾼 월급날을
-// 옛 값으로 되돌릴 수 있고, 지우는 중인 가계부에 설정 한 줄이 되살아날 수 있다.
+// 옛 값으로 되돌릴 수 있고, 지우는 중인 가계부에 설정 한 줄이 되살아날 수 있다. 쓰기를 보낸 뒤 결과를 모르면 잠금을 풀지 않고 시한(90초)에 맡긴다 — 늦게 도착한 저장이
+// 그 뒤에 고른 월급날을 덮거나, 지운 가계부에 남지 않게(정산 표시와 같다).
 // month 는 보던 달, cycle 은 보던 지난 기간의 첫날(지난 기간을 볼 때만)이다. 켜거나 월급날을 바꾸면 보던 기간의 가운데(첫날 + 15일)가 든 기간으로, 끄면 그 달로 돌아간다.
 async function handlePaydayViewSaveV229184(request, env) {
   const path = "/my/payday-view/save";
@@ -136,12 +142,14 @@ async function handlePaydayViewSaveV229184(request, env) {
       writing = true;
       await saveSettingValue(env, key, JSON.stringify({ on, day: next.day, off: next.off }));
       return next;
-    });
+    }, { keepLeaseOnError: (err) => writing && isUncertainStorageWrite(err) });
   } catch (err) {
     const detail = safeError(err);
     if (/settings_rmw_busy/.test(detail)) return back({ err: "payday_save_busy" });
     rememberOpsEvent({ kind: "my_payday_view_failed", severity: "warn", path, method: "POST", detail });
-    return back({ err: writing && isUncertainStorageWrite(err) ? "payday_save_unknown" : "payday_save_failed" });
+    if (!(writing && isUncertainStorageWrite(err))) return back({ err: "payday_save_failed" });
+    // 저장됐는지 모르면 옛 월급날일 수도 새 월급날일 수도 있다 — 어느 쪽으로 읽어도 보던 기간이 열리게 첫날이 아니라 가운데 날로 돌아간다.
+    return back({ ...(on && cycle ? { cycle: paydayAddDaysV229184(cycle, 15) } : {}), err: "payday_save_unknown" });
   }
   // 정한 적이 없는데 켜기만 왔다 → 정하기 칸을 연다. 정한 적이 없는데 끄기가 왔으면 이미 1일 기준이다.
   if (!rule) return on ? back({ setup: "payday" }, "#payday") : back();
@@ -253,8 +261,8 @@ function renderPaydaySummaryV229184({ state, rows = [], householdId = "", month 
 }
 // @build:exports-start
 export {
-  handlePaydayViewSaveV229184, paydayClientCycleV229184, paydayReadPlanV229184,
-  paydayViewKeyV229184, paydayViewStateV229184, renderPaydayBarV229184,
+  handlePaydayViewSaveV229184, paydayAheadRangeV229184, paydayClientCycleV229184,
+  paydayReadPlanV229184, paydayViewKeyV229184, paydayViewStateV229184, renderPaydayBarV229184,
   renderPaydayNavigatorV229184, renderPaydaySummaryV229184,
 };
 // @build:exports-end

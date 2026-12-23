@@ -101,13 +101,13 @@ function paydayMonthOfStartV229184(start) {
 
 // 앞 기간과 견줄 범위. 끝난 기간은 앞 기간 전체와, 진행 중이면(마지막 날도) 앞 기간의 ‘지난달 같은 날짜’ 까지와 견준다 — 날수로 맞추면 매달 1일에 나가는 월세처럼
 // 날짜가 정해진 지출이 한쪽에만 들어 며칠 동안 크게 어긋난다. 1일 기준에서는 두 방법이 같다. early = 지난달 같은 날짜가 아직 앞 기간의 첫날보다 앞(기간이 막 시작함) — 견주지 않는다.
-// 화면 스크립트의 cyclePrevWindow(client/insight-main.js)가 같은 규칙이다.
+// whole = 앞 기간의 끝까지 다 견준다(그때 끝 날짜가 지난달이 아닐 수 있어 화면은 ‘앞 기간’ 이라고 적는다). 화면 스크립트의 cyclePrevWindow(client/insight-main.js)가 같은 규칙이다.
 function paydayCompareWindowV229184(period, today, rule) {
   const before = paydayPeriodV229184(paydayAddMonthsV229184(period.ym, -1), rule);
   if (today > period.end) return { start: before.start, end: before.end, whole: true, early: false };
   const same = paydayNominalV229184(paydayAddMonthsV229184(today.slice(0, 7), -1), Number(today.slice(8)));
-  const early = same < before.start;
-  return { start: before.start, end: early ? before.start : same > before.end ? before.end : same, whole: false, early };
+  const early = same < before.start, end = early ? before.start : same > before.end ? before.end : same;
+  return { start: before.start, end, whole: end === before.end, early };
 }
 // @build:exports-start
 export {
