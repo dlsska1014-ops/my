@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_182.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_183.sha256",
 );
 const validationScripts = [
   ["V22.9.183 매달 같은 예산 — 웹(예산 화면의 카드: 켜 두면 그 달 예산 한 벌을 저장해 두고 달이 바뀌기 3일 전부터 비어 있는 다음 달에만 넣는다. 켜기·바꾸기·끄기·지금 넣기의 글과 저장, 이번 달 예산을 고쳐도 매달 값은 그대로, 켤 때 이미 넣을 날이면 바로 넣기, 틈에 들어온 예산을 지우거나 덮지 않음, 답을 잃으면 모른다고 말함, 동시에 두 번, 분류를 지우면 매달 값의 그 줄도 함께, 가계부를 지우면 두 줄도 함께, 화면을 여는 DB 호출 수 그대로)", "validation/validate-v229183-monthly-budget.mjs"],
@@ -569,7 +569,8 @@ function run(command, args, label) {
 // V22.9.181: 잘못 저장 막기 검사 아홉(validate-v229181-*)과 추적표 V181 항목이 더해지고, 예전 답을 고정해 둔 검사 40개를 새 동작·새 자산 주소에 맞게 고쳐 썼다. 하한 = 하네스 두 모드 169,421 / 169,414 중 작은 값.
 // V22.9.182: 앞 달 예산 복사 검사 둘(validate-v229182-*)과 추적표 V182 항목이 더해지고, 저장을 거절하는 목록을 보는 검사 4개에 새 저장 주소를 더하고, 판정 시간을 재는 검사 하나(validate-v229181-command-guard)의 글 길이를 줄였다. 하한 = 하네스 두 모드 169,993 / 169,986 중 작은 값.
 // 2026-12-23: GitHub 배포 작업 검사(validate-deploy-from-github-v229182)가 더해졌다(판 번호·앱 코드·번들은 그대로). 하한 = 하네스 두 모드 170,707 / 170,700 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 170700;
+// V22.9.183: 매달 같은 예산 검사 둘(validate-v229183-*)과 추적표 V183 항목이 더해지고, 저장을 거절하는 목록을 보는 검사 넷에 새 저장 주소 셋을 더하고, 예약 실행 표·실행 기록의 칸·예약 실행의 몫·복사 알림을 보는 검사 넷을 새 단계에 맞췄다. 하한 = 하네스 두 모드 171,534 / 171,526 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 171526;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

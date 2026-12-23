@@ -328,6 +328,9 @@ const SOFT = process.env.V22980_SOFT === "1";
 // 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(7577fab5) 그대로다.
 // V22.9.183 구현(매달 같은 예산, 2026-12-23): 예산 화면의 분류별 한도 아래에 ‘매달 같은 예산’ 카드가 생겨 budgets 만 달라졌다(의도).
 // 이 검사의 해시 입력 21개를 바탕(7b0ab6fd)과 견줘 그 카드를 빼면 바이트까지 같음을 먼저 확인했고(같음 20·의도한 차이만 1·그 밖의 차이 0), 그 값만 옮겼다.
+// V22.9.183 판 의식(판 이름, 2026-12-23): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 21개를
+// 바탕(7b0ab6fd)과 견줘 판 이름과 이 판이 일부러 바꾼 글을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 17·의도한 차이만 4·그 밖의 차이 0 — 구현이 바꾼 열쇠 budgets 는 구현 커밋에서 고정했다),
+// 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(af9d7ab4) 그대로다.
 const FLAG_OFF_GOLDEN = {
   "home": "200 7343a0584b764409c4a5c5c3",
   "homeTrend": "200 2c8f81ae25071b8213d2853c",
@@ -337,15 +340,15 @@ const FLAG_OFF_GOLDEN = {
   "notifications": "200 66c9272b3c7b49d47411251a",
   "reports": "200 65226b69fe4e3b729179fb0c",
   "reportsWeek": "200 aaecd9cfebe49d3151315ec1",
-  "analysis": "200 51a87101ce5e5a31e9a33898",
+  "analysis": "200 b4e12b9b4fa9d6fd9180a06c",
   "backupPage": "200 05ce21cb9456263cc60f7d2c",
   "kakao:이번달": "200 c3a7aa573104021452785c13",
   "kakao:합계": "200 0854d2cb7ed3d096e125ffcb",
   "kakao:남은예산": "200 58c746ce8d2af96e6b3f2920",
   "kakao:지난달 요약": "200 308d7377195a57406450c26d",
   "kakao:이번달 수입": "200 05709e1ead60d8181855b138",
-  "backupFull": "200 5f7483f3f829005e7ac6178b",
-  "backupMonth": "200 c14b76ef0ab703013c5a0f87",
+  "backupFull": "200 335d83d196414a31aa00222e",
+  "backupMonth": "200 938170b3e858002bb5262747",
   "candidate": "200 48422e08636a4474d2369f95",
   "legacyErr": "200 6bf48206a5c0bb2bfdd06a26",
   "myUpdate": "303 /my?month=2026-10&household_id=house-home&msg=updated#records",
