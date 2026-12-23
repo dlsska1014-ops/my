@@ -350,6 +350,9 @@ await scene("7 저장 실패", async (fx) => {
   const broken = async (match, answer, form = { on: "1" }) => { const count = ops("my_payday_view_failed").length, stop = intercept(async (request) => (match(request) ? answer(request) : null)); try { const result = await save(fx, form); return [here(result.location), ops("my_payday_view_failed").length - count]; } finally { stop(); } };
   same([await broken(isWrite, () => failure(400, "refused")), savedView(fx)], [[`${ANALYSIS}&err=payday_save_failed`, 1], '{"on":false,"day":25,"off":"before"}'], "7 저장소가 거절하면 저장하지 못했다고 하고 운영 사건 하나를 남긴다");
   same(await broken(isRead, () => failure(503)), [`${ANALYSIS}&err=payday_save_failed`, 1], "7 저장된 월급날을 읽지 못하면 켜지도 끄지도 않는다");
+  const cut = await broken(isRead, () => { throw new TypeError("connection lost"); });
+  same([cut, here((await save(fx, { on: "1" })).location), savedView(fx)], [[`${ANALYSIS}&err=payday_save_failed`, 1], ANALYSIS, '{"on":true,"day":25,"off":"before"}'], "7 쓰기 전에 끊긴 저장은 잠금을 남기지 않아 곧바로 다시 누를 수 있다");
+  setView(fx, false);
   same([await broken(({ url }) => url.pathname.endsWith("/rpc/accountbook_claim_operation"), () => { throw new TypeError("connection lost"); }), savedView(fx)], [[`${ANALYSIS}&err=payday_save_failed`, 1], '{"on":false,"day":25,"off":"before"}'], "7 쓰기 전(잠금)에 끊겼으면 저장됐는지 모르는 것이 아니라 저장하지 못한 것이다");
   const lost = await broken(isWrite, async (request) => { await request.forward(); throw new TypeError("connection lost"); }, { on: "1", month: "2026-10" });
   same([lost, savedView(fx)], [[`${ANALYSIS}&month=2026-10&err=payday_save_unknown`, 1], '{"on":true,"day":25,"off":"before"}'], "7 답만 잃으면 확인하지 못했다고 하고 보던 달로 돌아간다");
