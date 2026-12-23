@@ -11,8 +11,8 @@
 아래를 차례대로 한다. 1번을 먼저 해야 한다 — 없는 환경 이름으로 작업을 돌리면 GitHub 가 잠금 없는 환경을 저절로 만든다.
 
 1. **배포 환경 만들기**: 저장소 Settings → Environments → New environment → 이름 `production` → Deployment branches and tags 를 *Selected branches and tags* 로 바꾸고 가지 규칙 `main` 하나만 둔다.
-2. **Cloudflare 토큰 만들기**: Cloudflare 의 Manage Account → Account API Tokens 에서 만든다. 대상은 *Specified Workers* 의 `kakao-accountbook` 하나, 역할은 *Editor*, 만료일을 둔다.
-3. **비밀값 넣기**: 1번의 환경 안 *Environment secrets* 에 `CLOUDFLARE_API_TOKEN`(2번의 토큰)과 `CLOUDFLARE_ACCOUNT_ID`(계정 번호)를 넣는다. 저장소 전체 비밀값(Repository secrets)에는 넣지 않는다.
+2. **Cloudflare 토큰 만들기**: Cloudflare 의 Manage account → Settings → Account API tokens 에서 *Create token* → *Start from scratch* 로 새로 만든다. 대상은 *Specified Workers* 의 `kakao-accountbook` 하나, 역할은 *Editor*, 만료일을 둔다.
+3. **비밀값 넣기**: 1번의 환경 안 *Environment secrets* 에 `CLOUDFLARE_API_TOKEN`(2번의 토큰)과 `CLOUDFLARE_ACCOUNT_ID`(계정 번호)를 넣는다. 왼쪽 메뉴의 Secrets and variables 화면에는 비밀값을 넣기 전까지 환경 이름이 보이지 않는다 — Environments 로 들어간다. 저장소 전체 비밀값(Repository secrets)에는 넣지 않는다.
 4. **읽기만 돌려 보기**: `mode` 를 `check` 로 두고 한 번 돌린다. 모두 통과하면 준비가 끝난 것이다.
 5. **첫 배포 뒤**: `check` 를 한 번 더 돌려 ‘운영 버전’ 줄에 꼬리표(`gh-…`)가 보이는지 본다. 보이지 않으면 저장만 하고 멈춘 실행을 다음 실행이 알아보지 못한다.
 
