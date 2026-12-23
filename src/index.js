@@ -44218,7 +44218,7 @@ function paydaySummaryV229184({ period, rule, live, today }, rows = [], startedO
   }, 0);
   const seenEnd = live ? today : period.end;
   const expense = sum(false, period.start, period.end), income = sum(true, period.start, period.end), seen = sum(false, period.start, seenEnd);
-  const compare = paydayCompareWindowV229184(period, live ? today : paydayAddDaysV229184(period.end, 1), rule);
+  const compare = paydayCompareWindowV229184(period, today, rule);
   const comparable = !compare.early && !(startedOn && startedOn > compare.start);
   const previous = comparable ? sum(false, compare.start, compare.end) : 0;
   return {
@@ -49493,7 +49493,7 @@ function paydayPeriodV229184(ym, rule) {
   return { ym, start, end: paydayAddDaysV229184(next, -1), next, days: paydayDayGapV229184(start, next) };
 }
 
-// 그 날이 든 기간. 앞·뒤로 밀려도 월급날은 적은 달의 앞뒤 며칠 안이라 네 달만 보면 반드시 하나가 맞는다(validate-v229184-payday-view 가 모든 규칙·날로 센다).
+// 그 날이 든 기간. 앞·뒤로 밀려도 월급날은 적은 달의 앞뒤 며칠 안이라 네 달만 보면 반드시 하나가 맞는다(validate-v229184-payday-cycle 이 모든 규칙·날로 센다).
 function paydayPeriodOfV229184(ymd, rule) {
   for (const shift of [1, 0, -1, -2]) {
     const period = paydayPeriodV229184(paydayAddMonthsV229184(ymd.slice(0, 7), shift), rule);

@@ -85,6 +85,9 @@ await scene("2 정하기", async (fx) => {
   same([fieldsOf(now), /<button type="submit" class="secondary">1일 기준<\/button>/.test(barOf(now)), barOf(now).match(/aria-current="true"/g).length], [{ household_id: HH, month: "2026-12", on: "0" }, true, 1], "2 켠 화면의 [1일 기준] 은 끄기만 보내는 단추다(고른 쪽은 하나)");
   const again = (await open(fx, "&setup=payday")).html;
   same([/<option value="25" selected>/.test(setOf(again)), /골라 주세요/.test(setOf(again)), /value="before" checked/.test(setOf(again)), !!sumOf(again), fieldsOf(again).on, fieldsOf(setOf(again))], [true, false, true, true, "0", { household_id: HH, month: "2026-12", on: "1", off: "before", day: "25" }], "2 [바꾸기] 를 열면 지금 월급날과 규칙이 골라져 있고 요약도 그대로 보인다");
+  setView(fx, true, 31, "after");
+  const last = setOf((await open(fx, "&setup=payday")).html);
+  same([(last.match(/ checked/g) || []).length, /value="after" checked/.test(last), /<option value="31" selected>말일</.test(last)], [1, true, true], "2 다음 평일·말일로 정한 사람에게는 그 둘이 골라져 있다");
 });
 
 // ── 3. 요약의 숫자 ─────────────────────────────────────────────────────────────────────────────
@@ -97,6 +100,7 @@ await scene("3 요약", async (fx) => {
   const past = words(sumOf((await open(fx, "&cycle=2026-10-23")).html));
   has(past, ["10월 23일 ~ 11월 24일", "10/25은 쉬는 날이라 10/23 금요일부터 셌어요.", "22% 쓴 비율", "쓴 돈 650,000원", "남은 돈 2,350,000원", "하루 평균 쓴 돈 19,697원"], "3 지난 기간: 시작이 밀린 까닭과 하루 평균");
   hasNot(past, ["미리 적은", "나누면 하루", "썼어요", "다음 월급날"], "3 지난 기간에는 남은 날·하루 나누기가 없고, 앞 기간에 기록이 없으면 비교하지 않는다");
+  has(words(sumOf((await open(fx, "&cycle=2026-09-23")).html)), ["9월 23일 ~ 10월 22일", "9/25은 쉬는 날이라 9/23 수요일부터 셌어요. 10/25은 쉬는 날이라 10/22 목요일까지 셌어요."], "3 지난 기간은 끝이 밀린 까닭도 ‘까지 셌어요’ 로 말한다");
   const link = sumOf((await open(fx)).html);
   has(link, ['href="/app?month=2026-12&amp;household_id=house-home&amp;view=calendar#calendar"', 'href="/budgets?month=2026-12&amp;household_id=house-home"', "--report-rate:21%"], "3 달력·예산 링크는 그 달로 간다");
 });
@@ -131,11 +135,17 @@ for (const [when, parts, not] of [
   ["2026-12-24 12:00", ["12월 24일 ~ 1월 24일", "12/25은 쉬는 날이라 12/24 목요일부터 셌어요.", "32일 남음"], ["썼어요", "내일이"]],
   ["2026-11-25 12:00", ["11월 25일 ~ 12월 23일", "29일 남음", "지난달 25일까지(10/23 ~ 10/25)보다"], ["내일이"]],
 ]) await scene(`3 ${when}`, async (fx) => { seedRows(fx); setView(fx, true); const text = words(sumOf((await open(fx)).html)); has(text, parts, `3 ${when.slice(0, 10)} 의 요약`); hasNot(text, not, `3 ${when.slice(0, 10)} 에 없는 글`); }, { when });
+await scene("3 달을 넘기는 기간", async (fx) => {
+  seedRows(fx); setView(fx, true);
+  const { html } = await open(fx), data = dataOf(html);
+  has(words(sumOf(html)), ["12월 24일 ~ 1월 24일", "쓴 돈 · 미리 적은 777원 포함 1,776원", "28일 남음"], "3 다음 달로 넘어가는 기간은 다음 달에 미리 적은 기록까지 센다");
+  same([data.month, data.end, data.rows.map((row) => row[0]).sort().at(-1), data.rows.length, data.receipt.total], ["2026-12", "2027-01-24", "2027-01-05", 15, 15], "3 아래 분석에도 그 기간의 끝까지 넘긴다(그 뒤의 기록은 뺀다)");
+}, { when: "2026-12-28 12:00" });
 await scene("3 해가 다른 기간·환불", async (fx) => {
-  seedRows(fx, [["2025-12-24", "income", 1000000, "급여", "월급"], ["2026-01-03", "expense", 5000, "식비", "가"]]); setView(fx, true);
-  const old = await open(fx, "&cycle=2025-12-24");
+  seedRows(fx, [["2025-11-25", "expense", 4000, "식비", "나"], ["2025-12-24", "income", 1000000, "급여", "월급"], ["2026-01-03", "expense", 5000, "식비", "가"]]); setView(fx, true);
+  const old = await open(fx, "&cycle=2025-12-24"), older = await open(fx, "&cycle=2025-11-25");
   has(words(sumOf(old.html)), ["2025년 12월 24일 ~ 1월 22일", "쓴 돈 5,000원"], "3 해가 다른 지난 기간에는 해를 적는다");
-  has(navOf(old.html), ['<option value="2025-12-24" selected>2025년 12/24 ~ 1/22</option>'], "3 목록에 없는 옛 기간을 열면 목록 끝에 더한다");
+  same([old, older].map(({ html }) => [(navOf(html).match(/<option /g) || []).length, (navOf(html).match(/<option [^>]*selected>[^<]*</) || [])[0]]), [[12, '<option value="2025-12-24" selected>2025년 12/24 ~ 1/22<'], [13, '<option value="2025-11-25" selected>2025년 11/25 ~ 12/23<']], "3 목록의 열두 기간보다 앞을 열면 그 기간을 목록 끝에 더한다");
   fx.env.REFUND_LINKS_ENABLED = "1";
   const refund = await open(fx);
   check(() => assert(refund.status === 200 && /환불/.test(words(sumOf(refund.html))), words(sumOf(refund.html)).slice(-200)), "3 환불 연결이 켜져 있으면 이 요약은 결제한 금액 그대로라고 알린다");
@@ -155,7 +165,10 @@ await scene("4 이동 줄", async (fx) => {
 
 // ── 5. 화면 스크립트(아래 분석) ───────────────────────────────────────────────────────────────────
 await scene("5 아래 분석", async (fx) => {
-  seedRows(fx); setView(fx, true);
+  seedRows(fx); setView(fx, false);
+  fx.db.accountbook_budgets.push({ id: "cycle-budget", household_id: HH, month: "2026-12", category: "식비", amount: 400000, created_at: "2026-12-01T00:00:00.000Z" });
+  same(dataOf((await open(fx)).html).budget.total, 400000, "5 1일 기준에는 그 달 예산을 넘긴다");
+  setView(fx, true);
   const script = await (await app.fetch(new Request(`${BASE}/my/analysis/app.js`), fx.env, ctx)).text();
   const chips = (browser) => browser.get("periodChips").children.map((chip) => `${chip.textContent}${chip.className.split(" ").includes("on") ? "*" : ""}`);
   const data = dataOf((await open(fx)).html), live = insightBrowser(script, data);
@@ -201,6 +214,15 @@ await scene("6 호출 수", async (fx) => {
   same([none, off, month, live, past].map(({ status, count }) => [status, count]), [[200, 9], [200, 9], [200, 9], [200, 9], [200, 9]], "6 정한 적 없음·끔·지난 달·켬·지난 기간 모두 9번이다");
   same([none, live, past].map(({ settings }) => settings.filter((query) => /report_challenge|payday-view/.test(query))), Array(3).fill([`?key=in.("report_challenge:${HH}","${key()}")&select=key,value&limit=2`]), "6 월급날 설정은 챌린지 설정과 한 요청으로 읽는다");
   same([none.read, month.read, live.read, past.read], [["2027-01-24"], ["2026-11-01"], ["2027-01-24"], ["2026-12-07"]], "6 기록은 이번 달과 기간 주소에서만 뒤로 45일 더 읽고, 지난 달은 그 달까지다");
+});
+
+// 받을 수 있는 기록은 9,000건까지다. 뒤로 더 읽은 줄 때문에 1일 기준의 판정이 달라지면 안 된다.
+await scene("6 9,000건 안팎", async (fx) => {
+  const many = (count) => Array.from({ length: count }, (_, index) => [new Date(Date.UTC(2026, 0, 5) + (index % 330) * 86400000).toISOString().slice(0, 10), "expense", 100, "식비", "많은 기록"]);
+  const later = [["2027-01-03", "expense", 7, "식비", "앞날"], ["2027-01-20", "expense", 7, "식비", "앞날"], ["2027-01-22", "expense", 7, "식비", "앞날"]];
+  const look = async (count, on) => { seedRows(fx, [...many(count), ...later]); setView(fx, on); const { html } = await open(fx), data = dataOf(html); return [data.rows.length, data.truncated, data.receipt.status, data.receipt.total, html.includes("data-insight-incomplete"), !!sumOf(html) || html.includes('id="reportCockpitTitle"')]; };
+  same([await look(9000, false), await look(9001, false)], [[9000, false, "complete", 9000, false, true], [9000, true, "limit", 9001, true, false]], "6 1일 기준: 그 달까지 9,000건이면 모두 받은 것이고 9,001건이면 아니다(뒤에 적은 3건은 세지 않는다)");
+  same([await look(8990, true), await look(9001, true)], [[8990, false, "complete", 8990, false, true], [9000, true, "limit", 9001, true, false]], "6 월급날 기준도 같고, 다 받지 못했으면 요약을 그리지 않는다");
 });
 
 // ── 7. 저장 ──────────────────────────────────────────────────────────────────────────────────

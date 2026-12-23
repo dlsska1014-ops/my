@@ -196,7 +196,7 @@ function paydaySummaryV229184({ period, rule, live, today }, rows = [], startedO
   }, 0);
   const seenEnd = live ? today : period.end;
   const expense = sum(false, period.start, period.end), income = sum(true, period.start, period.end), seen = sum(false, period.start, seenEnd);
-  const compare = paydayCompareWindowV229184(period, live ? today : paydayAddDaysV229184(period.end, 1), rule);
+  const compare = paydayCompareWindowV229184(period, today, rule);
   const comparable = !compare.early && !(startedOn && startedOn > compare.start);
   const previous = comparable ? sum(false, compare.start, compare.end) : 0;
   return {
