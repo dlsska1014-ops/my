@@ -341,10 +341,12 @@ const SOFT = process.env.V22980_SOFT === "1";
 // V22.9.185 판 의식(판 이름, 2026-12-24): 판 올리기로 판 이름이 바뀌어 그 이름이 들어가는 analysis·backupFull·backupMonth 만 달라졌다(의도). 플래그 없음 장면의 해시 입력 21개를
 // 바탕(efedeb03)과 견줘 판 이름과 이 판이 일부러 바꾼 글을 되돌리면 바이트까지 같음을 먼저 확인했고(같음 14·의도한 차이만 7·그 밖의 차이 0 — 구현이 바꾼 열쇠 home·homeTrend·homePrev·budgets 는 구현 커밋에서 고정했다),
 // 그 뒤 --print-golden 으로 판 이름 셋의 값을 다시 얻었다. 나머지 22개는 판 의식 전 머리(a3c08c5c) 그대로다.
+// V22.9.186 구현(V22.9.185 가 잘못 바꾼 평소 말 되돌림, 2026-12-24): 홈 셸 스크립트의 1년 캐시 주소가 v229186 으로 올라 홈 셋(home·homeTrend·homePrev)의 HTML 주소만 달라졌다(의도).
+// 이 검사의 해시 입력 21개를 바탕(0b8c3936)과 견줘 그 주소를 되돌리면 바이트까지 같음을 먼저 확인했고(같음 18·의도한 차이만 3·그 밖의 차이 0), 그 세 값만 옮겼다.
 const FLAG_OFF_GOLDEN = {
-  "home": "200 8862bef88411d968ba1e82e5",
-  "homeTrend": "200 c89c203fc62c8d53d496cd74",
-  "homePrev": "200 583e3e24fdb840ccf01dffd8",
+  "home": "200 81d33c3a06e9af9126e4eef1",
+  "homeTrend": "200 72ab6a80f59a0d4ef6771ff3",
+  "homePrev": "200 42c6e22f93c84231f45ff00b",
   "budgets": "200 d68c6399495fb05640bc5f37",
   "budgetAlerts": "200 9b756009578994c00e311971",
   "notifications": "200 66c9272b3c7b49d47411251a",
