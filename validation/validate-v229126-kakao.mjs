@@ -113,11 +113,16 @@ async function closeSession(fx) {
   const reply = await say(fx, "취소");
   t.ok(/취소|끝냈어요|종료/.test(reply.text), `장면 정리: 열린 수정 세션을 닫는다 (${reply.text.split("\n")[0]})`);
 }
+// 준비 저장은 늦은 답을 보지 않으므로 기본 응답 예산으로 한다(V22.9.185: 장면의 예산 하한 200 ms 를 준비에도 써서, 바쁜 컴퓨터에서는 첫 저장이 늦은 답이 되어 떨어졌다).
 async function seed(fx, list = SEED, options = {}) {
-  for (const utterance of list) {
-    const reply = await say(fx, utterance, options);
-    t.ok(/저장했어요/.test(reply.text), `준비 ‘${utterance}’ 저장 (${reply.text.split("\n")[0]})`);
-  }
+  const budget = fx.env.KAKAO_RESPONSE_BUDGET_MS;
+  delete fx.env.KAKAO_RESPONSE_BUDGET_MS;
+  try {
+    for (const utterance of list) {
+      const reply = await say(fx, utterance, options);
+      t.ok(/저장했어요/.test(reply.text), `준비 ‘${utterance}’ 저장 (${reply.text.split("\n")[0]})`);
+    }
+  } finally { if (budget !== undefined) fx.env.KAKAO_RESPONSE_BUDGET_MS = budget; }
 }
 const changeDeferredText = (list) => `기록 변경 확인이 조금 늦어지고 있어요 😊\n같은 명령을 다시 보내지 말고 잠시 뒤 ‘${list}’에서 확인해 주세요. 다시 보내면 다른 기록까지 바뀔 수 있어요.`;
 // 기록을 바꾸는 명령 꼴(단추가 이런 말을 보내면 안 된다).

@@ -476,7 +476,8 @@ const AB_PIECE_DATE_HINT = new RegExp([
 // 이어 준다). 첫 건만 떼어 보면 글 접기가 이미 그 날로 읽는 정확한 꼴(날 말 + 낱말 하나 + 금액 — foldInputWidth 의 Q-106·Q-114)일 때만 그 날짜를 돌려준다. ‘어제도 마셨는데 오늘 또 커피 4000’·‘어제는 운동하고 물 1500’
 // 처럼 그 꼴이 아니면 예전 그대로다. ‘지난 20일 커피 4500 빵 3000’ 은 ‘지난’ 을 뗀 날짜다(‘지난 20일 동안’ 은 기간이라 보지 않는다).
 function headDateWithParticleV229185(piece) {
-  if (!piece || !findAmountTokenSpans(piece).length) return ""; // ‘어제랑 똑같이 커피 4000’ 의 ‘어제’ 처럼 금액 없는 앞 조각은 보지 않는다.
+  // ‘어제랑 똑같이 커피 4000’ 의 ‘어제’ 처럼 금액 없는 앞 조각은 보지 않는다. 조사 없이 날짜로 시작하는 글(번호 목록의 ‘1. 어제 커피 4500⏎2. 오늘 택시 3000⏎3. 간식 2000’)은 부르는 곳이 이미 정한 그대로 둔다.
+  if (!piece || !findAmountTokenSpans(piece).length || extractLeadingDateHint(piece)) return "";
   const last = /^지난\s*((?:[1-9]|[12]\d|3[01])일)\s+(?!동안|간|치|내내)[가-힣A-Za-z]+\s+\d[\d,]*\s*[만천]?\s*원?$/.exec(piece);
   return last ? last[1] : extractLeadingDateHint(foldInputWidth(piece, true));
 }
@@ -553,7 +554,7 @@ function splitTransactionClauses(text) {
     return joined;
   });
   let datePrefix = extractLeadingDateHint(raw);
-  const headed = datePrefix || !firstPass.length ? "" : headDateWithParticleV229185(splitByAmountEnds(firstPass[0])[0]); // V22.9.185 N38
+  const headed = datePrefix || !firstPass.length || sourceLines.length > 1 ? "" : headDateWithParticleV229185(splitByAmountEnds(firstPass[0])[0]); // V22.9.185 N38 — 한 줄에 이어 쓴 글만(줄마다 적은 목록은 예전 그대로)
   if (headed) datePrefix = headed;
   // V22.9.93 Q-56: 머리 날짜는 ‘7월 3일’ 꼴로 붙인다. ‘7.3’ 그대로 붙이면 다음 조각의 ‘만원’ 과 이어져 7.3만 = 73,000원이 됐다.
   const carryDate = (date) => date.replace(/(^|\s)(\d{1,2})[.\/-](\d{1,2})일?$/, "$1$2월 $3일");

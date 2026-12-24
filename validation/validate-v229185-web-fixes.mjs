@@ -74,6 +74,31 @@ await scene("L1 가계부 삭제", "2026-12-24 12:00", async (fx) => {
   check(() => assert(/되살렸어요|복구했어요|되돌렸어요/.test(back.text) && fx.db.transactions.some((item) => item.household_id === TRIP && item.memo === "숙소 간식"), back.text), "L1 다른 가계부의 지운 기록은 그대로 되살아난다");
 });
 
+// 가계부를 지우는 동안 그 사람이 다른 가계부의 기록을 또 지워도(되살리기 자료가 읽은 뒤에 바뀜) 방금 지운 기록의 몫은 남는다. 끝내 바꾸지 못하면 덮어쓰지 않고 ‘남은 줄’ 로 남긴다(Codex ⑧).
+const isUndoPatch = (request) => request.method === "PATCH" && decodeURIComponent(request.url.search).includes("kakao_edit_undo_v4:");
+for (const busy of [1, 9]) await scene(`L1 겹친 삭제 ${busy}`, "2026-12-24 12:00", async (fx) => {
+  choose(fx);
+  for (const words of ["산책 커피 4500원", "방금 삭제"]) await talk(fx, words);
+  choose(fx, TRIP);
+  for (const words of ["숙소 간식 7700원", "방금 삭제"]) await talk(fx, words);
+  const undo = () => fx.db.accountbook_settings.find((item) => item.key.startsWith("kakao_edit_undo_v4:")), memos = () => (JSON.parse(undo()?.value || "{}").items || []).map((item) => item.row.memo).join();
+  const start = memos(), cookie = [fx.cookie, await reauth(fx, HH)].join("; ");
+  let patches = 0;
+  const stop = intercept((request) => {
+    if (!isUndoPatch(request)) return null;
+    patches += 1;
+    if (patches > busy) return null;
+    const saved = JSON.parse(undo().value), [first] = saved.items;
+    undo().value = JSON.stringify({ mark: `a1b2c3d${patches}`, items: [{ ...first, row: { ...first.row, id: `later-${patches}`, memo: `나중 라면${patches}` } }, ...saved.items], expires_at: saved.expires_at });
+    return null;
+  });
+  let done;
+  try { done = await post(fx, "/my/household/delete", { household_id: HH, month: M, confirm_name: "우리집 생활비", understand_members: "1" }, { cookie }); } finally { stop(); }
+  check(() => assert(start === "숙소 간식,산책 커피" && /household_deleted/.test(done.location), `${start} / ${done.decoded}`), `L1 겹친 삭제 ${busy}: 준비와 가계부 삭제`);
+  if (busy === 1) check(() => assert(patches === 2 && memos() === "나중 라면1,숙소 간식" && !ops("household_selection_cleanup_failed").length, `${patches} ${memos()}`), "L1 읽은 뒤에 바뀐 되살리기 자료는 다시 읽어 지운 가계부의 몫만 뺀다");
+  else check(() => assert(patches === 3 && memos() === "나중 라면3,나중 라면2,나중 라면1,숙소 간식,산책 커피" && ops("household_selection_cleanup_failed").length === 1, `${patches} ${memos()} ${show(ops("household_selection_cleanup_failed"))}`), "L1 세 번 모두 바뀌면 덮어쓰지 않고 남은 줄로 표시한다");
+});
+
 // 사흘이 지난 되살리기 자료·수정 창은 매일 예약 실행이 한 번에 지운다(떼어 둔 몫이 없으면 다음 날, 실패는 표시만).
 const isSweep = (request) => request.method === "DELETE" && request.url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(request.url.search).includes("kakao_edit_undo_v4:");
 await scene("L1 사흘 정리", "2026-12-24 12:00", async (fx) => {
@@ -229,6 +254,25 @@ await scene("L7 구분", "2026-12-04 12:00", async (fx) => {
   check(() => assert(/지출 · 보험 .*지금은 매달 5일 수입 12,345원 -12,345원 기록됨$/.test(line), line), "L7 지출을 수입으로 고친 뒤에도 지난달 줄은 지출이다");
 });
 
+// ‘기록됨’ 인데 이 항목으로 넣은 기록이 없으면 그렇다고 적고(기록 한 건을 두 항목이 함께 제 것으로 보이지 않게), 그달 기록을 읽지 못했으면 지금 항목의 값이라고 적는다(Codex ⑳·㉑).
+const ruleRows = (html) => [...String(html).matchAll(/<li class="rp2Item[^"]*"[\s\S]*?<\/summary>/g)].map((m) => strip(m[0]).replace(/\s+/g, " ").trim()).filter((line) => line.includes("보험료"));
+await scene("L7 기록이 없는 ‘기록됨’", "2026-12-04 12:00", async (fx) => {
+  await recordedRule(fx);
+  setNow("2026-12-10 12:00");
+  fx.db.accountbook_recurring.push({ ...fx.db.accountbook_recurring[0], id: "r-two", payment_method: "현대카드", last_applied_month: M, created_at: "2026-12-09T00:00:00.000Z" });
+  const lines = ruleRows((await page(fx, planAt(M))).html), mine = lines.find((line) => line.includes("신한카드")), other = lines.find((line) => line.includes("현대카드"));
+  check(() => assert(lines.length === 2 && !/기록은 없어요/.test(mine) && /기록됨$/.test(mine), mine), "L7 이 항목이 넣은 기록이 있으면 알림 줄이 없다");
+  check(() => assert(/이 항목으로 넣은 기록은 없어요\(이미 적은 같은 금액의 기록으로 봤거나, 지운 기록이에요\) -12,345원 기록됨$/.test(other), other), "L7 같은 금액의 다른 기록으로 본 항목은 그렇다고 적는다");
+  setNow("2027-01-02 12:00");
+  await editRule(fx, "2027-01", { amount: "22222", day_of_month: "25" });
+  const stop = intercept((request) => (request.method === "GET" && request.url.pathname.endsWith("/transactions") && decodeURIComponent(request.url.search).includes("raw_text=like.recurring:") ? failure(503, "simulated") : null));
+  let unread;
+  try { unread = ruleRows((await page(fx, planAt(M))).html); } finally { stop(); }
+  check(() => assert(unread.length === 2 && unread.every((line) => /그달 기록을 읽지 못해 지금 항목의 값으로 보여 드려요/.test(line) && !/기록은 없어요/.test(line)), show(unread)), "L7 그달 기록을 읽지 못하면 지금 항목의 값이라고 적는다");
+  const next = ruleRows((await page(fx, planAt("2027-02"))).html);
+  check(() => assert(next.length === 2 && next.every((line) => !/읽지 못해|기록은 없어요/.test(line)), show(next)), "L7 아직 넣지 않은 달에는 알림 줄이 없다");
+});
+
 // ── L8 12월 31일에 받은 정산 답의 단추를 1월 1일에 눌러도 12월을 묻고 12월에 표시한다.
 await scene("L8 달이 바뀐 뒤", "2026-12-31 23:50", async (fx) => {
   await talk(fx, "방 연결 HOME2265", { room: true });
@@ -268,6 +312,11 @@ await scene("L10 똑같은 줄이 있음", "2026-12-24 12:00", async (fx) => {
   fx.db.transactions = [row({ id: "l10-a", amount: 9000, category: "생활 용품", memo: "수건" }), row({ id: "l10-b", amount: 4000, category: "생활용품", memo: "휴지" })];
   const reply = (await talk(fx, "남은예산")).text;
   check(() => assert(/사용 금액: 13,000원/.test(reply), reply), "L10 똑같은 이름의 예산 줄이 따로 있어도 지출은 한 번씩만 센다");
+  check(() => assert(/생활용품: 4,000원 사용/.test(reply) && /생활 용품: 9,000원 사용/.test(reply), reply), "L10 똑같은 이름의 예산 줄이 따로 있으면 지출은 제 이름의 줄에서만 빠진다");
+  // 두 줄 어느 쪽과도 글자까지 같지 않은 이름의 지출은 한 줄에서만 빠진다(Codex ⑲).
+  fx.db.transactions = [row({ id: "l10-c", amount: 5000, category: "생 활용품", memo: "수건" })];
+  const third = (await talk(fx, "남은예산")).text, used = [...third.matchAll(/• 생활 ?용품: ([\d,]+)원 사용/g)].map((m) => m[1]).sort().join(" ");
+  check(() => assert(/사용 금액: 5,000원/.test(third) && used === "0 5,000", `${used} / ${third}`), "L10 이름이 빈칸만 다른 예산 줄이 둘이면 한 지출은 한 줄에서만 빠진다");
 });
 
 // ── L11 이 앱의 백업에 든 ‘일시불 (카드)’·‘3개월 할부’ 는 사람이 적은 결제수단이라 그대로 되가져온다. 카드 명세서의 할부 칸은 예전처럼 결제수단이 아니다.
