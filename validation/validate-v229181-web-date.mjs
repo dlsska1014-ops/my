@@ -98,7 +98,7 @@ await scene(async (fx) => {
 check(() => assert(/<input type="date" name="transaction_date" value="' \+ esc\(date\) \+ '" required\/>/.test(dayPanel), "없음"), "날짜별 기록 창의 수정 폼은 예전부터 required 다");
 
 // ═══ 3. 홈 빠른 입력 — 비운 날짜·읽지 못한 날짜 ══════════════════════════════════════════════════════
-const home = await assetText("/assets/mobile-home-v229181.js");
+const home = await assetText("/assets/mobile-home-v229185.js");
 await withClock(TODAY, () => fixture(async (fx) => {
   const cleared = quickPage(home);
   cleared.type("커피 4500원");

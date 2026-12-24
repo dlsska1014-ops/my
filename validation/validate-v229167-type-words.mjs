@@ -1221,7 +1221,7 @@ await section("W5·W6 낱말 목록", () => {
 await section("W8 자산 주소", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET],
-    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229181.js", "/assets/mobile-home-v229181.js", "/assets/accountbook-budget-preview-v229168.js"], "자산 새 주소 넷");
+    ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229185.js", "/assets/mobile-home-v229185.js", "/assets/accountbook-budget-preview-v229185.js"], "자산 새 주소 넷");
   const OLD = [["/assets/ab-category-rules-v229166.js", 12923, "fb6a6b96eb55c2d676097d966e6739616d374444da2908f3c62621c0580c1cec"],
     ["/assets/mobile-home-shell-v229166.js", 141500, "a10d2551fe416e0aea1c41a8c44772fd59e6f162dcc8188c51e94de51716fdb5"],
     ["/assets/mobile-home-v229166.js", 126119, "b1a58dac6a0031e8544a131bf5bda2bc4f54f7cf3b11c3499c5b6c7cc7b2fba4"],
