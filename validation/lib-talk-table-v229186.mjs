@@ -1,7 +1,7 @@
 // 카톡 말 표의 실행부(V22.9.185 문장 표·대화 흐름 검사에서 옮김 — V22.9.186 이 같은 표를 쓴다). 표마다 1:1 과 단톡방에서 돌린다. 오프라인(픽스처 + app.fetch).
 // 문장 표의 줄: ‘글 ⇒ [날짜(12-24 가 아닐 때)] 구분 금액 분류 ‘내용’ 결제수단’(여러 건은 ‘ ＋ ’) 또는 ‘글 ⇒ 물음: 답의 첫 줄’. 글 속의 \n 은 줄바꿈이고 # 줄은 갈래 이름이다.
 // 장면 표: ‘■ 이름 | 먼저 보낸 기록; …’ 다음 줄마다 ‘말 ⇒ 바뀐 것 ‖ 답의 첫 줄 ‖ 관제 결과’. 바뀐 것은 ＋새 기록·－지운 기록·～고친 기록이고 없으면 ‘-’. 두 채널이 다르면 ‘1:1┃’·‘방┃’ 두 줄. ⏎ 는 줄바꿈.
-//  {단추 n = 말}·{안내 n = 말}·{따옴표 n = 말} 은 바로 앞 답의 n번째 단추·보낼 말 줄·따옴표 속 말을 그대로 보내는 걸음이다. (30초 뒤)·(11분 뒤) 는 시간만 보낸다.
+//  {단추 n = 말}·{안내 n = 말}·{따옴표 n = 말} 은 바로 앞 답의 n번째 단추·보낼 말 줄·따옴표 속 말을 그대로 보내는 걸음이다. (30초 뒤)·(11분 뒤)·(다음 날) 은 시간만 보낸다.
 import { fixture, withClock } from "./lib-audit-v22934.mjs";
 import { resetIsolate, say, SEED, WAYS } from "./lib-save-guard-v229181.mjs";
 
@@ -78,6 +78,7 @@ export async function runScenes({ check, assert }, scenes) {
       for (const step of scene.steps[index]) {
         const wait = step.match(/^\((\d+)(초|분) 뒤\)$/);
         if (wait) { offset += Number(wait[1]) * (wait[2] === "분" ? 60e3 : 1e3); continue; }
+        if (step === "(다음 날)") { offset += 86400e3; globalThis.__AB_QA_FIXED_NOW_MS += 86400e3; continue; }
         const cut = step.indexOf(" ⇒ "), token = step.slice(0, cut).match(/^\{(단추|안내|따옴표) (\d+) = (.+)\}$/);
         let send = step.slice(0, cut).replaceAll(" ⏎ ", "\n");
         if (token) {
