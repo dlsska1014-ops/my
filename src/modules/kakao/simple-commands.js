@@ -49,7 +49,7 @@ function parseKakaoMemberPolicyCommand(text = "") {
 // 아래의 짧은 도움말 명령은 그대로 받는다.
 function isHelpCommand(text) {
   if (detectKakaoNaturalIntent(text).intent === "HELP" && !extractAmount(text)) return true;
-  return /^(도움말|help|사용법|사용 방법|사용방법|사용법 알려줘|사용 방법 알려줘|어떻게 써|어떻게써|어떻게 사용해|어떻게사용해|명령어|명령어 알려줘|가이드|설명|처음|시작|시작하기|메뉴|웰컴|안내|무엇을|무엇을 할 수 있어|뭐해|뭐 할 수 있어|뭐할수있어|기능 알려줘|기능알려줘)$/i.test(normalizeText(text));
+  return /^(도움말|도움|도와줘|도와주세요|헬프|help|사용법|사용 방법|사용방법|사용법 알려줘|사용 방법 알려줘|어떻게 써|어떻게써|어떻게 사용해|어떻게사용해|명령어|명령어 알려줘|가이드|설명|처음|시작|시작하기|메뉴|웰컴|안내|무엇을|무엇을 할 수 있어|뭐해|뭐 할 수 있어|뭐할수있어|기능 알려줘|기능알려줘)$/i.test(normalizeText(text));
 }
 
 function isInviteCommand(text) {
@@ -632,14 +632,14 @@ function parseGroupBindCommand(text = "") {
 }
 // @build:exports-start
 export {
-  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, KAKAO_SETTLEMENT_JOIN_WORD_V229176,
-  KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand,
-  isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
-  isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
-  isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoBulkUndoWordV229173,
-  kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178, kakaoRangeMdV229178,
-  kakaoRangeSettleOnV229178, kakaoRangeTextV229178, kakaoRangeUndoWordV229178,
+  KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162, KAKAO_SETTLEMENT_DEFAULT_NAME_V229134,
+  KAKAO_SETTLEMENT_JOIN_WORD_V229176, KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand,
+  isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand, isGroupLinkInfoCommand,
+  isHelpCommand, isInputExampleCommand, isInviteCommand, isJoinCancelCommand,
+  isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
+  isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
+  kakaoBulkUndoWordV229173, kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178,
+  kakaoRangeMdV229178, kakaoRangeSettleOnV229178, kakaoRangeTextV229178, kakaoRangeUndoWordV229178,
   kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
   parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
   parseKakaoSettleRangeV229178, parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,

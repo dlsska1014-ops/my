@@ -52,8 +52,8 @@ import {
   parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
   parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
   parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, saveKakaoEditStepV229181, twoDigitSeq, withKakaoEditUndoLeaseV4,
-  writeKakaoEditUndoItemsV4,
+  saveKakaoEditSessionV4, saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4, twoDigitSeq,
+  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
@@ -71,6 +71,7 @@ import {
   KAKAO_ROLE_CHECK_FAILED_TEXT, readHouseholdRoleOrFailure, roleBlockedMessage,
 } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
+import { kakaoManyDeleteV229185 } from "./plain-talk-v229185.js";
 import { parseMultipleTransactions } from "../nlu/transaction-parser.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { extractDate, formatDate, nowKstDate, qaFixedNowMs } from "../nlu/date-payment.js";
@@ -1377,6 +1378,13 @@ async function handleKakaoEditCommandV4(env, ctx) {
   };
 
   if (isKakaoEditGuideCommand(raw)) return kakaoText(kakaoEditGuideText(origin));
+
+  // V22.9.185 N27: 여러 번호를 한꺼번에 지우려는 말은 지우지 않고, 한 건씩·큰 번호부터 보내라고 알린다(날짜 머리는 예문에 그대로 붙인다).
+  const manyDeleteV229185 = splitKakaoEditDatePrefixV4(normalizeText(String(ctx.originalUtteranceV229163 || utterance || "").replace(/(\d\s*번?)\s*[~∼〜～]\s*(?=\d)/g, "$1부터 "))), manyV229185 = manyDeleteV229185.dateError ? null : kakaoManyDeleteV229185(manyDeleteV229185.body);
+  if (manyV229185) {
+    const head = manyDeleteV229185.prefix ? `${manyDeleteV229185.prefix} ` : "", rest = manyV229185.seqs.slice(1, 4).map((n) => `${twoDigitSeq(n)}번`).join(", ");
+    return kakaoEditRowReplyV229148(env, "hint", `기록은 한 번에 한 건씩 지워요. 지우면 뒤 번호가 당겨지니 큰 번호부터 보내 주세요.\n예) ${head}삭제 ${twoDigitSeq(manyV229185.seqs[0])}번\n그다음은 ${rest}${manyV229185.seqs.length > 4 ? " …" : ""} 차례예요. 아직 지운 기록은 없어요.`, [["오늘기록", "오늘기록"]]);
+  }
 
   if (isKakaoDailyListCommand(raw)) {
     // V22.9.76 카카오 감사 6: "어제기록"·"그제기록"·"7월7일기록"처럼 붙여 쓰면 날짜를 못 읽어 오늘 목록을 보였다.

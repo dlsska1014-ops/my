@@ -893,8 +893,8 @@ export {
   fetchRecurringStrict, kakaoBudgetStatusParts, kakaoCategoryAskTextV229162,
   kakaoCategoryMonthDataV229162, kakaoCategoryUsageV229162, kakaoSaveCategoryTopV229162,
   kakaoSaveFeedbackDataV229123, kakaoSaveFeedbackFromDataV229123, kakaoSaveFeedbackRowsV229162,
-  kakaoSaveFeedbackTextV229123, kakaoShiftYmdV229163, kakaoWeekCompareLineV229163,
-  kakaoWeekRangeTextV229163, kakaoWeekSpendV229163, optionalSupabase,
+  kakaoSaveFeedbackTextV229123, kakaoShiftYmdV229163, kakaoTransactionCategoryNamesV229162,
+  kakaoWeekCompareLineV229163, kakaoWeekRangeTextV229163, kakaoWeekSpendV229163, optionalSupabase,
   recurringRuleRevMatchesV229159, recurringRuleRevV229159, recurringRuleSaveUnchangedV229159,
 };
 // @build:exports-end

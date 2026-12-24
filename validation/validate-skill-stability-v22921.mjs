@@ -184,7 +184,7 @@ for (const failedState of ["flow", "selected"]) {
   try {
     const flowKey = `kakao_flow_v215:user-bin:${hash("direct")}`;
     const selectedKey = "kakao_selected_household_v2251:user-bin";
-    const flow = JSON.stringify({ flow: "household_choice", step: "choose", data: { action: "select", household_ids: ["house-home", "house-trip"] }, attempts: 0, state_version: "v2254", expires_at: Date.now() + 30 * 60000 });
+    const flow = JSON.stringify({ flow: "household_choice", step: "choose", data: { action: "select", household_ids: ["house-trip", "house-home"] }, attempts: 0, state_version: "v2254", expires_at: Date.now() + 30 * 60000 }); // V22.9.185: 번호는 이 차례(보여 준 목록)로 푼다
     fixture.db.accountbook_settings.push({ id: "choice-flow", key: flowKey, value: flow }, { id: "selected-choice", key: selectedKey, value: "house-home" });
     const baseFetch = globalThis.fetch;
     let failures = 0;

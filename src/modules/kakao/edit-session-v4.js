@@ -22,7 +22,7 @@ import {
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
-import { isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
+import { isKakaoDayListTalkV229185, isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { addDays, detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
@@ -594,6 +594,7 @@ async function getLatestKakaoEditByRequesterV229135(env, householdId = "", userI
 // V22.9.159(제보 점검 2026-12-05 — K1): 하루 목록 말 끝의 ‘보여줘·알려줘’(‘어제 기록 보여줘’)도 받는다(예전에는 ‘보기’ 만 — 못 알아들음).
 function isKakaoDailyListCommand(text = "") {
   const raw = normalizeText(text);
+  if (isKakaoDayListTalkV229185(raw)) return true; // V22.9.185 N22: ‘어제 쓴 거 보여줘’·‘12/20 기록’·‘20일 기록’
   return /^(오늘|어제|그제|그저께|이번\s*달\s*\d{1,2}일|이달\s*\d{1,2}일|\d{1,2}\s*월\s*\d{1,2}\s*일?|20\d{2}[.\-/년\s]+\d{1,2}[.\-/월\s]+\d{1,2}일?)\s*(기록|내역|목록)(?:\s*(?:보기|보여줘|알려줘))?$/.test(raw) || /^(오늘기록보기|오늘기록|오늘내역|어제기록보기|어제기록|어제내역)$/.test(raw.replace(/\s+/g, ""));
 }
 
@@ -672,8 +673,10 @@ function parseKakaoDeleteCommandV4(text = "") {
 function parseKakaoRestoreCommandV4(text = "") {
   // V22.9.93 Q-25: 지운 뒤 바로 쓰는 ‘복구해줘’·‘방금 거 복구’·‘되돌려줘’ 도 ‘복구’ 다. 예전에는 ‘이해하지 못했어요’ 였다.
   const raw = normalizeText(text)
-    .replace(/^(?:방금|아까|마지막)\s*(?:거래|내역|거|것|건|꺼|기록|입력)?\s*(?=복구|되돌려)/, "")
-    .replace(/^되돌려/, "복구")
+    // V22.9.185 N27: ‘되살려줘’·‘지운 거 복구해줘’·‘지운 거 살려줘’ 도 ‘복구’ 다(맨 ‘살려줘’ 는 우스갯말일 수 있어 받지 않는다).
+    .replace(/^(?:방금|아까|마지막)?\s*(?:(?:지운|삭제한)\s*)?(?:거래|내역|거|것|건|꺼|기록|입력)?\s*(?:다시\s*)?(?=복구|되돌려|되살려)/, "")
+    .replace(/^(?:다시|(?:방금|아까|마지막)?\s*(?:지운|삭제한)\s*(?:거래|내역|거|것|건|꺼|기록)?)\s*살려/, "복구")
+    .replace(/^(?:되돌려|되살려)/, "복구")
     .replace(/\s*(?:해\s*)?(?:줘요?|주세요)$/, "");
   const m = raw.match(/^복구\s*(\d{1,2})?\s*번?$/) || raw.match(/^(\d{1,2})\s*번\s*복구$/);
   if (!m) return null;

@@ -296,9 +296,10 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     const slots = ids.map((id) => activeById.get(id) || null);
     const candidates = slots.filter(Boolean);
     // 목록을 다시 보일 때는 번호가 새로 매겨진다 — 자리가 빠졌으면 그 차례를 함께 적는다(그대로면 쓰지 않는다).
+    const listedV229185 = (patch = null) => ({ ...state, data: { ...safeObject(state.data), household_ids: candidates.map((h) => h.id), ...safeObject(patch) } });
     const relistV229185 = async (patch = null) => {
       if (!patch && candidates.length === ids.length) return;
-      await saveKakaoFlowState(env, user.id, payload, { ...state, data: { ...safeObject(state.data), household_ids: candidates.map((h) => h.id), ...safeObject(patch) } });
+      await saveKakaoFlowState(env, user.id, payload, listedV229185(patch));
     };
     if (!candidates.length) {
       await clearKakaoFlowState(env, user.id, payload);
@@ -333,8 +334,8 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     if (!chosen) {
       // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
       // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
-      await relistV229185();
       if (recordLike) {
+        await relistV229185();
         const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);
         return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
@@ -345,7 +346,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
       markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
-      return kakaoFlowRetryOrExit(env, user, payload, state, retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
+      return kakaoFlowRetryOrExit(env, user, payload, listedV229185(), retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
     }
     const storedAction = String(state.data?.action || "select");
     // 단톡방 안에서는 어떤 경로로 왔든 1:1 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
@@ -354,6 +355,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.162(Codex 처음 검토 P2): 그 가계부 잠금 안에서 고른다(setKakaoSelectedHouseholdLockedV229162 — 방 연결 정리와 겹치지 않게). 잠금을 잡지 못하면 흐름을
       // 열어 둔 채 같은 목록으로 다시 고르게 한다(되물음 — 고르기 실패로 세지 않는다).
       if (!(await setKakaoSelectedHouseholdLockedV229162(env, user.id, chosen.id))) {
+        await relistV229185();
         const text = [KAKAO_HOUSEHOLD_PICK_BUSY_V229162, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);
         return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };

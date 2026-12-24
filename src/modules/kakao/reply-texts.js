@@ -4,7 +4,7 @@ import { detectKakaoNaturalIntent, normalizeKakaoIntentText } from "./intent-nlu
 import {
   kakaoCutAmountGuardV229181, kakaoManCommaAmountV229182, stripKakaoBotMention,
 } from "./request-guards.js";
-import { kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
+import { isKakaoWipeTalkV229185, kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { RECORD_EDIT_CONFLICT_MESSAGE_V229104, escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -267,7 +267,7 @@ const KAKAO_HELP_TOPIC_MATCH_V229167 = Object.freeze([
 function kakaoHelpTopicV229167(utterance = "", origin = "") {
   const t = normalizeText(stripKakaoBotMention(String(utterance || ""))).replace(/\s*[?？!.~]+$/, "").trim();
   if (!t || t.length > 40) return null;
-  const hit = KAKAO_HELP_TOPIC_MATCH_V229167.find(([, pattern]) => pattern.test(t));
+  const hit = KAKAO_HELP_TOPIC_MATCH_V229167.find(([, pattern]) => pattern.test(t)) || (isKakaoWipeTalkV229185(t) ? ["reset"] : null);
   if (!hit) return null;
   const { lines, link } = KAKAO_HELP_TOPIC_TEXTS_V229167[hit[0]];
   const base = String(origin || "").replace(/\/+$/, "");

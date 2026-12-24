@@ -134,10 +134,37 @@ const isKakaoStopTalkV229185 = (text = "") => KAKAO_STOP_TALK_V229185.test(kakao
 const isKakaoNoTalkV229185 = (text = "") => /^(?:아니(?:야|요|오|에요|예요)?|아닙니다|아냐|아녜요|아뇨|노|nope|no|n|ㄴㄴ?|싫어|싫어요)$/i.test(kakaoTalkCompactV229185(text));
 // 되돌리라는 말. 수정 창은 아직 아무것도 바꾸지 않았으므로 값도 되돌릴 것도 아니다(N7 — ‘되돌리기’ 에 ‘응’ 하면 내용이 ‘되돌리기’ 가 됐다).
 const isKakaoUndoTalkV229185 = (text = "") => /^(?:다시)?(?:되돌리기|되돌려|되돌릴래|되돌릴래요|원래대로|원상복구|실행취소|되살리기|되살려)(?:해|좀)?(?:줘|줘요|주세요)?$/.test(kakaoTalkCompactV229185(text));
+
+// 8) 하루를 가리킨 목록 말(N22): ‘어제 쓴 거 보여줘’·‘20일 쓴 거’·‘12/20 기록’·‘20일 기록’. 예전에는 ‘오늘 쓴 거’·‘12월 20일 기록’ 만 알아들었다. 글 전체가 이 꼴이고 금액이 없을 때만이다.
+const KAKAO_LIST_DAY_V229185 = String.raw`(?:오늘|어제|그제|그저께|(?:20\d{2}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\s*\/\s*\d{1,2}|\d{1,2}\s*일)`;
+const KAKAO_DAY_ITEMS_V229185 = new RegExp(String.raw`^${KAKAO_LIST_DAY_V229185}(?:에)?\s*(?:(?:쓴|산|결제한|지출한|기록한)\s*(?:거|것|건|내역|기록|목록)(?:들)?|(?:기록|내역|목록))(?:\s*(?:보기|(?:좀\s*)?(?:보여|알려)\s*(?:줘|주세요)|뭐야|뭐지)요?)?$`);
+const isKakaoDayListTalkV229185 = (text = "") => KAKAO_DAY_ITEMS_V229185.test(normalizeText(text).replace(/\s*[?？!.~]+$/, ""));
+// 9) 여러 건을 한꺼번에 지우려는 말(N27): ‘1,2번 삭제’·‘삭제 01번 02번’·‘01번이랑 02번 지워줘’·‘1~3번 삭제’. 지우지 않고 한 건씩 지운다고 알린다(예전에는 날짜 꼴 안내·01번 내용
+// 보기·‘금액이 1원’ 으로 답했다). 번호와 잇는 말만 있을 때만 { seqs } — 큰 번호부터(지우면 뒤 번호가 당겨진다). 날짜 머리는 부르는 곳이 떼고 넘긴다.
+function kakaoManyDeleteV229185(body = "") {
+  const t = String(body || "").replace(/\s+/g, " ").trim();
+  if (!t || t.length > 60) return null;
+  const lead = /^(?:삭제|지워|지우기)\s*(?=\d)/, tail = /\s*(?:삭제|제거|지워|지우기|없애)(?:\s?해)?(?:\s?(?:줘|주세요|버려))?요?$/;
+  if (!lead.test(t) && !tail.test(t)) return null;
+  const middle = t.replace(lead, "").replace(tail, "").trim();
+  const numbers = [...middle.matchAll(/(\d{1,3})\s*번?/g)];
+  if (numbers.length < 2 || (!/번/.test(middle) && !lead.test(t))) return null;
+  if (middle.replace(/\d{1,3}\s*번?/g, " ").replace(/이랑|랑|하고|그리고|와|과|및|부터|까지|에서|기록|모두|전부|둘 다|다|거|것|건|을|를|[,·&~\-]/g, " ").trim()) return null;
+  const seqs = numbers.map((item) => Number(item[1]));
+  if (numbers.length === 2 && /~|-|부터|에서/.test(middle.slice(numbers[0].index, numbers[1].index)) && seqs[1] > seqs[0] && seqs[1] - seqs[0] <= 50) for (let n = seqs[0] + 1; n < seqs[1]; n += 1) seqs.push(n);
+  const unique = [...new Set(seqs)].filter((n) => n >= 1).sort((a, b) => b - a);
+  return unique.length >= 2 ? { seqs: unique } : null;
+}
+// ‘오늘 기록 다 지워줘’·‘싹 지워줘’(N27). ‘전부 삭제’ 와 같은 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_MATCH_V229167 의 reset) — 예전에는 목록만 보여 지운 줄 알 수 있었다.
+const KAKAO_WIPE_TALK_V229185 = /^(?:(?:오늘|어제|그제|이번\s?(?:주|달)|지난\s?(?:주|달)|\d{1,2}\s?월(?:\s?\d{1,2}\s?일)?)\s?(?:거|것|건|꺼)?\s?)?(?:(?:기록|내역|지출|수입)(?:들)?(?:을|를|은)?\s?)?(?:싹\s?)?(?:다|싹|몽땅|전부|모두|전체)\s?(?:삭제|지워|지우기|없애)(?:\s?해)?(?:\s?(?:줘|주세요|버려))?요?$/;
+const isKakaoWipeTalkV229185 = (text = "") => KAKAO_WIPE_TALK_V229185.test(normalizeText(text).replace(/\s*[?？!.~]+$/, ""));
+// ‘커피 취소’·‘택시 취소해줘’(금액 없음): 기록 안내 대신 고치거나 지우는 길을 알린다. 금액이 든 말(‘쿠팡 취소 12000’)과 ‘방금 거 취소’(V22.9.93 Q-25 안내)는 여기 오지 않는다.
+const isKakaoCancelOneV229185 = (text = "") => /^\S+(?:\s\S+){0,3}\s취소(?:\s?해\s?(?:줘|주세요)|할게|할래)?요?$/.test(normalizeText(text)) && !findAmountTokenSpans(normalizeText(text)).length;
 // @build:exports-start
 export {
-  isKakaoNoTalkV229185, isKakaoStopTalkV229185, isKakaoUndoTalkV229185, kakaoCommaAfterManV229185,
-  kakaoEulReulV229185, kakaoFarDayV229185, kakaoFixLikeV229185, kakaoMoneyBackV229185,
+  isKakaoCancelOneV229185, isKakaoDayListTalkV229185, isKakaoNoTalkV229185, isKakaoStopTalkV229185,
+  isKakaoUndoTalkV229185, isKakaoWipeTalkV229185, kakaoCommaAfterManV229185, kakaoEulReulV229185,
+  kakaoFarDayV229185, kakaoFixLikeV229185, kakaoManyDeleteV229185, kakaoMoneyBackV229185,
   kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoPlainAmountHintV229185,
 };
 // @build:exports-end

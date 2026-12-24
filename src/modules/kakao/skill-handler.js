@@ -146,7 +146,12 @@ import {
 import {
   kakaoRoomBareAmountAskV229181, parseKakaoBudgetButtonV229181,
 } from "./budget-buttons-v229181.js";
-import { kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
+import {
+  isKakaoCancelOneV229185, isKakaoWipeTalkV229185, kakaoPlainAmountHintV229185,
+} from "./plain-talk-v229185.js";
+import {
+  kakaoAskTargetReplyTextV229185, kakaoAskWordFormsV229185, parseKakaoAskTargetV229185,
+} from "./ask-target-v229185.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
 } from "../nlu/transaction-parser.js";
@@ -749,6 +754,30 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
   }
   markKakaoNluOutcomeV229148(env, "handled", text);
   return kakaoText(text, buttons);
+}
+
+// 안내 주제의 답(V22.9.167 K8 M 의 글 그대로 — V22.9.185 에 두 곳이 함께 쓰려고 뺐다).
+// V22.9.167 검토 R2-17: 조회 전용 구성원에게는 기록을 지우거나 고치는 예문 줄(‘예) 삭제 01번’·‘예) 수정 01번 분류 외식’)을 싣지 않는다 — 그대로 보내면 권한 막음 글이다(R1-15 로
+// 이 안내가 조회 전용 구성원에게도 보이게 됐다). 나머지 줄은 그대로다.
+function kakaoHelpTopicReplyV229185(env, topic, accessRole = "") {
+  const text = accessRole === "viewer" ? topic.text.split("\n").filter((line) => !line.startsWith("예) ")).join("\n") : topic.text;
+  markKakaoNluOutcomeV229148(env, "hint", text);
+  return kakaoText(text, KAKAO_HELP_TOPIC_QUICK_V229167);
+}
+
+// V22.9.185 N9: 대상을 적은 지출 물음의 답. 이번 달·지난달의 기본 분류 하나(‘식비로 얼마 썼어’)는 위 분류 한 장(예산이 든 답)과 같은 답이고, 그 밖은 물은 것만 센 글이다
+// (ask-target-v229185.js — 읽기 둘). 예전 요약이 나은 물음(혼자 쓰는 가계부의 ‘내가 얼마 썼어’)은 null.
+async function kakaoAskTargetReplyV229185(env, household = {}, user = {}, ask = {}) {
+  const defaults = [...DEFAULT_CATEGORIES.filter((name) => !KAKAO_INCOME_DEFAULT_CATEGORIES_V229162.has(name)), "기타지출"];
+  const categoryOf = (word) => { const key = normalizeText(word), alias = normalizeText(kakaoCategoryAliasV229167(key)); return defaults.find((name) => normalizeText(name) === key) || defaults.find((name) => normalizeText(name) === alias) || ""; };
+  const words = safeArray(ask.words), category = !ask.me && words.length ? categoryOf(words.join(" ")) || categoryOf(kakaoAskWordFormsV229185(words.join(" ")).at(-1).label) : "";
+  const thisMonth = currentMonthKst(), lastMonth = shiftMonthString(thisMonth, -1);
+  const month = [thisMonth, lastMonth].find((value) => ask.range.start === `${value}-01` && ask.range.end === nextMonthStart(value));
+  if (category && month) return kakaoCategoryAskReplyV229162(env, household, { category, month: month === lastMonth ? "last" : "this" });
+  const text = await kakaoAskTargetReplyTextV229185(env, household, user, ask, { categoryOf });
+  if (!text) return null;
+  markKakaoNluOutcomeV229148(env, "handled", text);
+  return kakaoText(text, month === thisMonth ? [["남은예산", "남은예산"], ["이번달요약", "이번달요약"]] : [["이번달요약", "이번달요약"]]);
 }
 
 // V22.9.165 Codex 처음 검토 K1-①: 라우터(handleKakaoSkill) 앞머리의 판정을 한 함수로 모은다 — 라우터와 분류 단계 단추(edit-flow-v4.js openKakaoCategoryStepV229165 — 단추 글이
@@ -1752,6 +1781,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
   // ‘식비 예산 매달 30만원’ 같은 예산 말이 30만원 지출로 저장되는 회귀가 있어 넣지 않았다(픽스처 대조).
   // V22.9.167 K1: 예산 낱말은 조사·붙여 쓴 이름까지 본다(‘예산을 초과한 회식 50000’ 도 이제 기록이 아니라 안내 — 사용자 결정 4, 2026-12-11).
   if (!directBudget && moneyTokenSpans(utterance).length && hasKakaoBudgetWordV229167(utterance)) return kakaoText(kakaoBudgetGuideText(origin));
+  // V22.9.185 N27: ‘오늘 기록 다 지워줘’ 는 목록만 보이지 않고 번호로 한 건씩 지운다고 말한다(아래 안내 주제와 같은 글 — 지우지 않는다).
+  if (!strongTransactionInput && isKakaoWipeTalkV229185(utterance)) return kakaoHelpTopicReplyV229185(env, kakaoHelpTopicV229167(utterance, origin), accessRole);
   // V22.9.79 감사 A-18: 하루를 가리킨 ‘뭐 썼어’류 조회는 그날의 번호 있는 기록 목록으로 답한다(아래 최근 5건 답은 날짜 없는 ‘최근’용).
   const kakaoEditCommandReply = strongTransactionInput ? null : await handleKakaoEditCommandV4(env, { utterance: kakaoRecentDayListUtterance(utterance) || commandText || utterance, originalUtteranceV229163: utterance, household, user, kakaoUserKey, payload, origin, role: accessRole,
     // V22.9.179(답 줄이기 설계서 4-3): 목록 답의 가계부 줄(가계부 둘 이상일 때만)을 정할 값 — 이미 읽은 목록(새 읽기 없음).
@@ -1802,7 +1833,14 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     return kakaoSettlementReplyV229173(env, household, { month: settlementMonth?.month || "", canManage: canManageMyHousehold(accessRole), payload });
   }
 
-  const summaryRange = parseKakaoSummaryRange(utterance);
+  // V22.9.185 N9: 대상을 적은 지출 물음(‘스타벅스 얼마 썼어’·‘민지 얼마 썼어’·‘12월 식비 얼마 썼어’)은 그 기간에서 물은 것만 세어 답한다 — 예전에는 대상을 버리고 전체 합계로 답했다.
+  // 대상이 없으면 아래 예전 요약 그대로다. 읽지 못하는 기간(‘월급날부터’)은 아래 안내로 간다(예전에는 이번 달 전체).
+  const askTargetV229185 = strongTransactionInput ? null : parseKakaoAskTargetV229185(utterance);
+  if (askTargetV229185 && !askTargetV229185.unreadable) {
+    const reply = await kakaoAskTargetReplyV229185(env, household, user, askTargetV229185);
+    if (reply) return reply;
+  }
+  const summaryRange = askTargetV229185?.unreadable ? { unreadable: true, text: askTargetV229185.unreadable } : parseKakaoSummaryRange(utterance);
   // V22.9.81 U-25: 달력에 없는 날은 다른 날로 넘겨 요약하지 않는다(제목·분석 링크도 만들지 않는다). 날짜 기록 목록의 안내와 같은 말을 쓴다.
   if (summaryRange?.invalidDate) return kakaoText(`‘${summaryRange.text}’은 달력에 없는 날짜라서 요약하지 않았어요.\n이렇게 보내 주세요: 어제 요약 · 7월 10일 요약 · 9월 요약`);
   // V22.9.76 감사 A-13: 읽지 못한 기간을 이번 달로 바꿔 답하지 않는다.
@@ -1861,14 +1899,8 @@ ${formatRecentTransactions(rows)}`);
   // V22.9.167 K8 M: ‘계정 삭제’·‘전체 삭제’·‘데이터 삭제’·‘분류 추가’·‘분류 목록’·‘분류 바꾸고 싶어’ 는 고치는 말 판정(아래 — ‘기록을 고치거나 지우려는 말로 보여서…’)보다
   // 먼저 그 일의 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_TEXTS_V229167). 안내만이다 — 지우거나 바꾸지 않고 그런 단추도 없다. 금액이 든 말은 이 꼴이 아니다.
   const helpTopicV229167 = kakaoHelpTopicV229167(utterance, origin);
-  if (helpTopicV229167) {
-    // V22.9.167 검토 R2-17: 조회 전용 구성원에게는 기록을 지우거나 고치는 예문 줄(‘예) 삭제 01번’·‘예) 수정 01번 분류 외식’)을 싣지 않는다 — 그대로 보내면 권한 막음 글이다(R1-15 로
-    // 이 안내가 조회 전용 구성원에게도 보이게 됐다). 나머지 줄은 그대로다.
-    const topicTextV229167 = accessRole === "viewer" ? helpTopicV229167.text.split("\n").filter((line) => !line.startsWith("예) ")).join("\n") : helpTopicV229167.text;
-    markKakaoNluOutcomeV229148(env, "hint", topicTextV229167);
-    return kakaoText(topicTextV229167, KAKAO_HELP_TOPIC_QUICK_V229167);
-  }
-  if (looksLikeKakaoChangeRequest(commandText)) return kakaoChangeRequestReply();
+  if (helpTopicV229167) return kakaoHelpTopicReplyV229185(env, helpTopicV229167, accessRole);
+  if (looksLikeKakaoChangeRequest(commandText) || (!preParsedList.length && isKakaoCancelOneV229185(commandText))) return kakaoChangeRequestReply(); // V22.9.185 N27: ‘커피 취소’
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.
   if (accessRole === "viewer") return kakaoText(roleBlockedMessage(accessRole, household.name));
   if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
