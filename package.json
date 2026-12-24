@@ -1,12 +1,14 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.183",
+  "version": "22.9.184",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229184-payday-view": "node validation/validate-v229184-payday-view.mjs",
+    "validate:v229184-payday-cycle": "node validation/validate-v229184-payday-cycle.mjs",
     "validate:v229183-monthly-budget": "node validation/validate-v229183-monthly-budget.mjs",
     "validate:v229183-monthly-fill": "node validation/validate-v229183-monthly-fill.mjs",
     "validate:v229182-budget-copy": "node validation/validate-v229182-budget-copy.mjs",

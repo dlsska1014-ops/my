@@ -237,9 +237,10 @@ function publicWorksheetPathV229106(slug, version = PUBLIC_WORKSHEET_ASSET_VERSI
 // V22.9.140: 수정일은 본문이나 기본 예제·계산 결과가 실제로 바뀐 글에만 올린다. 계산표 여섯 글 중 넷(룸메이트·현금흐름·연간 목돈·월 마감)과
 // 비상금 글은 본문·입력 예제·계산 결과가 V22.9.139 와 같아 그대로 둔다(머리 단추가 본문 계산표로 가는 것은 내용 수정이 아니다).
 // 예산 비율(부족한 금액 줄)·카드 실적(손익 설명) 글은 입력 예제는 같지만 화면의 계산 결과가 바뀌어 올린다(독립 검토).
+// V22.9.184: 예산 비율 글은 ‘말해가계부에서는’ 의 다음 달 예산 안내에 매달 같은 예산을 더해 고친 날로 올린다.
 const PUBLIC_ARTICLE_REVISED_V229140 = Object.freeze({
   "shared-living-cost-rules": "2026-11-22", "subscription-cleanup": "2026-11-22", "expense-category-rules": "2026-11-22",
-  "budget-ratio-guide": "2026-11-22", "card-spending-threshold": "2026-11-22",
+  "budget-ratio-guide": "2026-12-24", "card-spending-threshold": "2026-11-22",
 });
 
 function enrichPublicWorksheetsV229106(catalog) {

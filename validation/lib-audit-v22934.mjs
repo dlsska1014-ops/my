@@ -82,12 +82,91 @@ export function beforeNumbersTrustV22989(block) {
   return block;
 }
 
+// V22.9.184 (사용자 2026-12-23 시안 승인 — 소비 분석 ‘월급날 기준’ 보기) changes insightClientMain (V2 §8 R3 보호 화면) in exactly nine places. All of them run only when the
+// server sends DATA.cycle; without it the client is the previous one: the CYCLE/DATA_END/cycleRange lines, the presets (two names·ranges, two calendar ends), one setPreset call before
+// readUrl, cyclePrevWindow, its use and its hold in observedPeriod, two reasons and two ‘기준 월’ sentences (the budget card hides because the server sends no total). Reversing them keeps the whole-client hashes
+// (validate-ux-principles·validate-ads-gate-v22940·validate-polish-v22940 through beforePrelaunchP1V229116) guarding every other byte.
+export function beforePaydayViewV229184(block) {
+  const reversals = [
+    [
+      String.raw`  // V22.9.184 월급날 기준 보기: 서버가 cycle(기간 첫날들 starts 와 보고 있는 자리 at)을 넘긴 때만 아래 조각들이 돈다. 없으면 1일 기준 — 예전과 똑같이 돈다.
+  var CYCLE = DATA.cycle || null;
+  if (CYCLE) DATA_END = DATA.end;
+  function cycleRange(at) { return [CYCLE.starts[at], addDays(CYCLE.starts[at + 1], -1)]; }
+`,
+      "",
+    ],
+    [
+      String.raw`  if (CYCLE) {
+    PRESETS[0] = { id: "month", label: CYCLE.live ? "이번 기간" : "이 기간", range: function () { return cycleRange(CYCLE.at); } };
+    PRESETS[1] = { id: "prevMonth", label: CYCLE.live ? "지난 기간" : "앞 기간", range: function () { return cycleRange(CYCLE.at - 1); } };
+    PRESETS[5].range = function () { return [addMonthsYm(MONTH, -5) + "-01", monthEnd(MONTH)]; };
+    PRESETS[6].range = function () { return [DATA_START, monthEnd(MONTH)]; };
+  }
+`,
+      "",
+    ],
+    [
+      String.raw`  if (CYCLE) setPreset("month");
+`,
+      "",
+    ],
+    [
+      String.raw`  // V22.9.184: 보는 범위가 한 월급 기간이면 앞 기간과 견준다. 진행 중이면 앞 기간의 ‘지난달 같은 날짜’ 까지다(domain/payday-cycle-v229184.js paydayCompareWindowV229184 와 같은 규칙).
+  // hold = 위 요약과 똑같이 견주지 않는 까닭: 지난달 같은 날짜가 앞 기간의 첫날보다 앞이거나(막 시작한 기간), 가계부를 앞 기간의 첫날보다 뒤에 시작했다.
+  function cyclePrevWindow() {
+    var at = CYCLE ? CYCLE.starts.indexOf(state.start) : -1;
+    if (at < 1 || at > CYCLE.starts.length - 2 || state.end !== cycleRange(at)[1]) return null;
+    var before = cycleRange(at - 1), stop = before[1], hold = "";
+    if (state.start <= TODAY && TODAY <= state.end) {
+      var pm = addMonthsYm(ymOf(TODAY), -1), same = pm + TODAY.slice(7);
+      if (same > monthEnd(pm)) same = monthEnd(pm);
+      if (same < before[0]) { same = before[0]; hold = "cycle-early"; }
+      if (same < stop) stop = same;
+    }
+    if (CYCLE.since > before[0]) hold = "cycle-since";
+    return { start: before[0], end: stop, span: dayDiff(before[0], stop) + 1, label: CYCLE.live && at === CYCLE.at ? "지난 기간" : "앞 기간", hold: hold };
+  }
+`,
+      "",
+    ],
+    [
+      String.raw`unreceived: "조회 범위 밖의 자료입니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꿔 주세요.",`,
+      String.raw`unreceived: "조회 범위 밖의 자료입니다. 기준 월을 바꿔 주세요.",`,
+    ],
+    [
+      String.raw`      "cycle-early": "기간이 막 시작해 앞 기간과 견줄 날이 아직 없습니다.",
+      "cycle-since": "앞 기간이 시작된 뒤에 쓰기 시작한 가계부라 비교를 보류합니다.",
+`,
+      "",
+    ],
+    [
+      String.raw`var pw = cyclePrevWindow() || prevWindow();`,
+      String.raw`var pw = prevWindow();`,
+    ],
+    [
+      String.raw`"before" : pw.hold || insightPeriodCoverage({ start: pw.start,`,
+      String.raw`"before" : insightPeriodCoverage({ start: pw.start,`,
+    ],
+    [
+      String.raw`var message = "선택 기간의 자료를 수신하지 못했습니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꾸거나 조회 기간을 다시 선택해 주세요.";`,
+      String.raw`var message = "선택 기간의 자료를 수신하지 못했습니다. 기준 월을 바꾸거나 조회 기간을 다시 선택해 주세요.";`,
+    ],
+  ];
+  for (const [current, previous] of reversals) {
+    assert.equal(block.split(current).length - 1, 1, "V22.9.184 analysis client exception must occur exactly once: " + current.slice(0, 80));
+    block = block.replace(current, () => previous);
+  }
+  return block;
+}
+
 // V22.9.116 (사용자 2026-11-10 "결함 개선 진행하자" — 출시 전 P1 ‘무지출일 리포트 ≠ 분석’, docs/codex/FOLLOWUP_FINDINGS_V22_9_116.md P-2·P-3)
 // changes insightClientMain (소비 분석 클라이언트, V2 §8 R3 보호 화면) in exactly three places — the no-spend chip's number only, no layout:
 // MARKS·STARTED are read from the payload after ROWS.sort, the chip calls noSpendDaysIn (same rule as 생활비 리포트·종합 리포트)
 // and hides under row filters, and two helper functions follow renderInsights. Reversing them keeps the whole-client hashes
 // (validate-ux-principles·validate-ads-gate-v22940·validate-polish-v22940) guarding every other byte.
 export function beforePrelaunchP1V229116(block) {
+  block = beforePaydayViewV229184(block);
   const reversals = [
     [
       String.raw`  // V22.9.116: 무지출일(noSpendDaysIn)의 ‘기록이 있는가’·‘가장 이른 기록’ 은 금액과 상관없이 받은 기록 전부로 본다(생활비 리포트와 같다).

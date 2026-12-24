@@ -102,8 +102,9 @@ try {
     eq(modifiedOf(page.html), "2026-11-07", `${target}: 본문·예제가 그대로라 수정일 11-07 그대로`);
     ok(page.html.includes('class="pubBtn" href="#inline-worksheet"'), `${target}: 머리 단추는 본문 계산표로 간다`);
   }
-  // V22.9.142: /year-end-tax-expense-check 는 시즌 글 다섯 편을 합쳐 다시 써서 수정일이 11-24 다.
-  for (const target of REVISED) eq(modifiedOf((await get(target)).html), target === "/year-end-tax-expense-check" ? "2026-11-24" : "2026-11-22", `${target}: 본문·예제·계산 결과를 고친 글은 수정일 11-22(합친 연말정산 글은 11-24)`);
+  // V22.9.142: /year-end-tax-expense-check 는 시즌 글 다섯 편을 합쳐 다시 써서 수정일이 11-24 다. V22.9.184: /budget-ratio-guide 는 다음 달 예산 안내를 고쳐 12-24 다.
+  const LATER = { "/year-end-tax-expense-check": "2026-11-24", "/budget-ratio-guide": "2026-12-24" };
+  for (const target of REVISED) eq(modifiedOf((await get(target)).html), LATER[target] || "2026-11-22", `${target}: 본문·예제·계산 결과를 고친 글은 수정일 11-22(뒤에 또 고친 두 글은 그 날)`);
   eq(modifiedOf((await get("/emergency-fund-basics")).html), "2026-10-12", "/emergency-fund-basics: 계산 결과가 그대로라 수정일 그대로");
   const about = await get("/about");
   eq(about.status, 200, "/about 200");

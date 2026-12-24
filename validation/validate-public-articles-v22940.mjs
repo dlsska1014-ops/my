@@ -9,6 +9,7 @@ const WORKSHEET_LINKS = Object.keys(PUBLIC_WORKSHEETS_V229106).flatMap(slug => [
 const addedSections = (path) => PUBLIC_WORKSHEETS_V229106[path.slice(1)] ? 2 + PUBLIC_WORKSHEETS_V229106[path.slice(1)].groups.length + (PUBLIC_WORKSHEETS_V229106[path.slice(1)].fields.length ? 1 : 0) : 0;
 import { readFileSync } from "node:fs";
 import app, { buildSettlementModel, parseDirectBudgetSetCommand, parseTransaction } from "../src/index.js";
+import { PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 import { stripBuildBlocks } from "../tools/build-worker.mjs";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
 
@@ -20,7 +21,8 @@ const origin = "https://malhaebook.com";
 const UPDATED = "2026-10-12";
 // V22.9.140: 본문·예제·계산 결과가 바뀐 다섯 글만 11-22(예산 비율·카드 실적은 계산 결과), 나머지 계산표 글 넷은 11-07 그대로(날짜만 올리지 않는다).
 const REVISED_V229140 = new Set(["/shared-living-cost-rules", "/subscription-cleanup", "/expense-category-rules", "/budget-ratio-guide", "/card-spending-threshold"]);
-const updatedFor = (path) => REVISED_V229140.has(path) ? "2026-11-22" : addedSections(path) ? "2026-11-07" : UPDATED;
+// V22.9.184: ‘급여일 기준 주기를 설정하는 기능은 없으므로’ 라던 급여일 글과, 다음 달 예산 안내에 매달 같은 예산을 더한 예산 비율 글 둘만 그 날.
+const updatedFor = (path) => ["/payday-budget-cycle", "/budget-ratio-guide"].includes(path) ? PAYDAY_GUIDE_DATE_V229184 : REVISED_V229140.has(path) ? "2026-11-22" : addedSections(path) ? "2026-11-07" : UPDATED;
 const AUTHOR = "도담 네트워크";
 const ARTICLES = [
   "/budget-ratio-guide", "/fixed-cost-checklist", "/subscription-cleanup", "/card-spending-threshold",

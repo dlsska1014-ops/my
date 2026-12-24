@@ -3001,6 +3001,11 @@ const ACCOUNTBOOK_WORKER = {
         return await handleRecurringCandidateConfirm(request, env);
       }
 
+      // V22.9.184 소비 분석의 월급날 기준 보기: 월급날 정하기와 [1일 기준 | 월급날 기준] 전환(내 보기만 바꾼다 — my/payday-view-v229184.js).
+      if (url.pathname === "/my/payday-view/save" && request.method === "POST") {
+        return await handlePaydayViewSaveV229184(request, env);
+      }
+
       if (url.pathname === "/my/analysis/app.js" && request.method === "GET") {
         return insightAppJsResponse();
       }
@@ -4140,7 +4145,7 @@ export default ACCOUNTBOOK_WORKER;
 
 // V22.9.19: 카카오 로그인 대기 팝업(가계부 팁), 카드사별 사용내역 가져오기 안내, 영수증 사진 등록 제거.
 // (V22.9.18: 화면을 실제 브라우저로 띄워 재고 고쳤다 — tools/screen-audit.mjs.)
-const APP_VERSION = "V22.9.183-MONTHLY-BUDGET";
+const APP_VERSION = "V22.9.184-PAYDAY-VIEW";
 const APP_MODE = "asset-dashboard-complete-stability";
 
 const HIDDEN_MEME_PATHS = new Set([
@@ -4357,6 +4362,9 @@ const POLICY_PURPOSE_REVISION_DATE_V229146 = "2027-01-04";
 const SUPPORT_REWARDS_REMOVED_DATE_V229173 = "2026-12-16";
 // V22.9.173: 정산 완료 표시와 지출자 한꺼번에 바꾸기 안내를 더한 날 = /group-accountbook(‘모임 총무로 쓰기’)과 /faq(문항 둘)의 수정일이다.
 const SETTLED_GUIDE_DATE_V229173 = "2026-12-16";
+// V22.9.184: 소비 분석의 월급날 기준 보기가 생겨 /payday-budget-cycle 의 ‘말해가계부에서는’ 을, 같은 날 /budget-ratio-guide 의 다음 달 예산 안내를 고친 날 = 두 글의 수정일이다. 두 글이 첫 화면의 ‘처음이라면 이 글부터’ 와
+// 글 목록에 있어 첫 화면(/)과 /articles 의 수정일도 이 날이 된다(content-pages.js — 목록의 글보다 이르지 않게 올린다).
+const PAYDAY_GUIDE_DATE_V229184 = "2026-12-24";
 
 // "2026-07-13" → "2026년 7월 13일"(방침 머리의 시행·공고·개정일 표기).
 function policyDateLabel(ymd = POLICY_REVISION_DATE) {
@@ -5818,6 +5826,13 @@ const SUBSCRIPTION_CASE = [
 // V22.9.174(사용자 2026-12-17 — 채널 소식 카드의 ‘이렇게 쓰세요’ 를 업데이트 소식에도): 묶음에 howto(‘이렇게 쓰세요’ 줄 1~5 — 없으면 키를 두지 않는다, 지금 쓰는 법)를 둘 수 있다. 화면은 바뀐 것 목록 뒤의
 // ‘이렇게 쓰세요’ 목록이고, RSS 는 설명 끝에 ‘이렇게 쓰세요:’ 와 그 줄들을 잇는다. 예시는 지어낸 값만 쓴다. 줄의 사실은 validate-v229174-updates-howto 가 실제 답·화면과 대조한다.
 const PUBLIC_UPDATES_V229143 = Object.freeze([
+  { date: "2026-12-24", versions: ["V22.9.184"], title: "소비 분석을 월급날 기준으로 보기", items: [
+    "웹 소비 분석 위의 [월급날 기준]을 누르고 월급날을 고르면, 월급날부터 다음 월급날 전날까지를 한 달로 묶어 쓴 돈·들어온 돈·남은 돈을 보여 주게 했습니다.",
+    "월급날이 주말이나 공휴일이면 앞 평일·다음 평일·날짜 그대로 가운데 고른 대로 한 달을 나누게 했습니다.",
+    "월급을 수입으로 적어 두면 다음 월급날까지 남은 날과 하루에 쓸 수 있는 돈도 함께 보여 주게 했습니다.",
+    "월급날을 정한 사람의 소비 분석만 바뀌고, 예산·정산·홈과 카카오톡 답은 1일부터 말일까지 기준 그대로 두었습니다.",
+    "[1일 기준]을 누르면 원래 화면으로 돌아가고, 골라 둔 월급날은 남아 있게 했습니다.",
+  ] },
   { date: "2026-12-23", versions: ["V22.9.183"], title: "매달 같은 예산을 저절로 넣기", items: [
     "웹 예산 화면의 ‘매달 같은 예산’에서 [12월 예산을 매달 쓰기]를 누르면 다음 달부터 같은 금액이 저절로 들어가게 했습니다.",
     "달이 바뀌기 3일 전부터 예산이 비어 있는 다음 달에만 넣고, 직접 정해 둔 예산은 바꾸지 않게 했습니다.",
@@ -6573,8 +6588,8 @@ function publicDemoClient(calculate, rows) {
 // 금융상품·카드·대출·투자를 권하지 않고, 통계·법령 수치를 쓰지 않는다. 비난하는 표현을 쓰지 않는다.
 // 끝의 "말해가계부에서는" 절에는 src/modules 에서 확인한 기능만 적는다. 다른 글과 같은 문장을 되풀이하지 않는다.
 function publicLivingCostArticles() {
-  const article = (title, description, eyebrow, intro, sections) => ({
-    title, description, eyebrow, intro, sections, updated: "2026-10-12", type: "Article",
+  const article = (title, description, eyebrow, intro, sections, updated = "2026-10-12") => ({
+    title, description, eyebrow, intro, sections, updated, type: "Article",
   });
   return {
     "budget-ratio-guide": article("생활비 예산 비율, 우리 집에 맞게 정하기", "50/30/20 같은 비율 규칙을 월세·관리비·통신·보험 비중이 큰 한국 가계에 맞게 고치는 방법을, 월 실수령 300만원 예시와 두 달 뒤 조정 예로 설명합니다.", "생활비 가이드 · 예산 세우기", "비율 규칙은 정답이 아니라 출발점입니다. 이 글은 실제로 통장에 들어오는 금액에서 시작해 꼭 나가는 돈, 생활을 채우는 돈, 미래로 보내는 돈을 나누고, 두 달 동안 기록한 뒤 비율을 고치는 과정을 예시로 보여 드립니다.", [
@@ -6584,7 +6599,7 @@ function publicLivingCostArticles() {
       { title: "예시: 월 실수령 3,000,000원 가정의 첫 배분", paragraphs: ["두 사람이 사는 예시 가정입니다. 월세 600,000원, 관리비 150,000원, 통신비 110,000원, 보험료 190,000원, 교통비 150,000원, 장보기 450,000원을 꼭 나가는 돈으로 묶었습니다. 이 여섯 항목만 더해도 1,650,000원으로 실수령액의 55%입니다.", "이 집은 50%에 맞추려고 장보기를 무리하게 줄이는 대신, 생활을 채우는 돈을 30%에서 25%로 낮추고 미래로 보내는 돈 20%를 지키기로 했습니다. 결과는 55/25/20입니다. 교과서적인 비율과는 다르지만 집의 사정을 반영한 출발점입니다."], table: { caption: "월 실수령 3,000,000원 예시 가정의 첫 배분, 단위 원", headers: ["묶음", "포함한 지출", "금액", "비율"], rows: [["꼭 나가는 돈", "월세·관리비·통신비·보험료·교통비·장보기", "1,650,000", "55%"], ["생활을 채우는 돈", "외식·배달 280,000, 카페 70,000, 쇼핑 150,000, 여가 150,000, 경조사·선물 100,000", "750,000", "25%"], ["미래로 보내는 돈", "비상금 300,000, 연간 지출 예비비 150,000, 목표 저축 150,000", "600,000", "20%"], ["합계", "실수령액 전체", "3,000,000", "100%"]] }, note: "직접 구성한 예시 데이터입니다. 실제 가계의 평균이나 권장 생활비가 아니며, 금액은 사는 곳과 가족 구성에 따라 크게 다릅니다." },
       { title: "두 달 동안 기록한 뒤 비율을 고치는 방법", paragraphs: ["첫 배분은 추정치입니다. 두 달 정도 실제 지출을 기록하면 어느 묶음이 계속 넘치고 어느 묶음에 여유가 있는지 보입니다. 한 달만 보고 고치면 명절이나 경조사 같은 일회성 지출에 끌려가기 쉽습니다.", "아래 표에서 이 가정은 두 달 모두 꼭 나가는 돈이 계획보다 많았습니다. 관리비 인상과 정기적으로 다니게 된 병원 진료비가 원인이었습니다. 미래로 보내는 돈은 쓰고 남은 금액으로 계산해 첫째 달 460,000원, 둘째 달 620,000원으로 출렁였고 평균은 540,000원이었습니다."], table: { caption: "예시 가정의 두 달 실제 지출과 평균, 단위 원", headers: ["묶음", "계획", "첫째 달", "둘째 달", "두 달 평균"], rows: [["꼭 나가는 돈", "1,650,000", "1,720,000", "1,700,000", "1,710,000"], ["생활을 채우는 돈", "750,000", "820,000", "680,000", "750,000"], ["미래로 보내는 돈", "600,000", "460,000", "620,000", "540,000"]] }, steps: ["두 달 평균을 계획과 견줍니다. 꼭 나가는 돈은 평균 1,710,000원으로 계획보다 60,000원 많았습니다.", "넘친 이유가 되풀이되는 것인지 확인합니다. 오른 관리비와 정기 진료비는 앞으로도 이어지므로 계획에 반영하고, 한 번뿐인 지출은 예비비에서 처리합니다.", "미래로 보내는 돈 600,000원을 먼저 고정하고, 늘어난 60,000원만큼 생활을 채우는 돈을 750,000원에서 690,000원으로 낮춥니다.", "새 배분인 1,710,000원·690,000원·600,000원, 곧 57/23/20을 다음 달 분류별 예산에 옮겨 적습니다."] },
       { title: "비율을 정할 때 자주 하는 실수", bullets: ["연봉을 12로 나눈 세전 금액으로 계산해 첫 달부터 예산이 모자랍니다.", "자동차보험, 명절, 연회비처럼 1년에 한두 번 나가는 돈을 빼고 월 예산을 세웁니다.", "꼭 나가는 돈의 범위를 넓게 잡아 외식이나 취미까지 넣은 뒤 줄일 곳이 없다고 판단합니다.", "한 달 결과만 보고 비율을 바꿨다가 다음 달 다시 되돌리기를 반복합니다.", "미래로 보내는 돈을 남으면 모으는 돈으로 두어 매달 금액이 들쭉날쭉해지고, 지출이 많은 달에는 거의 남지 않습니다. 급여가 들어온 날 먼저 떼어 두면 남은 돈으로 생활하는 순서가 자리 잡습니다."] },
-      { title: "말해가계부에서는", paragraphs: ["말해가계부에서 분류별 예산을 정하면 그 분류들의 합계가 그 달 예산의 기준이 됩니다. 세 묶음을 식비·주거/월세·통신비 같은 분류 예산으로 나눠 웹 예산 화면에 입력하거나, 카카오톡에서 ‘식비 예산 45만원’처럼 보내 설정할 수 있습니다. 다음 달에는 카카오톡 예산 설정의 ‘지난달 예산 복사’로 같은 배분을 이어 쓰고 바뀐 분류만 고치면 됩니다. 예산 설정은 가계부 소유자와 관리자가 할 수 있습니다."] },
+      { title: "말해가계부에서는", paragraphs: ["말해가계부에서 분류별 예산을 정하면 그 분류들의 합계가 그 달 예산의 기준이 됩니다. 세 묶음을 식비·주거/월세·통신비 같은 분류 예산으로 나눠 웹 예산 화면에 입력하거나, 카카오톡에서 ‘식비 예산 45만원’처럼 보내 설정할 수 있습니다. 같은 배분을 매달 쓰려면 웹 예산 화면에서 ‘매달 같은 예산’을 켜 두고, 다음 달 한 번만 이어 쓰려면 카카오톡 예산 설정의 ‘지난달 예산 복사’로 옮긴 뒤 바뀐 분류만 고치면 됩니다. 예산 설정은 가계부 소유자와 관리자가 할 수 있습니다."] },
       { title: "다음에 읽을 글", links: [["고정비를 한 달 안에 점검하는 순서", "/fixed-cost-checklist"], ["비상금과 예비비를 나눠 계산하는 법", "/emergency-fund-basics"], ["분류별 예산과 전체 지출 비교 계산", "/budget-guide"]] },
     ]),
     "fixed-cost-checklist": article("한 달 안에 끝내는 고정비 점검 체크리스트", "통신·보험·구독·관리비·대출이자를 4주에 나눠 점검하는 순서와 항목별 확인 질문, 줄어든 금액이 다른 지출에 섞이지 않도록 따로 옮겨 두는 방법을 정리했습니다.", "생활비 가이드 · 고정비", "고정비는 한 번 정해지면 매달 같은 금액이 빠져나가므로 한 번 점검한 효과가 오래 이어집니다. 이 글은 특정 상품으로 바꾸라는 안내가 아니라, 지금 내는 돈이 계약 내용과 실제 사용에 맞는지 확인하는 순서를 다룹니다.", [
@@ -6649,9 +6664,9 @@ function publicLivingCostArticles() {
       { title: "예시: 25일 급여, 상여와 명절이 겹친 주기", paragraphs: ["매달 25일에 실수령 3,000,000원을 받고 생활비 예산을 매달 1,500,000원으로 정한 예시 가정입니다. 9월 25일부터 10월 24일까지의 주기에 상여 1,000,000원이 함께 들어왔고, 같은 기간에 추석이 있어 명절 지출 450,000원이 생겼습니다.", "상여를 그 주기의 수입에 그대로 섞어 두면 쓸 수 있는 돈이 4,000,000원처럼 보여 씀씀이가 커지기 쉽습니다. 이 가정은 상여를 별도 수입으로 기록하고 생활비 예산에는 넣지 않았습니다. 대신 상여를 명절 지출 450,000원, 연간 지출 예비비 300,000원, 비상금 250,000원으로 나눠 쓰임을 먼저 정했습니다.", "그 결과 명절이 낀 주기에도 생활비 1,500,000원은 평소와 같이 유지되었고, 명절 지출은 상여에서 처리했습니다. 상여가 없는 해에 같은 명절이 오면 연간 예비비에서 꺼내 쓰면 됩니다."], table: { caption: "상여 1,000,000원의 예시 배분, 단위 원", headers: ["쓰임", "금액", "이유"], rows: [["명절 지출", "450,000", "이번 주기에 생긴 일회성 지출"], ["연간 지출 예비비", "300,000", "자동차보험이나 경조사처럼 해마다 돌아오는 지출 대비"], ["비상금", "250,000", "예측하지 못한 일에 대비"], ["합계", "1,000,000", "생활비 예산과 분리해 관리"]] } },
       { title: "주기를 바꿀 때 겹치는 기간 정리하기", paragraphs: ["달력 기준에서 급여일 기준으로 바꾸면 한 번은 기간이 어긋납니다. 25일 급여에 맞춰 11월에 바꾼다면 11월 1일부터 24일까지가 어느 주기에도 깔끔하게 속하지 않는 전환 기간이 됩니다. 전환은 상여나 명절이 없는 평범한 달에 하는 편이 숫자를 해석하기 쉽습니다."], steps: ["전환 기간에 따로 이름을 붙여 하나의 짧은 주기로 다룹니다. 예를 들어 ‘11월 1일~24일 전환 기간’입니다.", "전환 기간의 생활비 예산은 날수에 비례해 줄입니다. 한 달 생활비가 1,500,000원이고 11월이 30일이라면 1,500,000 × 24 ÷ 30 = 1,200,000원입니다.", "11월 25일부터 새 주기를 시작하고, 이때부터 예산과 비교를 급여일 기준으로 합니다.", "전환 기간은 다른 달과 직접 비교하지 않고 메모로 따로 남겨 둡니다."] },
       { title: "주기를 정할 때 자주 하는 실수", bullets: ["급여일 기준으로 바꾼 뒤에도 카드 명세서 합계와 그대로 비교해 숫자가 맞지 않는다고 혼란스러워합니다.", "상여나 명절 보너스를 생활비 예산에 더해 그달만 씀씀이가 커집니다.", "남은 돈을 아무 규칙 없이 다음 달로 넘겨 몇 달 뒤 예산이 실제보다 커 보입니다.", "주기를 자주 바꿔 지난 기록과 비교할 수 있는 기간이 남지 않습니다.", "급여가 휴일 때문에 평소보다 일찍 들어온 달에, 그 급여를 지난 주기의 수입으로 잘못 넣습니다."] },
-      { title: "말해가계부에서는", paragraphs: ["말해가계부의 월간 예산과 월간 생활비 리포트는 달력의 1일부터 말일까지를 한 달로 계산합니다. 급여일 기준 주기를 설정하는 기능은 없으므로, 급여일 기준으로 흐름을 보고 싶다면 급여일이 낀 주와 그다음 주의 주간 리포트를 이어 보고, 상여는 카카오톡에 ‘상여 1000000원’처럼 보내 수입으로 따로 기록해 두세요. 매달 같은 예산을 쓴다면 카카오톡 예산 설정의 ‘지난달 예산 복사’로 새 달 예산을 바로 준비할 수 있습니다."] },
+      { title: "말해가계부에서는", paragraphs: ["말해가계부의 월간 예산과 월간 생활비 리포트는 달력의 1일부터 말일까지를 한 달로 계산합니다. 급여일 기준으로 흐름을 보고 싶다면 웹의 소비 분석에서 ‘월급날 기준’을 누르고 월급날을 고르세요. 월급날부터 다음 월급날 전날까지 쓴 돈과 들어온 돈을 한 기간으로 묶어 나에게만 보여 주고, 월급날이 쉬는 날이면 앞 평일과 다음 평일 가운데 어느 쪽에 받는지도 고를 수 있습니다. 상여는 카카오톡에 ‘상여 1000000원’처럼 보내 수입으로 따로 기록해 두세요."] },
       { title: "다음에 읽을 글", links: [["생활비 예산 비율을 정하고 두 달 뒤 고치기", "/budget-ratio-guide"], ["비상금과 예비비를 나눠 준비하는 법", "/emergency-fund-basics"], ["주간·월간 리포트의 비교 기준", "/report-guide"]] },
-    ]),
+    ], PAYDAY_GUIDE_DATE_V229184),
     "expense-category-rules": article("식비·외식·배달·카페, 분류 기준 세우기", "식비와 외식·배달·카페를 나누는 기준, 분류가 너무 많을 때 합치는 규칙, 선물·경조사·여행처럼 애매한 지출의 처리, 분류를 바꾼 뒤 지난 기록과 비교하는 방법을 다룹니다.", "생활비 가이드 · 분류", "같은 김밥 한 줄도 어떤 날은 식비, 어떤 날은 외식으로 적으면 석 달 뒤 분류별 합계를 믿기 어렵습니다. 분류는 많을수록 정확해 보이지만 기록할 때마다 고민을 늘립니다. 이 글은 변동비 분류를 정하고, 줄이고, 바꾸는 기준을 다룹니다.", [
       { title: "분류는 바꾸고 싶은 행동에서 출발합니다", paragraphs: ["분류를 나누는 목적은 나중에 어떤 결정을 내리기 위해서입니다. 배달을 줄이고 싶다면 배달은 따로 떼어 봐야 하고, 장보기와 외식의 균형이 궁금하다면 둘을 구분해야 합니다. 반대로 아무 결정에도 쓰지 않을 분류는 따로 둘 이유가 약합니다.", "그래서 분류를 만들기 전에 앞으로 석 달 동안 확인하고 싶은 질문을 한두 개 적어 보세요. ‘집밥과 바깥 식사의 비율은 어떤가’, ‘커피와 간식에 한 달 얼마를 쓰는가’ 같은 질문이 정해지면 필요한 분류도 자연스럽게 정해집니다."] },
       { title: "식비 안에서 나누는 기준", paragraphs: ["먹는 데 쓰는 돈은 횟수가 많고 금액이 작아 분류가 흔들리기 쉬운 영역입니다. 아래는 어디서 먹었는지를 기준으로 나눈 예입니다. 기준을 하나로 정해 두면 헷갈리는 결제도 빠르게 판단할 수 있습니다."], table: { caption: "먹는 데 쓴 돈을 나누는 기준의 예", headers: ["분류", "넣는 지출", "경계에서 판단하는 법"], rows: [["장보기", "마트·시장·온라인으로 산 식재료와 집에서 먹을 음식", "포장해 와서 집에서 먹을 반찬도 여기에 넣습니다."], ["외식", "식당에서 먹은 식사, 회식에서 낸 내 몫", "식당 음식을 포장만 해 왔다면 장보기와 외식 중 하나로 정해 계속 같게 적습니다."], ["배달", "배달 앱이나 전화 주문으로 받은 음식과 배달비", "배달비를 따로 결제해도 같은 분류에 넣습니다."], ["카페·간식", "커피, 음료, 디저트, 과자", "빵으로 끼니를 해결했다면 외식으로, 간식이었다면 여기로 봅니다."], ["편의점", "편의점에서 산 식사와 간식", "편의점을 따로 두지 않는다면 도시락은 외식으로, 음료나 과자는 카페·간식으로 보냅니다."]] } },
@@ -12187,9 +12202,10 @@ function publicWorksheetPathV229106(slug, version = PUBLIC_WORKSHEET_ASSET_VERSI
 // V22.9.140: 수정일은 본문이나 기본 예제·계산 결과가 실제로 바뀐 글에만 올린다. 계산표 여섯 글 중 넷(룸메이트·현금흐름·연간 목돈·월 마감)과
 // 비상금 글은 본문·입력 예제·계산 결과가 V22.9.139 와 같아 그대로 둔다(머리 단추가 본문 계산표로 가는 것은 내용 수정이 아니다).
 // 예산 비율(부족한 금액 줄)·카드 실적(손익 설명) 글은 입력 예제는 같지만 화면의 계산 결과가 바뀌어 올린다(독립 검토).
+// V22.9.184: 예산 비율 글은 ‘말해가계부에서는’ 의 다음 달 예산 안내에 매달 같은 예산을 더해 고친 날로 올린다.
 const PUBLIC_ARTICLE_REVISED_V229140 = Object.freeze({
   "shared-living-cost-rules": "2026-11-22", "subscription-cleanup": "2026-11-22", "expense-category-rules": "2026-11-22",
-  "budget-ratio-guide": "2026-11-22", "card-spending-threshold": "2026-11-22",
+  "budget-ratio-guide": "2026-12-24", "card-spending-threshold": "2026-11-22",
 });
 
 function enrichPublicWorksheetsV229106(catalog) {
@@ -42298,7 +42314,7 @@ function reportUxCss() {
 .reportMonthNav :is(a,button,input):focus-visible,.reportChallenge :is(summary,input,button):focus-visible,.reportCockpit a:focus-visible{outline:3px solid var(--ab12-accent,#2563eb)!important;outline-offset:2px}
 .reportFlash{border-radius:14px;padding:12px 14px;margin:10px 0;font-size:13px;font-weight:750;line-height:1.5}.reportFlash.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.reportFlash.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
 .reportChallenge button{min-height:44px}.reportChallengeActions{align-self:center;min-width:0}.reportChallengeFormStatus{margin:8px 0 0!important;padding:8px 10px;border:1px solid #387966;border-radius:10px;background:#17372f;color:#9af0d3!important;font-size:11px!important;font-weight:750}.reportChallengeFormStatus.isError{border-color:#86515a;background:#3a2229;color:#ffabb3!important}
-@media(max-width:899px){.reportMonthNav{top:calc(52px + env(safe-area-inset-top,0px));grid-template-columns:auto minmax(0,1fr) auto}.reportMonthNav>form{grid-column:2;grid-row:1}.reportMonthNav>.reportMonthArrow:first-child{grid-column:1;grid-row:1}.reportMonthNav>form+.reportMonthArrow{grid-column:3;grid-row:1}.reportMonthNav>a.reportMonthCurrent{grid-column:1/-1;grid-row:2;min-height:36px}.reportMonthNav>span.reportMonthCurrent{display:none}.reportMonthArrow span{display:none}.reportMonthArrow{min-width:44px;font-size:22px}.reportMonthNav>a.reportMonthCurrent{justify-self:center;min-height:44px;padding:0 20px}.reportCockpitGrid{grid-template-columns:1fr}.reportPace{border-right:0;border-bottom:1px solid #edf0f4;padding-bottom:15px}.reportChallenge{grid-template-columns:1fr}}
+@media(max-width:899px){.reportMonthNav{top:calc(52px + env(safe-area-inset-top,0px));grid-template-columns:auto minmax(0,1fr) auto}.reportMonthNav>form{grid-column:2;grid-row:1}.reportMonthNav>.reportMonthArrow:first-child{grid-column:1;grid-row:1}.reportMonthNav>form+.reportMonthArrow{grid-column:3;grid-row:1}.reportMonthNav>a.reportMonthCurrent{grid-column:1/-1;grid-row:2;min-height:36px}.reportMonthNav>span.reportMonthCurrent{display:none}.reportMonthArrow span{display:none}.reportMonthArrow{min-width:44px;font-size:22px}.reportMonthNav>a.reportMonthCurrent{justify-self:center;min-height:44px;padding:0 20px}.reportCockpitGrid{grid-template-columns:1fr}.reportPace{border-right:0;border-bottom:1px solid var(--ab12-line,#edf0f4);padding-bottom:15px}.reportChallenge{grid-template-columns:1fr}}
 @media(min-width:900px){html body.abV22812Shell main.wrap.reportPageWrap,html body.abV22812Shell.abV5RemainingPage main.wrap{width:calc(100vw - var(--abNavW,238px) - 32px)!important;max-width:1280px!important;margin-left:auto!important;margin-right:auto!important}html body.abV22812Shell.abNavCollapsed main.wrap.reportPageWrap,html body.abV22812Shell.abV5RemainingPage.abNavCollapsed main.wrap{width:calc(100vw - var(--abNavCollapsed,72px) - 32px)!important}}
 @media(max-width:520px){.reportMonthNav{padding:8px;gap:6px}.reportMonthNav label span{display:none}.reportMonthNav label{display:block}.reportMonthNav a,.reportMonthNav button{padding:0 10px}.reportCockpit{padding:15px;border-radius:19px}.reportCockpitHead{align-items:flex-start}.reportCockpitHead>div{min-width:0}.reportCockpitHead a{flex:0 0 92px;max-width:92px;text-align:right;white-space:normal;line-height:1.35}.reportKpis,.reportCategoryBudget ul{grid-template-columns:1fr 1fr}.reportKpis>div{padding:11px}.reportKpis b{font-size:16px}.reportChallenge{padding:15px;border-radius:19px}.reportChallengeDays{gap:4px}.reportChallengeDays li{min-height:53px;padding:6px 5px}.reportChallengeDays li>i{width:18px;height:18px}.reportChallengePercent{grid-template-columns:auto 1fr}.reportChallengePercent>span{grid-column:1/-1}}
 @media(max-width:360px){.reportKpis,.reportCategoryBudget ul{grid-template-columns:1fr}.reportChallenge label{grid-template-columns:minmax(0,1fr)}.reportChallengeToggle{grid-template-columns:auto minmax(0,1fr)!important}}
@@ -43739,38 +43755,68 @@ async function handleMyAnalysisPage(request, env, url) {
 // 서버는 데이터와 껍데기만 내려주고 모든 집계·차트는 클라이언트에서 즉시 계산한다.
 // ---------------------------------------------------------------------------
 
+// V22.9.184: 챌린지 설정과 월급날 설정을 한 요청(key=in.)으로 읽어 이 화면이 어느 기간인지 정한다. 월급날 기준인데 보는 기간이 다음 달로 넘어가면 넘어간 날의 기록만 이어서 읽는다 —
+// 그때만 요청이 하나 는다. 그 달까지의 기록은 1일 기준이든 월급날 기준이든 예전과 같은 요청으로 읽는다(설정을 알기 전에 뒤까지 넉넉히 읽으면 앞날에 적어 둔 기록이
+// 9,000건 한도를 먼저 차지해 1일 기준 화면까지 달라진다). 방 전용 보기는 예전처럼 챌린지 설정만 읽는다.
+async function readInsightSettingsV229184(env, { householdId, userId, plan, url }) {
+  const challengeKey = reportChallengeSettingsKey(householdId), paydayKey = plan.roomView ? "" : paydayViewKeyV229184(householdId, userId);
+  let failed = false;
+  const settings = await fetchSettingValuesByKeysV22995(env, [challengeKey, paydayKey], { onFailure: () => { failed = true; } });
+  const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed, plan, url });
+  const range = paydayAheadRangeV229184(payday, plan);
+  const ahead = range ? await fetchAdminRowsRange(env, { householdId, ...range, limit: 9001, complete: false, analysisReceipt: true }) : null;
+  return { challengeValue: settings.get(challengeKey) || "", payday, ahead };
+}
+
+// 이어 읽은 날(ahead)과 그 달까지의 기록(main)을 하나로. 이어 읽은 날은 모두 그 달 뒤라 앞에 붙이면 날짜 내림차순 그대로다. 받은 정보는 둘 다 온전할 때만 온전하다.
+// 두 읽기 사이에 날짜를 고친 기록은 양쪽에 들어올 수 있다 — 한 번만 세고, 한 읽기 안에서 겹쳤을 때(fetchPostgrestRows)처럼 ‘어긋남’ 으로 알린다. 양쪽에서 빠진 것은 알 수 없다(새로고침하면 맞는다).
+function joinAheadV229184(ahead, main) {
+  const seen = new Set(ahead.rows.map((row) => row.id)), rest = main.rows.filter((row) => !seen.has(row.id));
+  const one = ahead.receipt, two = main.receipt;
+  return {
+    rows: [...ahead.rows, ...rest],
+    receipt: {
+      status: rest.length < main.rows.length ? "inconsistent" : two.status === "complete" ? one.status : two.status,
+      total: one.total === null || two.total === null ? null : one.total + two.total,
+      received: one.received + two.received, pages: one.pages + two.pages,
+    },
+  };
+}
+
 async function handleMyInsightPage(request, env, url) {
   const userId = await verifyUserSession(request, env);
   if (!userId) return redirectResponse("/my");
   const user = await fetchUserById(env, userId);
   if (!user) return handleMyLogout();
-  const month = validMonth(url.searchParams.get("month")) || currentMonthKst();
+  // V22.9.184: 월급날 기준 보기(my/payday-view-v229184.js)의 기간 주소(cycle)는 그 기간이 가장 많이 든 달로 연다.
+  const plan = paydayReadPlanV229184(url, { today: formatDate(nowKstDate()), roomView: !!env?.__AB_ROOM_VIEW });
+  const month = plan.month;
   const { households, selected, restricted, invalidRequested } = await getMySelectedHousehold(env, userId, url.searchParams.get("household_id") || "");
   if (restricted) return myAccessStatusResponse({ env, user, household: restricted, role: restricted.role, month });
   if (invalidRequested && households.length && !householdIdWasRemembered(request)) return householdNotFoundResponse({ env, user, requestedId: invalidRequested });
   if (!selected) return htmlResponse(renderMyStartChoiceHtml({ env, user, err: "no_household" }));
 
   const dataStart = `${addMonthsYm(month, -11)}-01`;
-  const dataEnd = nextMonthStart(month);
   // Reuse the existing paged transaction GETs, including their exact-count
   // metadata. Members, budget and settings still use the existing parallel read.
   // V22.9.79 V76 W-7: ‘월말 예상 지출’에 남은 고정지출·정기지출을 넣으려고 규칙·정기 항목을 같은 단계에서 읽는다(+2, 직렬 깊이 그대로).
   // V22.9.80 V76 M-7: 이번 달 환불 차감(위 요약·예산 속도·월말 예상에만 반영, 아래 분석 그래프는 기록 그대로)도 같은 단계에서 읽는다.
   // V22.9.126 FC-5: 예산 읽기가 잠깐 실패한 달을 ‘월 예산 미설정’ 으로 그리지 않도록 엄격하게 읽고, 실패는 표시만 해 둔다(빈 목록으로 계산한다).
   let budgetReadFailed = false;
-  const [members, budgets, history, challengeValue, recurring, reservePlans, refund] = await Promise.all([
+  const [members, budgets, history, { challengeValue, payday, ahead }, recurring, reservePlans, refund] = await Promise.all([
     fetchHouseholdMembers(env, selected.id),
     fetchBudgets(env, selected.id, month, { strict: true }).catch(() => { budgetReadFailed = true; return []; }),
-    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: dataEnd, limit: 9001, complete: false, analysisReceipt: true }),
-    getSettingValue(env, reportChallengeSettingsKey(selected.id)),
+    fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: plan.monthNext, limit: 9001, complete: false, analysisReceipt: true }),
+    readInsightSettingsV229184(env, { householdId: selected.id, userId, plan, url }),
     fetchRecurringStrict(env, selected.id).catch(() => null),
     fetchReservePlans(env, selected.id, { strict: true }).catch(() => null),
     loadRefundDeductions(env, { householdId: selected.id, start: `${month}-01`, end: nextMonthStart(month) }),
   ]);
+  if (payday.go) return redirectResponse(payday.go);
   const refundDeductions = refund.entries || [];
-  const rawRows = history.rows;
+  const { rows: rawRows, receipt: received } = ahead ? joinAheadV229184(ahead, history) : history;
   const truncated = rawRows.length > 9000;
-  const receipt = { ...history.receipt, ...(truncated ? { status: "limit" } : {}) };
+  const receipt = { ...received, ...(truncated ? { status: "limit" } : {}) };
   const rows = attachSpenderNames(rawRows.slice(0, 9000), members);
   const currentStart = `${month}-01`;
   const currentEnd = nextMonthStart(month);
@@ -43779,7 +43825,7 @@ async function handleMyInsightPage(request, env, url) {
   const challenge = await buildReportChallengeForHousehold(env, { householdId: selected.id, month, rows: currentRows, value: challengeValue, startedOn: householdStartYmd(selected, currentRows) });
   const outlook = monthSpendingOutlook({ month, rows: currentRows, receipt, recurring, plans: reservePlans, refundDeductions, members });
   const dashboard = { ...buildReportDashboardSummary(currentRows, budget, month, { outlook, refundDeductions, refundFailed: !!refund.failed }), householdId: selected.id };
-  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, truncated, receipt });
+  const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, dataEnd: ahead ? payday.period.next : plan.monthNext, truncated, receipt, payday, refundEnabled: !!refund.enabled });
   return htmlResponse(budgetReadFailed ? budgetReadFailedCockpitV229126(html) : html);
 }
 
@@ -43800,7 +43846,7 @@ function insightAppJsResponse() {
   });
 }
 
-function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], budget = {}, dashboard = {}, challenge = {}, dataStart, truncated = false, receipt = { status: "unknown" } }) {
+function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], budget = {}, dashboard = {}, challenge = {}, dataStart, dataEnd = "", truncated = false, receipt = { status: "unknown" }, payday = { shown: false, period: null }, refundEnabled = false }) {
   const title = escapeHtml(appName(env));
   const qs = `household_id=${encodeURIComponent(selected.id)}&month=${encodeURIComponent(month)}`;
   const slim = safeArray(rows).map((r) => [
@@ -43817,14 +43863,17 @@ function renderMyInsightHtml({ env, month, selected, rows, currentRows = [], bud
   const payload = {
     month,
     start: dataStart,
-    today: formatDate(nowKstDate()),
+    today: payday.period ? payday.today : formatDate(nowKstDate()),
+    // V22.9.184 월급날 기준: end = 받은 기록의 마지막 날(그 달 말일을 넘을 수 있다), cycle = 기간 첫날들과 보고 있는 자리. 1일 기준이면 두 칸이 없다.
+    // 예산은 1일부터 말일까지 기준이라 월급날 기준에서는 총액을 0 으로 보내 아래 ‘이번 달 예산’ 칸을 그리지 않는다.
+    ...(payday.period ? { end: paydayAddDaysV229184(dataEnd, -1), cycle: paydayClientCycleV229184(payday, householdStartYmd(selected, rows)) } : {}),
     // V22.9.116: 가계부를 만든 날(KST). 무지출일은 이 날(그 기간에 더 앞선 기록이 있으면 그 날)부터 센다 — 생활비 리포트와 같은 값(householdStartYmd 행 없이).
     started: householdStartYmd(selected),
     name: String(selected.name || ""),
     hid: String(selected.id || ""),
     budget: {
       month,
-      total: Number(budget.totalBudget || 0),
+      total: payday.period ? 0 : Number(budget.totalBudget || 0),
       basis: budget.basis,
       cats: safeArray(budget.coveredCategories).map((category) => [category, 0]),
     },
@@ -43970,10 +44019,10 @@ svg text{font-family:inherit}
 @media(max-width:820px){.grid2{grid-template-columns:1fr}.donutWrap{grid-template-columns:150px minmax(0,1fr)}.kpi b{font-size:18px}}
 @media(max-width:520px){.donutWrap{grid-template-columns:1fr;justify-items:center}.dLegend{width:100%}}
 ${reportUxCss()}
-</style></head><body>${renderUnifiedNav("stats", { month, householdId: selected.id || "", householdName: selected.name || "가계부", showSidebarDashboard: true, role: String(selected.role || ""), sidebarRows: currentRows, sidebarBudget: budget, reportChallenge: challenge })}<main class="wrap reportPageWrap"><div class="pageMain">
+</style>${payday.shown ? `<link rel="stylesheet" href="${PAYDAY_VIEW_CSS_ASSET_PATH}"/>` : ""}</head><body>${renderUnifiedNav("stats", { month, householdId: selected.id || "", householdName: selected.name || "가계부", showSidebarDashboard: true, role: String(selected.role || ""), sidebarRows: currentRows, sidebarBudget: budget, reportChallenge: challenge })}<main class="wrap reportPageWrap"><div class="pageMain">
 <section class="hero abV5PageHeader"><div class="heroTop abV5PageHeaderTop"><div class="abV5PageTitle"><h1>소비 분석</h1><p>${escapeHtml(selected.name)} · 최근 12개월 기록을 기간·분류·결제수단·구성원·금액·검색어로 좁혀 봅니다.</p></div><div class="heroBtns abV5HeaderActions">${canManageMyHousehold(selected.role) ? `<a href="/my/settings?${qs}">예산 설정</a>` : `<a href="/budgets?${qs}">예산 보기</a>`}</div></div>${renderAnalysisViewTabs("summary", qs)}</section>
-${renderReportMonthNavigator({ path: "/my/analysis", month, householdId: selected.id })}
-${receipt.status === "complete" && !truncated ? renderReportDashboard(dashboard) + (dashboard.refund?.applied ? '<p class="dataNote" data-refund-deduction-note>위 요약·예산 속도·월말 예상은 연결한 환불을 뺀 금액이에요. 아래 분석 그래프와 목록은 기록 그대로예요.</p>' : "") : '<section class="card" data-insight-incomplete><b>자료를 모두 확인하지 못했습니다.</b><p class="dataNote">아래 합계·구성·목록은 현재 수신한 자료만 표시합니다. 관측 평균·소비 속도·챌린지 달성은 확인을 보류합니다. 새로고침한 뒤 다시 확인해 주세요.</p></section>'}
+${payday.shown ? renderPaydayBarV229184({ state: payday, householdId: selected.id, month }) : ""}${payday.period ? renderPaydayNavigatorV229184({ state: payday, householdId: selected.id }) : renderReportMonthNavigator({ path: "/my/analysis", month, householdId: selected.id })}
+${receipt.status === "complete" && !truncated ? payday.period ? renderPaydaySummaryV229184({ state: payday, rows, householdId: selected.id, month, startedOn: householdStartYmd(selected, rows), refundNote: refundEnabled ? "위 금액은 연결한 환불을 빼지 않은 기록 그대로예요. " : "" }) : renderReportDashboard(dashboard) + (dashboard.refund?.applied ? '<p class="dataNote" data-refund-deduction-note>위 요약·예산 속도·월말 예상은 연결한 환불을 뺀 금액이에요. 아래 분석 그래프와 목록은 기록 그대로예요.</p>' : "") : '<section class="card" data-insight-incomplete><b>자료를 모두 확인하지 못했습니다.</b><p class="dataNote">아래 합계·구성·목록은 현재 수신한 자료만 표시합니다. 관측 평균·소비 속도·챌린지 달성은 확인을 보류합니다. 새로고침한 뒤 다시 확인해 주세요.</p></section>'}
 ${receipt.status === "complete" && !truncated ? renderReportChallenge(challenge, { householdId: selected.id, canManage: canManageMyHousehold(selected.role) }) : ""}
 <section class="filterBar abV5FilterBar" id="filterBar">
   <div class="chipScroll" id="periodChips"></div>
@@ -44016,6 +44065,249 @@ ${receipt.status === "complete" && !truncated ? renderReportChallenge(challenge,
 <script>window.__INSIGHT__=${dataJson};</script>
 <script src="/my/analysis/app.js?v=${encodeURIComponent(APP_VERSION)}" onerror="(function(){var e=document.getElementById('insightLoadErr');if(e)e.hidden=false;})()"></script>
 </body></html>`;
+}
+// V22.9.184 소비 분석(/my/analysis)의 ‘월급날 기준’ 보기(사용자 2026-12-23 시안 승인 — 화면 전체 전환·앞 평일을 먼저 골라 둠·정한 사람에게만).
+// 까닭: 25일에 월급을 받는 사람이 12월 10일에 이 화면을 열면 이번 달 수입이 0원이라 월급으로 산 달이 모두 적자로 보인다. 월급날부터 다음 월급날 전날까지를 한 달로 묶어 보여 준다.
+// 보기만 바뀐다 — 기록·예산·정산·홈·종합 리포트·생활비 리포트·카카오톡 답은 1일 기준 그대로다.
+// 저장: 설정 표에 사람 × 가계부마다 한 줄 payday-view:v1:<가계부>:<사용자> = {"on":true,"day":25,"off":"before"}. 1일 기준으로 돌아가도 정한 월급날은 남는다.
+//  가계부를 지울 때 함께 지운다(my/households-lifecycle.js). 계정을 합칠 때는 옮기지 않는다(홈 구성과 같다 — 합친 뒤 한 번 다시 정한다).
+// 주소: /my/analysis 는 오늘이 든 기간, cycle=<기간 첫날> 은 지난 기간, setup=payday 는 정하기 칸을 연 화면이다. 지금 기간은 cycle 이 없거나 빈 주소라(목록에서 고르면 빈 값이 붙는다) 다시 열어도 ‘지금’ 이다.
+// 이 화면에서 pay* 는 결제수단(payTitle·payChart)이라 화면의 이름은 cycle* 로 쓴다.
+// 방 전용 보기(카카오톡 단톡방에서 연 조회 전용 세션)는 저장할 수 없어 전환을 보이지 않고 1일 기준으로 그린다.
+const PAYDAY_VIEW_PREFIX_V229184 = "payday-view:v1";
+const PAYDAY_LIST_COUNT_V229184 = 12; // 이동 줄의 목록에 늘어놓는 최근 기간 수.
+const PAYDAY_WEEKDAYS_V229184 = "일월화수목금토";
+const PAYDAY_OFF_LABELS_V229184 = Object.freeze({ before: "앞 평일에 받아요", after: "다음 평일에 받아요", same: "날짜 그대로 볼게요" });
+const PAYDAY_NOTICES_V229184 = Object.freeze({
+  payday_day_required: "월급날을 골라 주세요.",
+  payday_save_failed: "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.",
+  payday_save_busy: "다른 저장과 겹쳤어요. 지금 보이는 기준이 고른 것과 다르면 잠시 뒤 다시 눌러 주세요.",
+  payday_save_unknown: "저장됐는지 확인하지 못했어요. 지금 보이는 기준이 고른 것과 다르면 2분쯤 뒤에 다시 눌러 주세요.",
+});
+
+function paydayViewKeyV229184(householdId = "", userId = "") {
+  return `${PAYDAY_VIEW_PREFIX_V229184}:${householdId}:${userId}`;
+}
+
+// 저장된 한 줄. 없거나 풀 수 없으면 null(아직 정하지 않은 것과 같다).
+function parsePaydayViewV229184(value) {
+  let saved = null;
+  try { saved = typeof value === "string" ? JSON.parse(value) : value; } catch (_) { saved = null; }
+  const rule = paydayRuleV229184(saved);
+  return rule ? { on: saved.on === true, rule } : null;
+}
+
+// 설정을 읽기 전에 정하는 것: 어느 달의 예산과 기록을 읽을지. 설정은 다른 읽기와 나란히 읽으므로 월급날 기준인지 아직 모르지만, 기간의 첫날만 알면 그 기간이 가장 많이 든 달을 정할 수 있다.
+// 기록은 켜든 끄든 그 달까지만 읽고, 월급날 기준인 기간이 다음 달로 넘어가면 넘어간 날만 이어서 읽는다(아래 paydayAheadRangeV229184, my/insight-page.js).
+function paydayReadPlanV229184(url, { today = "", roomView = false } = {}) {
+  const asked = validMonth(url.searchParams.get("month")) || "";
+  const cycle = roomView ? "" : paydayYmdV229184(url.searchParams.get("cycle"));
+  const month = cycle ? paydayMonthOfStartV229184(cycle) : asked || today.slice(0, 7);
+  return { asked, cycle, month, today, roomView, monthNext: nextMonthStart(month) };
+}
+
+// 이어 읽을 날 = 다음 달 첫날부터 그 기간의 끝까지. 기간이 그 달 안에서 끝나면 null 이라 요청이 늘지 않는다.
+function paydayAheadRangeV229184({ period }, { monthNext }) {
+  return period && period.next > monthNext ? { start: monthNext, end: period.next } : null;
+}
+
+function paydayUrlV229184(householdId, extra = {}) {
+  const params = new URLSearchParams();
+  if (householdId) params.set("household_id", String(householdId));
+  for (const [key, value] of Object.entries(extra)) if (value) params.set(key, String(value));
+  return `/my/analysis?${params.toString()}`;
+}
+
+// 그 기간을 여는 주소 값. 지금 기간은 cycle 을 붙이지 않는다.
+function paydayCycleParamV229184(period, rule, today) {
+  return period.start === paydayPeriodOfV229184(today, rule).start ? "" : period.start;
+}
+
+// 읽은 설정과 주소로 이 화면을 정한다. go 가 있으면 그리지 않고 그 주소로 한 번 넘긴다(주소와 화면이 늘 같은 기간·같은 달을 가리키게):
+//  · 월급날 기준인데 지난 달을 month 로만 열었거나(다른 화면의 링크) cycle 이 기간의 첫날이 아니면 → 그 기간의 첫날 주소
+//  · 지금 기간을 cycle 로 열었거나 앞날의 달·날짜면 → 지금 기간(cycle 없는 주소)
+//  · 1일 기준인데 cycle 이 붙어 있으면 → 그 달 주소
+// 넘어간 주소는 위 어디에도 걸리지 않으므로 되풀이되지 않는다. 설정을 읽지 못했으면(failed) 넘기지 않고 1일 기준으로 그린다 — 새로고침하면 그대로 이어진다.
+function paydayViewStateV229184({ value = "", failed = false, plan, url }) {
+  if (plan.roomView) return { shown: false, failed: false, saved: null, period: null, setup: false, notice: "", go: "" };
+  const saved = failed ? null : parsePaydayViewV229184(value);
+  const code = url.searchParams.get("err") || "";
+  const state = { shown: true, failed, saved, period: null, setup: !failed && url.searchParams.get("setup") === "payday", notice: Object.hasOwn(PAYDAY_NOTICES_V229184, code) ? PAYDAY_NOTICES_V229184[code] : "", go: "" };
+  if (failed) return state;
+  const { asked, cycle, today, month } = plan;
+  const thisMonth = today.slice(0, 7);
+  const move = (extra) => {
+    const params = new URLSearchParams(url.search);
+    params.delete("month"); params.delete("cycle");
+    for (const [key, one] of Object.entries(extra)) if (one) params.set(key, one);
+    return `/my/analysis?${params.toString()}`;
+  };
+  if (!saved?.on) return cycle ? { ...state, go: move({ month }) } : state;
+  const { rule } = saved;
+  const live = paydayPeriodOfV229184(today, rule);
+  if (!cycle && (!asked || asked === thisMonth)) return { ...state, period: live, live: true, rule, today };
+  const wanted = cycle ? (cycle > today ? live : paydayPeriodOfV229184(cycle, rule)) : asked > thisMonth ? live : paydayPeriodForMonthV229184(asked, today, rule);
+  if (wanted.start === live.start) return { ...state, go: move({}) };
+  if (wanted.start !== cycle) return { ...state, go: move({ cycle: wanted.start }) };
+  return { ...state, period: wanted, live: false, rule, today };
+}
+
+// 화면 스크립트에 넘기는 기간들. starts 는 기간 첫날을 옛것부터 늘어놓은 것이고 starts[at] 이 보고 있는 기간, 마지막은 그다음 기간의 첫날이다.
+// since 는 가계부를 시작한 날(만든 날, 더 앞선 기록이 있으면 그 날) — 위 요약과 같은 날을 보고 견줄지 정한다.
+function paydayClientCycleV229184({ period, rule, live }, since = "") {
+  const starts = [];
+  for (let shift = -(PAYDAY_LIST_COUNT_V229184 - 1); shift <= 1; shift += 1) starts.push(paydayPeriodV229184(paydayAddMonthsV229184(period.ym, shift), rule).start);
+  return { starts, at: PAYDAY_LIST_COUNT_V229184 - 1, live, since };
+}
+
+// ---------- 저장
+// 정하기 칸(월급날·쉬는 날 규칙을 함께 보냄)과 전환 단추(켜고 끄기만 보냄 — 저장된 월급날은 그대로)가 같은 주소로 온다. 내 보기만 바꾸는 일이라 그 가계부를 볼 수 있는
+// 사람이면 조회 전용도 바꿀 수 있다. 방 전용 보기는 라우터가 세션을 떼고 넘기므로 로그인하지 않은 사람과 같다.
+// 읽고 쓰는 일은 가계부 설정 잠금(챌린지 저장·가계부 지우기와 같은 잠금) 안에서 한다 — 전환 단추는 저장된 월급날을 그대로 다시 적으므로 다른 탭에서 방금 바꾼 월급날을
+// 옛 값으로 되돌릴 수 있고, 지우는 중인 가계부에 설정 한 줄이 되살아날 수 있다. 쓰기를 보낸 뒤 결과를 모르면 잠금을 풀지 않고 시한(90초)에 맡긴다 — 늦게 도착한 저장이
+// 그 뒤에 고른 월급날을 덮거나, 지운 가계부에 남지 않게(정산 표시와 같다).
+// month 는 보던 달, cycle 은 보던 지난 기간의 첫날(지난 기간을 볼 때만)이다. 켜거나 월급날을 바꾸면 보던 기간의 가운데(첫날 + 15일)가 든 기간으로, 끄면 그 달로 돌아간다.
+async function handlePaydayViewSaveV229184(request, env) {
+  const path = "/my/payday-view/save";
+  const userId = await verifyUserSession(request, env);
+  if (!userId) return redirectResponse("/my");
+  const form = await request.formData();
+  const text = (name) => String(form.get(name) || "").trim();
+  const householdId = text("household_id"), month = validMonth(text("month")) || "", cycle = paydayYmdV229184(text("cycle")), on = text("on") === "1";
+  const { role, failed } = await readHouseholdRoleOrFailure(env, userId, householdId, { path });
+  if (failed) return redirectResponse("/app?err=household_role_check_failed");
+  if (!role || ["pending", "blocked"].includes(role)) return redirectResponse("/app?err=household_scope");
+  const today = formatDate(nowKstDate()), thisMonth = today.slice(0, 7);
+  const monthOnly = month && month !== thisMonth ? { month } : {};
+  const back = (extra = {}, hash = "") => redirectResponse(`${paydayUrlV229184(householdId, { ...(cycle ? { cycle } : monthOnly), ...extra })}${hash}`);
+  const typed = form.has("day"), chosen = typed ? paydayRuleV229184({ day: text("day"), off: text("off") }) : null;
+  if (typed && !chosen) return back({ setup: "payday", err: "payday_day_required" }, "#payday");
+  const key = paydayViewKeyV229184(householdId, userId);
+  let rule = null, writing = false;
+  try {
+    rule = await withHouseholdSettingsRmw(env, householdId, async ({ assertFresh }) => {
+      const next = chosen || parsePaydayViewV229184(await getSettingValueStrict(env, key))?.rule;
+      if (!next) return null;
+      assertFresh();
+      writing = true;
+      await saveSettingValue(env, key, JSON.stringify({ on, day: next.day, off: next.off }));
+      return next;
+    }, { keepLeaseOnError: (err) => writing && isUncertainStorageWrite(err) });
+  } catch (err) {
+    const detail = safeError(err);
+    if (/settings_rmw_busy/.test(detail)) return back({ err: "payday_save_busy" });
+    rememberOpsEvent({ kind: "my_payday_view_failed", severity: "warn", path, method: "POST", detail });
+    if (!(writing && isUncertainStorageWrite(err))) return back({ err: "payday_save_failed" });
+    // 저장됐는지 모르면 옛 월급날일 수도 새 월급날일 수도 있다 — 어느 쪽으로 읽어도 보던 기간이 열리게 첫날이 아니라 가운데 날로 돌아간다.
+    return back({ ...(on && cycle ? { cycle: paydayAddDaysV229184(cycle, 15) } : {}), err: "payday_save_unknown" });
+  }
+  // 정한 적이 없는데 켜기만 왔다 → 정하기 칸을 연다. 정한 적이 없는데 끄기가 왔으면 이미 1일 기준이다.
+  if (!rule) return on ? back({ setup: "payday" }, "#payday") : back();
+  if (!on) return redirectResponse(paydayUrlV229184(householdId, monthOnly));
+  const period = cycle ? paydayPeriodOfV229184(paydayAddDaysV229184(cycle, 15), rule) : paydayPeriodForMonthV229184(month && month < thisMonth ? month : thisMonth, today, rule);
+  return redirectResponse(paydayUrlV229184(householdId, { cycle: paydayCycleParamV229184(period, rule, today) }));
+}
+
+// ---------- 그리기 (화면 CSS 는 1년 캐시 자산 assets/payday-view-css-v229184.js)
+const paydayShortV229184 = (ymd) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8))}`;
+const paydayLongV229184 = (ymd) => `${Number(ymd.slice(5, 7))}월 ${Number(ymd.slice(8))}일`;
+const paydayWeekdayNameV229184 = (ymd) => PAYDAY_WEEKDAYS_V229184[paydayWeekdayV229184(ymd)];
+const paydayDayNameV229184 = (day) => (day === 31 ? "말일" : `${day}일`);
+const paydayWonV229184 = (value) => `${numberWithCommas(Math.round(value))}원`;
+// 해가 다른 지난 기간에는 해를 붙인다(12/24 ~ 1/24 는 해마다 있다).
+const paydayYearV229184 = (period, live, today) => (live || period.start.slice(0, 4) === today.slice(0, 4) ? "" : `${period.start.slice(0, 4)}년 `);
+const paydayRangeV229184 = (period, live, today) => `${paydayYearV229184(period, live, today)}${paydayShortV229184(period.start)} ~ ${paydayShortV229184(period.end)}`;
+
+// 전환 줄. 단추에 붙인 secondary 는 화면 공용의 ‘보내는 단추는 파란 바탕’ 규칙을 비켜 간다 — 없으면 고르지 않은 쪽이 칠해져 둘 다 고른 것처럼 보인다. 고른 쪽은 이 화면을 다시 여는 링크라, 정하기 칸을 열어 둔 화면에서는 칸을 닫는다. 반대쪽은 저장하고 넘어가는 단추다 — 다음에 열 때도 그 기준이다.
+function renderPaydayBarV229184({ state, householdId = "", month = "" }) {
+  const { saved, period, setup, failed, notice } = state;
+  const told = notice ? `<p class="cycleNotice" role="status">${escapeHtml(notice)}</p>` : "";
+  if (failed) return `<p class="cycleNotice" role="status">월급날 보기 설정을 불러오지 못해 1일 기준으로 보여 드려요. 잠시 뒤 새로고침해 주세요.</p>${told}`;
+  const cycle = period && !state.live ? period.start : "", here = period ? { cycle } : { month };
+  const plain = escapeHtml(paydayUrlV229184(householdId, here)), open = escapeHtml(paydayUrlV229184(householdId, { ...here, setup: "payday" }));
+  const link = (label, href, current) => `<a href="${href}"${current ? ' aria-current="true"' : ""}>${label}</a>`;
+  const toggle = (label, on) => `<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/>${paydaySeenFieldsV229184(month, cycle)}<input type="hidden" name="on" value="${on}"/><button type="submit" class="secondary">${label}</button></form>`;
+  const first = period ? toggle("1일 기준", "0") : link("1일 기준", plain, !setup);
+  const second = period ? link("월급날 기준", plain, true) : setup || !saved ? link("월급날 기준", `${open}#payday`, setup) : toggle("월급날 기준", "1");
+  const rule = period ? `<span class="cycleRule">월급날 ${paydayDayNameV229184(saved.rule.day)}<a href="${open}#payday" aria-label="월급날 바꾸기">바꾸기</a></span>` : "";
+  return `<div class="cycleBar"><div class="cycleSeg" role="group" aria-label="한 달을 나누는 기준">${first}${second}</div>${rule}</div>${setup ? renderPaydaySetupV229184({ rule: saved?.rule, householdId, month, cycle, close: plain, notice: told }) : told}`;
+}
+
+// 저장한 뒤 보던 자리로 돌아오게 함께 보내는 칸.
+const paydaySeenFieldsV229184 = (month, cycle) => `<input type="hidden" name="month" value="${escapeHtml(month)}"/>${cycle ? `<input type="hidden" name="cycle" value="${escapeHtml(cycle)}"/>` : ""}`;
+
+function renderPaydaySetupV229184({ rule = null, householdId = "", month = "", cycle = "", close = "", notice = "" }) {
+  const days = Array.from({ length: 31 }, (_, index) => index + 1).map((day) => `<option value="${day}"${rule?.day === day ? " selected" : ""}>${paydayDayNameV229184(day)}</option>`).join("");
+  const offs = PAYDAY_OFF_RULES_V229184.map((off) => `<label><input type="radio" name="off" value="${off}"${off === (rule?.off || "before") ? " checked" : ""}/><span>${PAYDAY_OFF_LABELS_V229184[off]}</span></label>`).join("");
+  return `<section class="cycleSet" id="payday" aria-labelledby="cycleSetTitle"><div class="cycleSetHead"><h2 id="cycleSetTitle">월급날이 며칠인가요?</h2><a href="${close}">닫기</a></div><p>월급날부터 다음 월급날 전날까지를 한 달로 묶어 보여 드려요. 나에게만 이렇게 보이고, 예산과 정산은 바뀌지 않아요.</p>${notice}<form method="post" action="/my/payday-view/save"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/>${paydaySeenFieldsV229184(month, cycle)}<input type="hidden" name="on" value="1"/><label class="cycleSetDay"><span>월급날</span><select name="day" required>${rule ? "" : '<option value="" selected>골라 주세요</option>'}${days}</select></label><fieldset><legend>월급날이 쉬는 날이면</legend><div class="cycleSetOffs">${offs}</div></fieldset><button type="submit">월급날 기준으로 보기</button></form></section>`;
+}
+
+// 이동 줄(달 이동 줄과 같은 모양). 목록에서 고르면 ‘이동’ 단추가 나타나고, 단추를 눌러야 넘어간다(달 고르개와 같다 — 고르는 중에 넘어가지 않게).
+function renderPaydayNavigatorV229184({ state, householdId = "" }) {
+  const { period, rule, live, today } = state;
+  const now = paydayPeriodOfV229184(today, rule);
+  const listed = Array.from({ length: PAYDAY_LIST_COUNT_V229184 }, (_, index) => paydayPeriodV229184(paydayAddMonthsV229184(now.ym, -index), rule));
+  if (!listed.some((one) => one.start === period.start)) listed.push(period);
+  const options = listed.map((one, index) => `<option value="${index === 0 ? "" : one.start}"${one.start === period.start ? " selected" : ""}>${paydayRangeV229184(one, index === 0, today)}</option>`).join("");
+  const before = paydayPeriodV229184(paydayAddMonthsV229184(period.ym, -1), rule), after = paydayPeriodV229184(paydayAddMonthsV229184(period.ym, 1), rule);
+  const arrow = (one, inner, name) => `<a class="reportMonthArrow" href="${escapeHtml(paydayUrlV229184(householdId, { cycle: paydayCycleParamV229184(one, rule, today) }))}" aria-label="${name} ${paydayRangeV229184(one, one.start === now.start, today)}로 이동">${inner}</a>`;
+  return `<nav class="reportMonthNav cycleNav" aria-label="월급 기간 이동">${arrow(before, "‹ <span>앞 기간</span>", "앞 기간")}<form method="get" action="/my/analysis" autocomplete="off"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><label><span>월급 기간</span><select name="cycle" aria-label="월급 기간" autocomplete="off">${options}</select></label><button type="submit">이동</button></form>${live ? '<a class="reportMonthArrow" role="link" aria-disabled="true" aria-label="다음 기간은 아직 없어요"><span>다음 기간</span> ›</a><span class="reportMonthCurrent" aria-current="date">이번 기간</span>' : `${arrow(after, "<span>다음 기간</span> ›", "다음 기간")}<a class="reportMonthCurrent" href="${escapeHtml(paydayUrlV229184(householdId))}">이번 기간</a>`}</nav><script>(function(){var nav=document.currentScript&&document.currentScript.previousElementSibling,pick=nav&&nav.querySelector("select");if(!pick)return;var start=pick.value;nav.classList.add("isAuto");pick.addEventListener("change",function(){nav.classList.toggle("isMonthChanged",pick.value!==start);});})();</script>`;
+}
+
+// 시작이나 다음 월급날이 적은 날짜와 다를 때의 까닭 한 줄.
+function paydayMovedNotesV229184({ period, rule, live }) {
+  const notes = [], from = paydayNominalV229184(period.ym, rule.day), next = paydayNominalV229184(paydayAddMonthsV229184(period.ym, 1), rule.day);
+  const say = (ymd) => `${paydayLongV229184(ymd)} ${paydayWeekdayNameV229184(ymd)}요일`;
+  if (period.start !== from) notes.push(`${paydayLongV229184(from)}은 쉬는 날이라 ${say(period.start)}부터 셌어요.`);
+  if (period.next !== next) notes.push(`${paydayLongV229184(next)}은 쉬는 날이라 ${live ? `다음 월급날은 ${say(period.next)}이에요.` : `${say(period.end)}까지 셌어요.`}`);
+  return notes;
+}
+
+// 기간 요약의 숫자. 쓴 돈·들어온 돈은 그 기간의 기록 전부(오늘 뒤 날짜로 미리 적은 것 포함 — 1일 기준 요약과 같다. 포함했으면 그 칸에 적는다)이고, 앞 기간과의 비교는 오늘까지만 센다.
+// 비교는 가계부를 만든 날(더 앞선 기록이 있으면 그 날)이 앞 기간의 첫날보다 뒤면 하지 않는다 — 기록하지 않은 날과 견주면 늘 ‘더 썼어요’ 가 된다.
+function paydaySummaryV229184({ period, rule, live, today }, rows = [], startedOn = "") {
+  const sum = (income, from, to) => rows.reduce((total, row) => {
+    const date = String(row.transaction_date || "").slice(0, 10);
+    return (row.type === "income") === income && date >= from && date <= to ? total + Number(row.amount || 0) : total;
+  }, 0);
+  const seenEnd = live ? today : period.end;
+  const expense = sum(false, period.start, period.end), income = sum(true, period.start, period.end), seen = sum(false, period.start, seenEnd);
+  const compare = paydayCompareWindowV229184(period, today, rule);
+  const comparable = !compare.early && !(startedOn && startedOn > compare.start);
+  const previous = comparable ? sum(false, compare.start, compare.end) : 0;
+  return {
+    expense, income, balance: income - expense, planned: expense - seen, plannedIncome: income - sum(true, period.start, seenEnd),
+    compare: comparable && previous > 0 ? { ...compare, amount: previous, gap: seen - previous } : null,
+    nth: paydayDayGapV229184(period.start, seenEnd) + 1, left: live ? paydayDayGapV229184(today, period.next) : 0,
+  };
+}
+
+function renderPaydaySummaryV229184({ state, rows = [], householdId = "", month = "", startedOn = "", refundNote = "" }) {
+  const { period, live, today } = state, data = paydaySummaryV229184(state, rows, startedOn);
+  const hasIncome = data.income > 0, percent = hasIncome ? Math.round(data.expense / data.income * 100) : 0;
+  const rate = hasIncome ? Math.min(100, percent) : Math.round(data.nth / period.days * 100);
+  const query = `month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(householdId)}`;
+  const early = (value) => (value > 0 ? ` · 미리 적은 ${paydayWonV229184(value)} 포함` : "");
+  const tiles = [
+    [`쓴 돈${early(data.planned)}`, paydayWonV229184(data.expense)],
+    [`들어온 돈${early(data.plannedIncome)}`, hasIncome ? paydayWonV229184(data.income) : "적은 수입 없음"],
+    [hasIncome && data.balance < 0 ? "더 쓴 돈" : "남은 돈", hasIncome ? paydayWonV229184(Math.abs(data.balance)) : "–"],
+    live ? [`다음 월급날 ${paydayShortV229184(period.next)}(${paydayWeekdayNameV229184(period.next)})`, `${data.left}일 남음`] : ["하루 평균 쓴 돈", paydayWonV229184(data.expense / period.days)],
+  ];
+  const lines = [], perDay = data.left > 1 ? Math.floor(data.balance / data.left / 100) * 100 : 0;
+  if (live && hasIncome && data.balance > 0) {
+    if (data.left === 1) lines.push("내일이 월급날이에요.");
+    else if (perDay > 0) lines.push(`남은 돈을 다음 월급날까지 나누면 하루 <b>${paydayWonV229184(perDay)}</b>이에요.${data.plannedIncome > 0 ? " 미리 적은 수입까지 넣은 금액이에요." : ""}`);
+  }
+  if (!hasIncome) lines.push(live ? "월급을 수입으로 적어 두면 남은 돈과 하루에 쓸 수 있는 돈도 보여 드려요." : "월급을 수입으로 적어 두면 남은 돈도 보여 드려요.");
+  if (data.compare) {
+    const { start, end, whole, gap } = data.compare;
+    const name = whole ? "앞 기간" : `지난달 ${Number(end.slice(8))}일까지`;
+    lines.push(`${name}(${paydayShortV229184(start)} ~ ${paydayShortV229184(end)})${gap === 0 ? "과 같은 금액을 썼어요." : `보다 <b>${paydayWonV229184(Math.abs(gap))}</b> ${gap < 0 ? "덜" : "더"} 썼어요.`}`);
+  }
+  const why = paydayMovedNotesV229184(state);
+  const gauge = hasIncome ? [percent > 999 ? "999%+" : `${percent}%`, "쓴 비율", `들어온 돈 ${paydayWonV229184(data.income)} 기준`] : [live ? `${data.nth}일째` : `${period.days}일`, live ? `${period.days}일 가운데` : "이 기간", `${paydayLongV229184(period.start)}부터`];
+  return `<section class="reportCockpit cycleSummary" aria-labelledby="cycleTitle"><div class="reportCockpitHead"><div><span>월급 기간 요약</span><h2 id="cycleTitle">${paydayYearV229184(period, live, today)}${paydayLongV229184(period.start)} ~ ${paydayLongV229184(period.end)}</h2></div><a href="${escapeHtml(`/app?${query}&view=calendar#calendar`)}">거래 캘린더 보기</a></div>${why.length ? `<p class="cycleWhy">${why.join(" ")}</p>` : ""}<div class="reportCockpitGrid"><div class="reportPace"><div class="reportGauge" style="--report-rate:${rate}%"><div><b>${gauge[0]}</b><span>${gauge[1]}</span></div></div><p>${gauge[2]}</p></div><div class="reportKpis">${tiles.map(([label, value]) => `<div><span>${label}</span><b>${value}</b></div>`).join("")}</div></div>${lines.length ? `<div class="reportInsight"><span aria-hidden="true">✦</span><div>${lines.map((line) => `<p>${line}</p>`).join("")}</div></div>` : ""}<p class="cycleFoot">${refundNote}예산은 1일부터 말일까지 기준이라 여기에는 나오지 않아요. <a href="${escapeHtml(`/budgets?${query}`)}">예산 보기</a></p></section>`;
 }
 
 // 분석 스튜디오 클라이언트. /my/analysis/app.js 로 toString() 직렬화되어 그대로 서빙되므로
@@ -44159,6 +44451,10 @@ function insightClientMain() {
   var DATA_START = /^\d{4}-\d{2}-\d{2}$/.test(String(DATA.start || "")) ? DATA.start : addMonthsYm(MONTH, -11) + "-01";
   var DATA_END = monthEnd(MONTH);
   var IS_CUR = MONTH === ymOf(TODAY);
+  // V22.9.184 월급날 기준 보기: 서버가 cycle(기간 첫날들 starts 와 보고 있는 자리 at)을 넘긴 때만 아래 조각들이 돈다. 없으면 1일 기준 — 예전과 똑같이 돈다.
+  var CYCLE = DATA.cycle || null;
+  if (CYCLE) DATA_END = DATA.end;
+  function cycleRange(at) { return [CYCLE.starts[at], addDays(CYCLE.starts[at + 1], -1)]; }
   var BUDGET = DATA.budget || { total: 0, cats: [] };
   var RECEIPT = DATA.receipt || { status: "unknown" };
   var paceState = { day: null, showTip: false, restoreFocus: "", tableOpen: false, scrollLeft: 0 };
@@ -44198,6 +44494,12 @@ function insightClientMain() {
     { id: "m12", label: "최근 12개월", range: function () { return [DATA_START, DATA_END]; } },
     { id: "custom", label: "직접 선택", range: null },
   ];
+  if (CYCLE) {
+    PRESETS[0] = { id: "month", label: CYCLE.live ? "이번 기간" : "이 기간", range: function () { return cycleRange(CYCLE.at); } };
+    PRESETS[1] = { id: "prevMonth", label: CYCLE.live ? "지난 기간" : "앞 기간", range: function () { return cycleRange(CYCLE.at - 1); } };
+    PRESETS[5].range = function () { return [addMonthsYm(MONTH, -5) + "-01", monthEnd(MONTH)]; };
+    PRESETS[6].range = function () { return [DATA_START, monthEnd(MONTH)]; };
+  }
   function clampRange(r) {
     var a = r[0] < DATA_START ? DATA_START : r[0];
     var b = r[1] > DATA_END ? DATA_END : r[1];
@@ -44222,6 +44524,7 @@ function insightClientMain() {
     state.shown = 80;
   }
 
+  if (CYCLE) setPreset("month");
   // URL → 상태 복원 (공유/새로고침 대응)
   (function readUrl() {
     var sp = new URLSearchParams(location.search);
@@ -44340,6 +44643,21 @@ function insightClientMain() {
     }
     return { start: addDays(state.start, -span), end: addDays(state.start, -1), span: span, label: "이전 기간" };
   }
+  // V22.9.184: 보는 범위가 한 월급 기간이면 앞 기간과 견준다. 진행 중이면 앞 기간의 ‘지난달 같은 날짜’ 까지다(domain/payday-cycle-v229184.js paydayCompareWindowV229184 와 같은 규칙).
+  // hold = 위 요약과 똑같이 견주지 않는 까닭: 지난달 같은 날짜가 앞 기간의 첫날보다 앞이거나(막 시작한 기간), 가계부를 앞 기간의 첫날보다 뒤에 시작했다.
+  function cyclePrevWindow() {
+    var at = CYCLE ? CYCLE.starts.indexOf(state.start) : -1;
+    if (at < 1 || at > CYCLE.starts.length - 2 || state.end !== cycleRange(at)[1]) return null;
+    var before = cycleRange(at - 1), stop = before[1], hold = "";
+    if (state.start <= TODAY && TODAY <= state.end) {
+      var pm = addMonthsYm(ymOf(TODAY), -1), same = pm + TODAY.slice(7);
+      if (same > monthEnd(pm)) same = monthEnd(pm);
+      if (same < before[0]) { same = before[0]; hold = "cycle-early"; }
+      if (same < stop) stop = same;
+    }
+    if (CYCLE.since > before[0]) hold = "cycle-since";
+    return { start: before[0], end: stop, span: dayDiff(before[0], stop) + 1, label: CYCLE.live && at === CYCLE.at ? "지난 기간" : "앞 기간", hold: hold };
+  }
   function kpiTile(label, value, deltaPct, upIsBad, extra, deltaLabel) {
     var d = el("div", "kpi");
     d.appendChild(el("span", null, label));
@@ -44356,19 +44674,21 @@ function insightClientMain() {
   function observationReason(status) {
     var reasons = {
       before: "관측 전입니다. 기간이 시작된 뒤 확인해 주세요.",
-      unreceived: "조회 범위 밖의 자료입니다. 기준 월을 바꿔 주세요.",
+      unreceived: "조회 범위 밖의 자료입니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꿔 주세요.",
       limit: "최신 9,000건만 수신하여 비교를 보류합니다. 기록 범위를 확인해 주세요.",
       "response-cap": "응답 제한으로 일부 자료만 수신했습니다. 새로고침한 뒤 다시 확인해 주세요.",
       inconsistent: "수신 자료가 서로 맞지 않아 비교를 보류합니다. 새로고침해 주세요.",
       unknown: "자료 완전성을 확인하지 못했습니다. 새로고침해 주세요.",
       "no-date": "비교할 날짜 없음: 지난달에는 해당 날짜가 없습니다.",
+      "cycle-early": "기간이 막 시작해 앞 기간과 견줄 날이 아직 없습니다.",
+      "cycle-since": "앞 기간이 시작된 뒤에 쓰기 시작한 가계부라 비교를 보류합니다.",
     };
     return reasons[status] || reasons.unknown;
   }
   function observedPeriod() {
     var observed = insightObservedWindow({ start: state.start, end: state.end, today: TODAY, dataStart: DATA_START, dataEnd: DATA_END, receipt: RECEIPT, truncated: DATA.truncated });
-    var pw = prevWindow();
-    var previousStatus = observed.status === "before" ? "before" : insightPeriodCoverage({ start: pw.start, end: pw.end, dataStart: DATA_START, dataEnd: DATA_END, receipt: RECEIPT, truncated: DATA.truncated });
+    var pw = cyclePrevWindow() || prevWindow();
+    var previousStatus = observed.status === "before" ? "before" : pw.hold || insightPeriodCoverage({ start: pw.start, end: pw.end, dataStart: DATA_START, dataEnd: DATA_END, receipt: RECEIPT, truncated: DATA.truncated });
     return { observed: observed, previous: pw, previousStatus: previousStatus,
       rows: observed.status === "complete" ? rowsIn(observed.start, observed.end, false) : [],
       previousRows: previousStatus === "complete" ? rowsIn(pw.start, pw.end, false) : [],
@@ -45172,7 +45492,7 @@ function insightClientMain() {
     $("csvBtn").disabled = outside;
     $("csvBtn").title = outside ? "수신 범위 안의 기간을 선택한 뒤 내려받을 수 있습니다." : "";
     if (!outside) return false;
-    var message = "선택 기간의 자료를 수신하지 못했습니다. 기준 월을 바꾸거나 조회 기간을 다시 선택해 주세요.";
+    var message = "선택 기간의 자료를 수신하지 못했습니다. " + (CYCLE ? "월급 기간" : "기준 월") + "을 바꾸거나 조회 기간을 다시 선택해 주세요.";
     ["insights", "trendChart", "trendTable", "catChart", "weekChart", "payChart", "whoChart", "topList", "txList"].forEach(function (id) { var box = $(id); box.textContent = ""; box.appendChild(el("div", "emptyBox", message)); });
     ["catSub", "weekSub", "topSub", "txCount"].forEach(function (id) { $(id).textContent = "미수신"; });
     $("trendLegend").textContent = "";
@@ -47179,7 +47499,8 @@ function householdPurgeRefusalCodeV229154(err) {
 function householdScreenRowsLogicV229154(hid = "") {
   return [
     // V22.9.173: 정산 완료 표시 줄(settled-marks:v1:<가계부>:<달>)과 한꺼번에 바꾼 일의 되돌리기 줄(bulk-undo:v1:<가계부>:<사용자>)도 같은 DELETE 한 번에 지운다(features/settled-marks-v229173.js).
-    ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
+    // V22.9.184: 월급날 기준 보기 줄(payday-view:v1:<가계부>:<사용자> — my/payday-view-v229184.js)도 같다.
+    ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1", "payday-view:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
     // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
     // V22.9.183 매달 같은 예산의 두 줄도 같은 방식이다(남으면 예약 실행이 ‘지운 가계부’ 로 보고 치운다).
@@ -49164,6 +49485,114 @@ function spendingOutlookCaption(outlook) {
   // V22.9.126 FC-21: 지출자 확인이 필요해 뺀 규칙이 있으면 낮아진 예상의 까닭을 적는다(참여자 목록을 넘긴 화면만 생긴다).
   const spenderCheck = Number(outlook.notYetRecorded?.spenderCheckCount || 0);
   return `기록 + 남은 고정 + 남은 날 예상${missing.length ? ` · ${missing.join("·")} 제외` : ""}${spenderCheck ? ` · 지출자 확인 필요 ${numberWithCommas(spenderCheck)}건 제외` : ""}`;
+}
+// V22.9.184 월급날 기준 한 달 — 기간 셈만 한다(DB·화면·지금 시각을 읽지 않는다). 날짜는 모두 ‘YYYY-MM-DD’ 글자이고 오늘은 부르는 쪽이 넘긴다.
+// 규칙(rule = { day, off }):
+//  · 월급날 N일 = 그 달 N일. 없는 날(2월 30일)은 그 달 말일이고, 31 은 ‘말일’ 이다.
+//  · 쉬는 날(토·일·관공서 공휴일·대체공휴일)이면 off 대로 — before = 앞 평일, after = 다음 평일, same = 날짜 그대로.
+//  · 한 기간 = 월급날 ~ 다음 월급날 전날. 이름표 ym 은 월급날(적은 날짜)이 든 달이다.
+// 수입 기록으로 시작일을 정하지 않는다 — 월급을 적지 않는 가계부가 많고, 기록을 고치면 기간이 움직이며, 다음 월급날을 미리 말할 수 없다.
+//
+// 해마다 바뀌는 쉬는 날. 2025~2027 을 한국천문연구원 달력자료(https://astro.kasi.re.kr/kor/life/post/calendarData?year=2027 — year 만 바꿔 세 해)와
+// 2026-12-23 에 견주었다. 2025 의 임시공휴일(1/27)·대통령선거일(6/3)은 그 자료에 없어 따로 더한 것이다. 다음 해 월력요항이 나오면 여기에 한 줄을 더한다.
+// 표에 없는 해는 토·일과 날짜가 정해진 공휴일만 알아 설·추석 둘레에서 며칠 어긋날 수 있고,
+// 새로 정해진 임시공휴일은 넣기 전까지 하루 어긋날 수 있다(보는 기간만 다르고 저장된 것은 틀어지지 않는다).
+const PAYDAY_HOLIDAYS_V229184 = new Set([
+  "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-03-03", "2025-05-06", "2025-06-03", "2025-10-06", "2025-10-07", "2025-10-08",
+  "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02", "2026-05-25", "2026-06-03", "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05",
+  "2027-02-08", "2027-02-09", "2027-05-03", "2027-05-13", "2027-07-19", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16", "2027-10-04", "2027-10-11", "2027-12-27",
+]);
+// 날짜가 정해진 공휴일. 노동절(5/1)·제헌절(7/17)은 2026년부터 관공서 공휴일이다(2026-04-28 국무회의 의결). 노동절은 그 전에도 은행이 쉬는 날이라 해와 상관없이 쉬는 날로 본다.
+const PAYDAY_FIXED_HOLIDAYS_V229184 = new Set(["01-01", "03-01", "05-01", "05-05", "06-06", "08-15", "10-03", "10-09", "12-25"]);
+const PAYDAY_OFF_RULES_V229184 = Object.freeze(["before", "after", "same"]);
+
+function paydayAddDaysV229184(ymd, days) {
+  return new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+}
+function paydayAddMonthsV229184(ym, delta) {
+  return new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + delta, 1)).toISOString().slice(0, 7);
+}
+function paydayDayGapV229184(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+}
+function paydayWeekdayV229184(ymd) {
+  return new Date(`${ymd}T00:00:00Z`).getUTCDay();
+}
+// 그 달의 N일(없는 날은 말일).
+function paydayNominalV229184(ym, day) {
+  const last = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  return `${ym}-${String(Math.min(Number(day), last)).padStart(2, "0")}`;
+}
+// 달력에 있는 날짜(2000~2099년)만 돌려준다. 아니면 빈 글.
+function paydayYmdV229184(value) {
+  const ymd = String(value || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || !validMonth(ymd.slice(0, 7))) return "";
+  const day = Number(ymd.slice(8));
+  return day >= 1 && paydayNominalV229184(ymd.slice(0, 7), day) === ymd ? ymd : "";
+}
+
+function isPaydayOffDayV229184(ymd) {
+  const weekday = paydayWeekdayV229184(ymd), monthDay = ymd.slice(5);
+  return weekday === 0 || weekday === 6 || PAYDAY_HOLIDAYS_V229184.has(ymd) || PAYDAY_FIXED_HOLIDAYS_V229184.has(monthDay) || (monthDay === "07-17" && ymd >= "2026");
+}
+
+// 저장·폼에서 온 값을 규칙으로. 월급날이 1~31 의 정수(숫자나 글자)가 아니거나 쉬는 날 규칙이 셋 중 하나가 아니면 null.
+// 글자로 바꾸기 전에 자료형부터 본다 — 저장된 값이 깨져 그 칸에 객체·배열이 들어 있어도 화면이 멈추거나 그 값을 월급날로 읽지 않게.
+function paydayRuleV229184(value) {
+  const day = value?.day, off = value?.off;
+  if (!["number", "string"].includes(typeof day) || !/^(?:[1-9]|[12]\d|3[01])$/.test(String(day)) || !PAYDAY_OFF_RULES_V229184.includes(off)) return null;
+  return { day: Number(day), off };
+}
+
+// 그 달 월급이 들어오는 날.
+function paydayOfMonthV229184(ym, rule) {
+  let ymd = paydayNominalV229184(ym, rule.day);
+  if (rule.off !== "same") while (isPaydayOffDayV229184(ymd)) ymd = paydayAddDaysV229184(ymd, rule.off === "after" ? 1 : -1);
+  return ymd;
+}
+
+function paydayPeriodV229184(ym, rule) {
+  const start = paydayOfMonthV229184(ym, rule), next = paydayOfMonthV229184(paydayAddMonthsV229184(ym, 1), rule);
+  return { ym, start, end: paydayAddDaysV229184(next, -1), next, days: paydayDayGapV229184(start, next) };
+}
+
+// 그 날이 든 기간. 앞·뒤로 밀려도 월급날은 적은 달의 앞뒤 며칠 안이라 네 달만 보면 반드시 하나가 맞는다(validate-v229184-payday-cycle 이 모든 규칙·날로 센다).
+function paydayPeriodOfV229184(ymd, rule) {
+  for (const shift of [1, 0, -1, -2]) {
+    const period = paydayPeriodV229184(paydayAddMonthsV229184(ymd.slice(0, 7), shift), rule);
+    if (period.start <= ymd && ymd <= period.end) return period;
+  }
+  throw new Error("payday_period_not_found");
+}
+
+// 달력 달에서 넘어올 때: 이번 달이면 오늘이 든 기간, 아니면 그 달의 날이 가장 많이 든 기간(같으면 앞 기간).
+function paydayPeriodForMonthV229184(ym, today, rule) {
+  if (ym === today.slice(0, 7)) return paydayPeriodOfV229184(today, rule);
+  const first = `${ym}-01`, last = paydayNominalV229184(ym, 31);
+  let best = null;
+  for (const shift of [-2, -1, 0, 1]) {
+    const period = paydayPeriodV229184(paydayAddMonthsV229184(ym, shift), rule);
+    const share = paydayDayGapV229184(period.start > first ? period.start : first, period.end < last ? period.end : last) + 1;
+    if (share > 0 && (!best || share > best.share)) best = { period, share };
+  }
+  return best.period;
+}
+
+// 기간의 첫날만 보고 정하는 달력 달(첫날 + 15일이 든 달 — 기간의 날이 많이 든 쪽). 사이드바·예산 링크·챌린지처럼 달로 보는 것이 이 달을 쓴다.
+// 규칙을 몰라도 정할 수 있어, 설정을 읽기 전에 그 달의 예산을 함께 읽을 수 있다.
+function paydayMonthOfStartV229184(start) {
+  return paydayAddDaysV229184(start, 15).slice(0, 7);
+}
+
+// 앞 기간과 견줄 범위. 끝난 기간은 앞 기간 전체와, 진행 중이면(마지막 날도) 앞 기간의 ‘지난달 같은 날짜’ 까지와 견준다 — 날수로 맞추면 매달 1일에 나가는 월세처럼
+// 날짜가 정해진 지출이 한쪽에만 들어 며칠 동안 크게 어긋난다. 1일 기준에서는 두 방법이 같다. early = 지난달 같은 날짜가 아직 앞 기간의 첫날보다 앞(기간이 막 시작함) — 견주지 않는다.
+// whole = 앞 기간의 끝까지 다 견준다(그때 끝 날짜가 지난달이 아닐 수 있어 화면은 ‘앞 기간’ 이라고 적는다). 화면 스크립트의 cyclePrevWindow(client/insight-main.js)가 같은 규칙이다.
+function paydayCompareWindowV229184(period, today, rule) {
+  const before = paydayPeriodV229184(paydayAddMonthsV229184(period.ym, -1), rule);
+  if (today > period.end) return { start: before.start, end: before.end, whole: true, early: false };
+  const same = paydayNominalV229184(paydayAddMonthsV229184(today.slice(0, 7), -1), Number(today.slice(8)));
+  const early = same < before.start, end = early ? before.start : same > before.end ? before.end : same;
+  return { start: before.start, end, whole: end === before.end, early };
 }
 
 function memeHash(input = "") {
@@ -52797,6 +53226,45 @@ function reportCssAssetV229151() {
   return REPORT_CSS_CACHE_V229151;
 }
 
+// V22.9.184: 소비 분석의 월급날 기준 보기(my/payday-view-v229184.js — 전환 줄·정하기 칸·월급 기간 이동 줄·기간 요약)의 화면 CSS. 1년 캐시 자산 /assets/payday-view-v229184.css 로
+// 내려간다 — 소비 분석의 문서 안 <style> 은 이미 화면별 한도(24 KiB, validate-shared-stylesheet-v2291·validate-ui-perf-v22940)에 닿아 있다.
+// 바이트를 바꾸면 주소의 판 번호를 올리고 validate-immutable-asset-addresses-v2299 의 해시를 새로 적는다(옛 주소는 옛 바이트).
+// 화면 HTML 은 자기 <style> 바로 뒤, 셸 CSS 링크(html-postprocess 가 </head> 앞에 끼움)보다 앞에 이 링크를 둔다. 색은 셸 공용 토큰(--ab12-*)만 쓴다 — 어두운 테마·컬러톤을 그대로 따른다.
+// body.abV22812Shell 로 시작하는 두 줄은 셸의 ‘보조 단추(.secondary)는 카드 바탕’·‘링크는 강조색’ 규칙을 전환 줄 안에서만 이긴다.
+const PAYDAY_VIEW_CSS_V229184 = `
+.cycleBar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin:12px 0 0}
+.cycleSeg{display:inline-flex;gap:4px;max-width:100%;padding:4px;border:1px solid var(--ab12-line,#e5e9f0);border-radius:16px;background:var(--ab12-surface,#fff)}
+.cycleSeg form{display:flex;margin:0}
+.cycleSeg :is(a,button){display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:0;padding:0 16px;border:0;border-radius:12px;background:transparent;box-shadow:none;color:var(--ab12-muted,#5f6b7a);font:inherit;font-size:15px;font-weight:600;line-height:1.2;text-decoration:none;white-space:nowrap;cursor:pointer}
+body.abV22812Shell .cycleBar .cycleSeg :is(a,button.secondary){border:0!important;background:transparent!important;color:var(--ab12-muted,#5f6b7a)!important}
+body.abV22812Shell .cycleBar .cycleSeg a[aria-current="true"]{background:var(--ab12-accent-soft,#e8f3ff)!important;box-shadow:inset 0 0 0 1px var(--ab12-accent,#1d4ed8);color:var(--ab12-accent,#1d4ed8)!important;font-weight:900}
+.cycleRule{display:inline-flex;align-items:center;gap:4px;color:var(--ab12-muted,#5f6b7a);font-size:13px}
+.cycleRule a,.cycleSetHead a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:var(--ab12-accent,#1d4ed8);font-size:14px;font-weight:700;text-decoration:none}
+.cycleNotice{margin:10px 0 0;padding:11px 14px;border:1px solid var(--ab12-line,#e5e9f0);border-radius:12px;background:var(--ab12-surface,#fff);color:var(--ab12-text,#191f28);font-size:13.5px;line-height:1.55}
+.cycleSet{margin:12px 0;padding:18px;border:1px solid var(--ab12-line,#e5e9f0);border-radius:20px;background:var(--ab12-surface,#fff);color:var(--ab12-text,#191f28);box-shadow:0 10px 30px rgba(15,23,42,.06);scroll-margin-top:72px}
+.cycleSetHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cycleSet h2{margin:0;font-size:19px}
+.cycleSet>p{margin:2px 0 0;color:var(--ab12-muted,#5f6b7a);font-size:13.5px;line-height:1.6}
+.cycleSet form{display:grid;gap:16px;margin-top:16px}
+.cycleSet fieldset,.cycleSetDay{display:grid;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.cycleSet legend,.cycleSetDay>span{padding:0;color:var(--ab12-text,#191f28);font-size:13.5px;font-weight:700}
+.cycleSet legend{margin-bottom:8px}
+.cycleSet select,.cycleNav select{min-width:0;border:1px solid var(--ab12-line,#d9e0ea);border-radius:12px;background-color:var(--ab12-input-bg,#fff);color:var(--ab12-text,#191f28);font:inherit;font-size:16px;font-weight:700}
+.cycleSet select{width:100%;max-width:240px;min-height:48px;padding:0 12px}
+.cycleSetOffs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr));gap:8px}
+.cycleSetOffs label{display:flex;align-items:center;gap:10px;min-height:48px;margin:0;padding:0 14px;border:1px solid var(--ab12-line,#d9e0ea);border-radius:12px;color:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.cycleSetOffs label:has(input:checked){border-color:var(--ab12-accent,#1d4ed8);background:var(--ab12-accent-soft,#e8f3ff);font-weight:700}
+.cycleSetOffs input{flex:0 0 auto;width:20px;height:20px;margin:0;accent-color:var(--ab12-accent,#1d4ed8)}
+.cycleSet button{min-height:50px;padding:0 18px;border:0;border-radius:14px;background:var(--ab12-action,#1d4ed8);color:var(--ab12-on-action,#fff);font:inherit;font-size:16px;font-weight:800;cursor:pointer}
+.cycleNav select{width:100%;min-height:44px;padding:0 10px;text-align:center;text-align-last:center}
+.cycleNav.isAuto:not(.isMonthChanged) button[type=submit]{display:none}
+.cycleNav a[aria-disabled="true"]{opacity:.38;cursor:default}
+.cycleWhy{margin:6px 0 0;color:var(--ab12-muted,#5f6b7a);font-size:12.5px;line-height:1.55}
+.cycleFoot{margin:12px 2px 0;color:var(--ab12-muted,#5f6b7a);font-size:12.5px;line-height:1.6}
+.cycleFoot a{color:var(--ab12-accent,#1d4ed8);font-weight:700}
+.cycleSummary .reportInsight{align-items:flex-start}.cycleSummary .reportInsight p+p{margin-top:4px}
+.cycleBar :is(a,button):focus-visible,.cycleSet :is(a,button,select,input):focus-visible,.cycleNav select:focus-visible{outline:3px solid var(--ab12-accent,#2563eb)!important;outline-offset:2px}
+@media(min-width:1200px){.cycleSet form{grid-template-columns:200px minmax(0,1fr) auto;align-items:end}}`;
 
 // V22.8.95 (10장) 데스크톱 커서 — cursify 의 Follow Cursor 기법을 쓰되 장식으로
 // 두지 않고 "지금 무엇을 누를 수 있는지"를 말하게 만든다.
@@ -53496,6 +53964,8 @@ const HOME_V2_JS_ASSET_PATH = "/assets/home-v229150.js";
 const LEDGER_KIT_CSS_ASSET_PATH = "/assets/ledger-v229151.css";
 // V22.9.151: 리포트 개편(/reports·/annual)의 화면 CSS(report-css-v229151.js — 공용 조각은 위 ledger 파일 것을 함께 싣는다). 바이트를 바꾸면 주소를 올린다.
 const REPORT_CSS_ASSET_PATH = "/assets/report-v229160.css";
+// V22.9.184: 소비 분석의 월급날 기준 보기 CSS(payday-view-css-v229184.js). 바이트를 바꾸면 주소를 올린다.
+const PAYDAY_VIEW_CSS_ASSET_PATH = "/assets/payday-view-v229184.css";
 const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // V22.9.78(V77 N-12): 홈 스크립트·홈 셸에 실리는 quickInputDate 가 주 없이 쓴 ‘지난·저번 요일’을 오늘을 뺀 앞 요일로 읽게 바뀌어
 // 두 주소를 v22976 → v22978 로 올렸다. 옛 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
@@ -57731,10 +58201,12 @@ function mobileHomePerformanceAssetResponse(request, url) {
   // V22.9.40 A3: 옛 CSS 주소도 옛 바이트를 그대로 낸다. 항목이 contentType 을 적으면 그것을 쓴다(없으면 JS).
   // V22.9.85: 운영 마지막 두 판과 배포 전 판이 부르는 주소만 남긴다(기준은 validate-immutable-asset-addresses-v2299 RETIRED 위 설명).
   if (historical) return new Response(request.method === "HEAD" ? null : historical.body, {headers:{"content-type":historical.contentType || "text/javascript; charset=utf-8", "cache-control":"public, max-age=31536000, immutable", "x-content-type-options":"nosniff", "cross-origin-resource-policy":"same-origin", etag:historical.etag}});
-  const assetPaths = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
+  const assetPaths = [PAYDAY_VIEW_CSS_ASSET_PATH, REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, HOME_V2_JS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, ACCOUNTBOOK_QUICK_INPUT_JS_ASSET_PATH,AB_CATEGORY_RULES_ASSET_PATH, AB_CURSOR_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_THEME_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH, ACCOUNTBOOK_SEARCH_JS_ASSET_PATH, ACCOUNTBOOK_NOTIF_JS_ASSET_PATH, ACCOUNTBOOK_GOALS_JS_ASSET_PATH, ACCOUNTBOOK_FAVROWS_JS_ASSET_PATH, ACCOUNTBOOK_V5_BUNDLE_JS_ASSET_PATH, NUMBER_FLOW_ASSET_PATH];
   if (!assetPaths.includes(path)) return null;
-  const isCss = [REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
-  const content = path === REPORT_CSS_ASSET_PATH
+  const isCss = [PAYDAY_VIEW_CSS_ASSET_PATH, REPORT_CSS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, HOME_V2_CSS_ASSET_PATH, RECURRING_SCREEN_CSS_ASSET_PATH, AB_UIUX_CSS_ASSET_PATH, MOBILE_HOME_CSS_ASSET_PATH, LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH, ACCOUNTBOOK_SHELL_CSS_ASSET_PATH].includes(path);
+  const content = path === PAYDAY_VIEW_CSS_ASSET_PATH
+    ? PAYDAY_VIEW_CSS_V229184
+    : path === REPORT_CSS_ASSET_PATH
     ? reportCssAssetV229151()
     : path === LEDGER_KIT_CSS_ASSET_PATH
     ? ledgerKitCssAssetV229151()
@@ -57782,7 +58254,9 @@ function mobileHomePerformanceAssetResponse(request, url) {
     "cache-control": "public, max-age=31536000, immutable",
     "x-content-type-options": "nosniff",
     "cross-origin-resource-policy": "same-origin",
-    etag: path === REPORT_CSS_ASSET_PATH
+    etag: path === PAYDAY_VIEW_CSS_ASSET_PATH
+      ? '"payday-view-v229184-css"'
+      : path === REPORT_CSS_ASSET_PATH
       ? '"report-v229160-css"'
       : path === LEDGER_KIT_CSS_ASSET_PATH
       ? '"ledger-v229151-css"'

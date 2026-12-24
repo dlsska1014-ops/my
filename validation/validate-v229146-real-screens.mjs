@@ -35,7 +35,7 @@ import * as audit from "./lib-audit-v22934.mjs";
 import { AB_REAL_SCREENS_IMAGES_V229146 as IMAGES_PREVIOUS } from "../src/modules/assets/real-screens-images-v229146.js";
 import { AB_REAL_SCREENS_IMAGES_V229150 as IMAGES_NOW } from "../src/modules/assets/real-screens-images-v229150.js";
 import * as scenario from "../src/modules/public/real-screens-scenario-v229146.js";
-import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173 } from "../src/modules/public/site-config.js";
+import { POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173, PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 import { PUBLIC_WORKSHEETS_V229106, PUBLIC_WORKSHEET_ASSET_VERSION_V229107 } from "../src/modules/public/worksheet-pages.js";
 import { ASSET_VERSION as SHOT_VERSION, SHOTS, SHOT_HEIGHT, SHOT_SCALE, SHOT_WIDTH, realScreensScenarioHash, seedRealScreensScenario, webpSize } from "../tools/build-real-screens.mjs";
 
@@ -291,11 +291,13 @@ await fixture(async (fx) => {
   // V22.9.150: 사진을 싣는 네 쪽의 수정일은 사진을 다시 찍은 날(REAL_SCREENS_SHOT_DATE_V229150)로 옮겨 갔고, 사진과 상관없는 /privacy 는 V22.9.146 의 글 날짜 그대로다.
   // V22.9.173: /privacy 도 후원 줄·쿠키 목록·12절을 고친 날로, /group-accountbook 은 정산 완료 안내를 더한 날로 옮겨 갔다.
   const LATER_V229173 = { "/privacy": SUPPORT_REWARDS_REMOVED_DATE_V229173, "/support": SUPPORT_REWARDS_REMOVED_DATE_V229173, "/group-accountbook": SETTLED_GUIDE_DATE_V229173, "/faq": SETTLED_GUIDE_DATE_V229173 };
-  const SHOT_PAGES = Object.keys(expectFigures).filter((path) => !LATER_V229173[path]);
+  // V22.9.184: 첫 화면 목록(‘처음이라면 이 글부터’)의 /payday-budget-cycle 을 고쳐 첫 화면의 수정일도 그 날로 옮겨 갔다(content-pages.js — 목록의 글보다 이르지 않게).
+  const LATER_V229184 = { "/": PAYDAY_GUIDE_DATE_V229184 };
+  const SHOT_PAGES = Object.keys(expectFigures).filter((path) => !LATER_V229173[path] && !LATER_V229184[path]);
   ok(Object.values(LATER_V229173).every((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date > REAL_SCREENS_SHOT_DATE_V229150), `7 V22.9.173 의 글 날짜(${[...new Set(Object.values(LATER_V229173))].join(", ")})는 날짜 꼴이고 사진을 다시 찍은 날보다 뒤다`);
   ok(/^\d{4}-\d{2}-\d{2}$/.test(REAL_SCREENS_SHOT_DATE_V229150) && REAL_SCREENS_SHOT_DATE_V229150 > REAL_SCREENS_COPY_DATE_V229146 && /^\d{4}-\d{2}-\d{2}$/.test(SHOT_HEAD_DATE) && REAL_SCREENS_SHOT_DATE_V229150 <= SHOT_HEAD_DATE, `7 사진을 다시 찍은 날 상수(${REAL_SCREENS_SHOT_DATE_V229150})는 날짜 꼴이고 V22.9.146 의 글 날짜(${REAL_SCREENS_COPY_DATE_V229146})보다 뒤이며 사진을 다시 찍은 판 ${SHOT_RELEASE} 의 날짜(${SHOT_HEAD_DATE || "CHANGELOG 머리 줄 없음"}) 뒤가 아니다`);
   for (const path of FIVE) {
-    const date = LATER_V229173[path] || REAL_SCREENS_SHOT_DATE_V229150;
+    const date = LATER_V229173[path] || LATER_V229184[path] || REAL_SCREENS_SHOT_DATE_V229150;
     const html = pages.has(path) ? pages.get(path).html : (await get(fx, path)).html;
     ok(html.includes(`"dateModified":"${date}"`) && html.includes(`<time datetime="${date}">`), `7 ${path}: 화면·구조화 데이터 수정일 = ${date}`);
     eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 사이트맵 lastmod`);
@@ -307,8 +309,9 @@ await fixture(async (fx) => {
   const sameDay = (date) => entries.filter((entry) => entry.lastmod === date && entry.path !== "/updates").map((entry) => entry.path).sort().join(" ");
   for (const date of new Set(Object.values(LATER_V229173))) eq(sameDay(date), Object.keys(LATER_V229173).filter((path) => LATER_V229173[path] === date).sort().join(" "), `7 V22.9.173 의 글 날짜(${date})인 쪽은 그 판에서 글을 고친 쪽뿐이다`);
   eq(sameDay(REAL_SCREENS_COPY_DATE_V229146), "/kakao-sentences", "7 V22.9.146 의 글 날짜인 쪽은 V22.9.145 의 /kakao-sentences 뿐이다(‘가상’ 낱말만 바뀐 글은 그대로, /updates 는 위에서 따로)");
-  eq(sameDay(REAL_SCREENS_SHOT_DATE_V229150), SHOT_PAGES.slice().sort().join(" "), "7 사진을 다시 찍은 날인 쪽은 사진을 싣는 세 쪽뿐이다(다른 글의 수정일은 올리지 않는다, /updates 는 위에서 따로)");
-  for (const [path, date] of [["/emergency-fund-basics", "2026-10-12"], ["/budget-ratio-guide", "2026-11-22"], ["/shared-living-cost-rules", "2026-11-22"]]) eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 낱말만 바뀐 글은 수정일 그대로`);
+  eq(sameDay(REAL_SCREENS_SHOT_DATE_V229150), SHOT_PAGES.slice().sort().join(" "), "7 사진을 다시 찍은 날인 쪽은 사진을 싣고 그 뒤 글이 바뀌지 않은 두 쪽뿐이다(다른 글의 수정일은 올리지 않는다, /updates 는 위에서 따로)");
+  eq(sameDay(PAYDAY_GUIDE_DATE_V229184), "/ /articles /budget-ratio-guide /payday-budget-cycle", "7 V22.9.184 의 글 날짜인 쪽은 고친 글 둘과 그 글을 싣는 첫 화면·글 목록뿐이다");
+  for (const [path, date] of [["/emergency-fund-basics", "2026-10-12"], ["/shared-living-cost-rules", "2026-11-22"]]) eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 낱말만 바뀐 글은 수정일 그대로`);
 });
 
 // ── 3. 시나리오를 지금 코드로 다시 보낸다 ────────────────────────────────────────

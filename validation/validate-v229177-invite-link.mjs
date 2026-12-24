@@ -176,7 +176,7 @@ check(() => eq(SITE.kakaoChatbotInviteUrlV229177(), INVITE_URL, "A 값 없이 �
 // ── B. 공개 웹 다섯 쪽 ───────────────────────────────────────────────────────────────────────────────────────────
 // 앞 두 단추와 수정일은 앞 판에서 그린 값이다.
 const HEROES = {
-  "/": [`<a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="${CHANNEL}/chat">카카오톡에서 시작하기</a>`, "webhome", "2026-12-01"],
+  "/": [`<a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="${CHANNEL}/chat">카카오톡에서 시작하기</a>`, "webhome", SITE.PAYDAY_GUIDE_DATE_V229184], // V22.9.184: 첫 화면 목록의 급여일 글을 고쳐 첫 화면의 수정일도 그 날이다(앞 값 2026-12-01)
   "/kakao-guide": [`<a class="pubBtn" href="${CHANNEL}/chat">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="/demo">예제로 확인하기</a>`, "webguide", "2026-12-01"],
   "/group-accountbook": ['<a class="pubBtn" href="#inline-worksheet">모임 회비와 택시비 정산하기</a><a class="pubBtn secondary" href="/demo#tour-settle">카톡 정산 답변 예시 보기</a>', "webgroup", "2026-12-16"],
   "/group-settlement": ['<a class="pubBtn" href="#inline-worksheet">바로 계산하기</a><a class="pubBtn secondary" href="/group-accountbook">단톡방 정산 방법</a>', "websettle", "2026-11-26"],
