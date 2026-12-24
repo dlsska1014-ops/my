@@ -222,7 +222,16 @@ const kakaoOtherDayV229185 = (rows = []) => rows.map((row) => (KAKAO_OTHER_DAY_V
 // 메모에 ‘,000이고’ 만 남는다 — 받은 글의 쉼표 금액이 어느 기록에도 없는지 본다(Codex 재검토 P1-18). { memo, amount, parts: [[이름, 금액] …] } 또는 null(이름을 모르면 parts 가 없다).
 // V22.9.186 K3: 앞이 하나 값이고 뒤가 그 배수의 합계면(‘1인 15000에 4명 60000’·‘입장료 15000에 2명 30000’·‘월 55000에 12개월 660000’) 잃은 금액이 아니다 — 이음말 뒤가 수와 세는 말뿐이고, 두 금액의 비가 그 수(앞에도 수가
 // 있으면 두 수의 비 — ‘붕어빵 3개 2000에 6개 4000’)와 같을 때만이다. 더하는 말(더하기·이랑·하고 …)로 이었으면 따로 낸 돈이다. K7: 숫자가 든 이름(‘비타500음료’·‘뉴발란스530운동화’)이거나 뒤가 세는 말이면(‘쌀10000그람’·‘주차1000시간당’·‘커피4500두잔’) 이름이다.
-const KAKAO_LOST_JOIN_V229185 = /^(.*[가-힣A-Za-z)])\s?(?<!\d만\s?)(\d{1,3}(?:,\d{3})+|\d{3,5}0|\d{1,4}만(?:\s?\d{1,4}천?)?|\d{1,2}천(?:\s?\d백)?|(?<=\s)[일이삼사오육칠팔구십백천만]*[십백천만](?=\s?원(?:쯤|정도|가량)?이[고구]))\s?원?((?:쯤|정도|가량)?(?:에다가?|에|및|더하기|플러스|이랑|하고|과|이고요?|이구요?|이며|이[었였]고)|(?:쯤|정도|가량)?(?:썼고|쓰고|냈고|내고|나왔고|나오고|먹었고|먹고|샀고|사고))\s+(?:(?:같이|함께)\s+)?(\S.*)$/; // V22.9.186: 어림말·‘이구요’·‘썼고’ 를 붙인 앞 금액과 한글로 적은 앞 금액도(‘통신비 55000이구요 커피 4500이요’·‘점심 만원이구요 커피 4500이요’)
+const KAKAO_LOST_JOIN_V229185 = /^(.*[가-힣A-Za-z)])\s?(?<!\d만\s?)(\d{1,3}(?:,\d{3})+|\d{3,6}0|\d{1,4}만(?:\s?\d{1,4}천?)?|\d{1,2}천(?:\s?\d백)?|(?<=\s)[일이삼사오육칠팔구십백천만]*[십백천만](?=\s?원(?:쯤|정도|가량)?이[고구]))\s?원?((?:쯤|정도|가량|씀|냄)?(?:에다가?|에|및|더하기|플러스|이랑|하고|과|이고요?|이구요?|이며|이[었였]고)|(?:쯤|정도|가량)?(?:썼고|쓰고|냈고|내고|나왔고|나오고|먹었고|먹고|샀고|사고))\s+(?:(?:같이|함께)\s+)?(\S.*)$/; // V22.9.186: 어림말·‘이구요’·‘썼고’ 를 붙인 앞 금액과 한글로 적은 앞 금액도(‘통신비 55000이구요 커피 4500이요’·‘점심 만원이구요 커피 4500이요’), 일곱 자리 금액도(‘월세 1000000에 관리비 50000임’)
+// V22.9.186: 끝말을 붙인 금액이 읽힌 글에 앞 금액이 남아 있으면(‘점심 9000썼는데 커피 4500썼어’·‘택시 12800타고 병원 30000씀’·‘치킨 20000인데 배달비 3000임’) 이음말이 무엇이든 묻는다. V22.9.185 부터 뒤의 금액만 저장됐고, 그 앞 판은 저장하지 않았다.
+// 뒤에 분류를 아는 산 것이나 …비·…료·…값·팁·환불이 적혀 있을 때만이다. 깎은 값·내 몫·안 낸 돈·날 말(‘15000나왔는데 내가 9000냄’·‘50000인데 할인가 30000임’·‘4500인데 오늘은 4000임’), 세는 말(‘10000걸음 걷고’), 돈이 아니라고 본 어림수(‘300000쯤 들 듯’), 예전에 산 값(‘60000주고 산 거 수선 5000임’)이면 뒤의 금액 한 건이다.
+// 앞에 남은 금액의 꼴: 이름 + 1,000 이상의 0 으로 끝나는 수 + 붙여 쓴 말. 원·세는 말·주소(‘7000번 버스’·‘10000걸음’·‘1230길’)와 읽지 않기로 한 끝말은 아니다.
+const KAKAO_LOST_HEAD_V229186 = String.raw`^(.*[가-힣A-Za-z)])\s?(\d{1,3}(?:,\d{3})+|\d{3,6}0)(?!원|(?:번(?:지|길|째)?|호[선실차점]?|동|길|등|위|개|명|년|피스|장|인분|권|층|포인트|점|리터|그램|그람|미리|밀리|씨씨|킬로|키로|미터|걸음|보|칼로리|세대|가구|대|정|매|입|포|캡슐|알|병|캔|봉지?|팩|통|곡|구|회|차|주년|일|시간|분|초|평|석|세트|박스|상자|곽|갑|줄|마리|조각|메가|기가|암페어|볼트|와트)(?:짜리|들이|에서?|[을를이가은는씩]|정도|쯤)?(?:[,.!~\s]|$)|(?:이?요|이?에요|예요|입니다|임|쯤|정도|가량)(?:[,.!~\s]|$))`;
+const KAKAO_LOST_LEFT_V229186 = new RegExp(KAKAO_LOST_HEAD_V229186 + String.raw`([가-힣]{1,8})[,.!~ㅋㅎㅠ]*\s+(\S.*)$`);
+const KAKAO_LOST_PIECE_V229186 = new RegExp(KAKAO_LOST_HEAD_V229186 + String.raw`([가-힣]{1,8}(?:\s[가-힣]{1,8})?)[.!~ㅋㅎㅠ\s]*$`);
+const KAKAO_LOST_SPENT_V229186 = /^(?:카드|현금|계좌|이체|결제|썼|쓴|쓰고|냈|낸|내고|샀|주고|줬|보냈|보내|나갔|나감|시켰|탔|짜리|어치)/, KAKAO_LOST_TOTAL_V229186 = /(?:^|\s)(?:총액?|합계|전체|모두|전부|다\s?해서|합쳐서?)$/;
+const KAKAO_LOST_LINK_V229186 = /^(?:(?:[거것걸건](?:랑|하고|과|에|이?고)?|뒤에?|후에?|다음에?|나서|그리고|또|(?:썼|냈|나왔|샀|먹었|시켰|탔)[가-힣]{0,4}|(?:쓰|내|나오|사|먹|시키|타|마시|보|결제하|계산하)고)\s+)+/;
+const KAKAO_LOST_SAME_V229186 = /할인|세일|행사|이벤트|쿠폰|포인트|적립|깎|몫|부담|각자|반값|반만|나눠|나누|엔빵|더치|빼고|떼고|뗀|공제|말고|대신|포함|까지|실제|결국|다해서|합쳐|(?:^|\s)(?:안|못|내가|제가|나는|나만|난|저는|저만|우리|반|총|모두|전부|오늘은?|이번엔?|이번에는?|지금은?|이제는?|요즘은?)(?=\s|$)|^\S+\s(?:산|탄|된|온|넘은|빌린|받은|하던|하는)(?=\s|거|것|건|걸|게|데)/;
 const KAKAO_LOST_NOT_PAID_V229185 = /보증금|전세|원룸|투룸|오피스텔|번지|정가|원가|원래|정상가|판매가|할인|쿠폰|포인트|마일리지|적립|캐시백|상품권|기프티콘|시급|일당|주급|연봉|개당|인당|잔액|한도/;
 const KAKAO_LOST_GLUED_V229185 = /^(?:[가-힣]{1,10}(?:\d{1,3}(?:,\d{3})+|\d{2,5}0)(?!번|호(?!떡|두|텔)|개(?!껌)|명(?!란|태)|년|피스|장(?!보|어)|인분|권|층|도(?!시|넛)|포인트|점(?!심)|짜리|리터|그램|그람|미리|밀리|씨씨|암페어|알피엠|킬로|키로|미터|시간당|(?:한|두|세|네)\s?(?:잔|개|병|캔|판|줄|조각|장|마리|그릇|인분|팩|통|봉지?|박스|상자)|(?:정|매|입|포|캡슐|알|병|캔|봉|봉지|팩|통|곡|구|회|차|주년|일|시간?|분|초|평|석|세트|박스|상자|곽|갑|줄|근|필|벌|켤레|자루|송이|단|묶음|와트|볼트|칼로리|센티|인치|잔|마리|조각|페트|메가|기가|테라|루베|티켓|루멘|룩스|데니어|데시벨)(?:짜리|들이)?(?![가-힣])))+[가-힣]{1,10}$/;
 // 숫자가 든 제품 이름(붙여 쓴 글의 앞 도막 전체): 그 이름에 실제로 붙는 수일 때만이다 — ‘삼다수1500김밥 3000’·‘나이키50000양말 3000’ 의 수는 값일 수 있어 묻는다(Codex 재검토 P1-07).
@@ -239,9 +248,19 @@ function kakaoCountedTotalV229186(lead, first, said, last, join) {
   return last * (count(String(lead || "").trim()) || 1) === first * many;
 }
 const KAKAO_LOST_COMMA_V229185 = /(\d{1,3}(?:,\d{3})+)\s?원?(?:에다가?|에|및|더하기|플러스|이랑|랑|하고|과|와|이고|고|이며)(?=\s)/g;
+// 앞에 남은 금액이 낸 돈으로 보이는가: 안 낸 이름(정가·쿠폰 …)이나 깎은 값·내 몫 말이 없고, 그 수가 끝말을 붙이면 금액으로 읽히는 수다(걸음·조회수·통장에 있는 돈이 아니다).
+const kakaoPaidBeforeV229186 = (m, after = "") => !!m && !KAKAO_LOST_NOT_PAID_V229185.test(m[1]) && !KAKAO_LOST_SAME_V229186.test(`${m[3]} ${after}`) && /원임$/.test(foldInputWidth(`${m[1]} ${m[2]}임`));
+// text = 마지막 금액을 뺀 글(메모), last = 그 금액. 앞에 남은 금액이 있으면 { memo, amount, parts } — 나눈 문장을 만들 수 없으면(앞에 금액이 또 있거나, 앞이 사람·합계이거나, 받은 돈·빌린 돈이면) parts 가 없다.
+function kakaoLeftAmountV229186(text, last) {
+  const m = KAKAO_LOST_LEFT_V229186.exec(text);
+  if (!kakaoPaidBeforeV229186(m, m?.[4])) return null;
+  const amount = Number(m[2].replace(/,/g, "")), next = m[4].replace(KAKAO_LOST_LINK_V229186, "");
+  if (!/^(?:팁|환불|[가-힣]{1,6}[비료값])(?:은|는|도)?$/.test(next) && !kakaoKnownPurchaseV229186(next)) return null;
+  return { memo: m[1], amount, parts: /\d{3}|(?:[이가]|께서|한테|에게|에서)$/.test(m[1]) || KAKAO_LOST_TOTAL_V229186.test(m[1]) || /^(?:받|빌|꾸|꿨|줬|주[셔셨신]|벌|생[겨겼]|걷|거[두둬뒀]|모[으은아았])/.test(m[3]) ? null : [[m[1], amount], [next, last]] };
+}
 // source = 받은 글: 이음말 뒤에 금액이 하나라도 읽혀야 앞 금액을 잃은 것이다(‘올리브영 3만원쯤? 선크림 18000이랑 립밤 몇개’ 는 앞의 3만원이 총액이고 뒤에는 금액이 없다 — 예전처럼 저장).
 function kakaoLostAmountV229185(rows = [], source = "") {
-  const folded = foldInputWidth(String(source || ""));
+  const folded = foldInputWidth(String(source || "")), filled = folded.split("원").length > String(source || "").split("원").length; // filled = 끝말을 붙인 금액이 읽힌 글
   const paidAfter = (written, join) => {
     const at = folded.search(new RegExp(`${written}\\s?원?${join}`));
     return at < 0 || findAmountTokenSpans(folded.slice(at + written.length)).length > 0;
@@ -253,16 +272,29 @@ function kakaoLostAmountV229185(rows = [], source = "") {
       const first = /[십백천만]/.test(joined[2]) ? parseAmountValue(joined[2]) : Number(joined[2].replace(/,/g, "")); // ‘영화 2만에 팝콘 7천’·‘월세 50만에 관리비 5만’
       if (first && !kakaoCountedTotalV229186(joined[1], first, joined[4], last, joined[3])) return { memo: joined[1], amount: first, parts: [[joined[1], first], [joined[4], last]] };
     }
+    const left = filled ? kakaoLeftAmountV229186(memo, last) : null;
+    if (left) return left;
     if (!KAKAO_LOST_GLUED_V229185.test(memo)) continue;
     const parts = [...memo.matchAll(/([가-힣]+)([\d,]+)?/g)].map((m) => [m[1], m[2] ? Number(m[2].replace(/,/g, "")) : last]);
     if ((memo.match(/[가-힣]+[\d,]+/g) || []).every((name) => KAKAO_GLUED_NAME_V229186.test(name))) continue;
     return { memo: parts[0][0], amount: parts[0][1], parts };
   }
   // V22.9.186: ‘점심 9000쯤이랑 커피 4500쯤’ 은 ‘이랑’ 에서 나뉘면서 앞 도막이 통째로 버려져 메모에도 남지 않았다 — 한 건만 읽힌 한 줄의 앞 금액을 받은 글에서 본다.
-  const dropped = rows.length === 1 && /(?:쯤|정도|가량)(?:이랑|하고|이고|에)\s/.test(folded) && !/\n/.test(folded.trim()) ? KAKAO_LOST_JOIN_V229185.exec(folded.trim()) : null;
+  const dropped = rows.length === 1 && /(?:쯤|정도|가량|씀|냄)(?:이랑|하고|이고|에)\s/.test(folded) && !/\n/.test(folded.trim()) ? KAKAO_LOST_JOIN_V229185.exec(folded.trim()) : null;
   if (dropped && !KAKAO_LOST_NOT_PAID_V229185.test(dropped[1]) && findAmountTokenSpans(dropped[4]).length === 1) {
     const amount = /[십백천만]/.test(dropped[2]) ? parseAmountValue(dropped[2]) : Number(dropped[2].replace(/,/g, "")), last = Math.round(Number(rows[0]?.amount) || 0), memo = String(rows[0]?.memo || "").trim();
     if (amount && amount !== last && memo && !/\d/.test(memo) && !kakaoCountedTotalV229186(dropped[1], amount, memo, last, dropped[3])) return { memo: dropped[1], amount, parts: [[dropped[1], amount], [memo, last]] };
+  }
+  // ‘점심 9000결제하고 커피 4500임’·‘김밥 5000어치랑 떡볶이 3000임’ 은 ‘하고·랑’ 에서 나뉘고 ‘점심 9000카드, 커피 4500임’ 은 결제수단이 떨어져 나가 메모에 남지 않는다 — 받은 글에서 본다.
+  if (filled && rows.length === 1 && !/\n/.test(folded.trim())) {
+    const lead = folded.trim().replace(/\s?\d[\d,]*원[가-힣]*[.!~\s]*$/, ""), left = lead !== folded.trim() ? kakaoLeftAmountV229186(lead, Math.round(Number(rows[0]?.amount) || 0)) : null;
+    if (left) return left;
+  }
+  // 쉼표·마침표·줄로 나눈 글에서 금액을 읽지 못한 도막(‘점심 9000카드, 커피 4500임, 빵 3000임’·‘점심 9000썼고’ 다음 줄에 ‘커피 4500씀’)도 말없이 빠졌다. 산 것의 이름이거나 쓴 말이 붙어 있으면(‘민수 9000줬고’) 묻고, 합계(‘합계 7500냈음’)는 두 번 세지 않는다.
+  const pieces = filled ? folded.split(/[\n;]|[.!~]\s|,(?!\d{3})/) : [];
+  for (let i = 0; pieces.length > 1 && i < pieces.length; i += 1) {
+    const m = findAmountTokenSpans(normalizeText(pieces[i])).length ? null : KAKAO_LOST_PIECE_V229186.exec(pieces[i].trim());
+    if (kakaoPaidBeforeV229186(m, pieces[i + 1]) && !KAKAO_LOST_TOTAL_V229186.test(m[1]) && (KAKAO_LOST_SPENT_V229186.test(m[3]) || kakaoKnownPurchaseV229186(m[1]))) return { memo: m[1], amount: Number(m[2].replace(/,/g, "")) };
   }
   if (!rows.some((row) => /(?:^|[^\d]),\d{3}/.test(String(row?.memo || "")))) return null;
   const text = normalizeText(folded), read = findAmountTokenSpans(text).map((span) => span.amount);

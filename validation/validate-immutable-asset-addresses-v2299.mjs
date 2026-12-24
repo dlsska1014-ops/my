@@ -30,8 +30,8 @@ const PINNED = {
   // V22.9.186(평소 말 되돌림 고침): 공용 입력 판정(폭 접기 foldInputWidth·구분 transactionTypeFromText·결제수단 inputPaymentPatterns·메모 cleanInputMemo)이 바뀌어 그것을 인라인으로 싣는 홈 셸·홈 스크립트의
   // 두 주소를 v229186 으로 올렸다. 옛 주소 둘(v229185 — 운영 V22.9.185)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 예산 저장 띠(v229185)·분류 규칙(v229167)·
   // 월급날 보기 CSS 는 바이트가 같아 그대로다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/mobile-home-shell-v229186.js": "4837b6005d12bc16136d707849634316c0e9325776fccd2e5ac204ec376220fd",
-  "/assets/mobile-home-v229186.js": "346e59524f0e7c9f3c261c9ee63b854d48e64852f392b95f687f9e3dd18f68bc",
+  "/assets/mobile-home-shell-v229186.js": "66c930ebb124cabcb46f81b986c2a386a7ee544c9aa00bee8effa42b91527008",
+  "/assets/mobile-home-v229186.js": "53d02e2e995e4afecb950dad73f33d6bdb98c32964a826fd56d33a786c32a93f",
   // V22.9.185(평소 말 그대로 적은 기록): 공용 입력 판정(날짜 quickInputDate·구분 transactionTypeFromText·결제수단 detectInputPayment·메모 cleanInputMemo·외화 foreignCurrencyAmountIn·폭 접기 foldInputWidth·
   // 금액 moneyTokenSpans)을 인라인으로 싣는 홈 셸·홈 스크립트와 공용 금액 판정을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 세 주소를 v229185 로 올렸다. 옛 주소 셋(홈 셸·홈 스크립트 v229181 —
   // V22.9.181 부터, 예산 저장 띠 v229168 — V22.9.168 부터 앞 판까지)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙(v229167)과 월급날 보기 CSS 는
