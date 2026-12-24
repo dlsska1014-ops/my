@@ -150,7 +150,8 @@ import {
   isKakaoCancelOneV229185, isKakaoWipeTalkV229185, kakaoPlainAmountHintV229185,
 } from "./plain-talk-v229185.js";
 import {
-  kakaoAskTargetReplyTextV229185, kakaoAskWordFormsV229185, parseKakaoAskTargetV229185,
+  kakaoAskOtherCategoryLineV229185, kakaoAskTargetReplyTextV229185, kakaoAskWordFormsV229185,
+  parseKakaoAskTargetV229185,
 } from "./ask-target-v229185.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
@@ -751,6 +752,9 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
   } else {
     const usage = kakaoCategoryUsageV229162(result.data.rows, result.data.budgets, ask.category, { refundDeductions: result.data.refundDeductions });
     text = kakaoCategoryAskTextV229162(usage, label);
+    // V22.9.185 N9: 그 분류의 기록이 하나도 없으면, 그 말이 든 다른 분류의 기록이 있는지 한 번 더 읽어 알린다(택시를 교통으로 적어 온 가계부의 ‘택시 0원’).
+    const other = usage.count ? "" : await kakaoAskOtherCategoryLineV229185(env, household.id, { word: ask.category, month });
+    if (other) text += `\n${other}`;
   }
   markKakaoNluOutcomeV229148(env, "handled", text);
   return kakaoText(text, buttons);
@@ -1900,7 +1904,7 @@ ${formatRecentTransactions(rows)}`);
   // 먼저 그 일의 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_TEXTS_V229167). 안내만이다 — 지우거나 바꾸지 않고 그런 단추도 없다. 금액이 든 말은 이 꼴이 아니다.
   const helpTopicV229167 = kakaoHelpTopicV229167(utterance, origin);
   if (helpTopicV229167) return kakaoHelpTopicReplyV229185(env, helpTopicV229167, accessRole);
-  if (looksLikeKakaoChangeRequest(commandText) || (!preParsedList.length && isKakaoCancelOneV229185(commandText))) return kakaoChangeRequestReply(); // V22.9.185 N27: ‘커피 취소’
+  if (looksLikeKakaoChangeRequest(commandText) || (!preParsedList.length && isKakaoCancelOneV229185(commandText))) return kakaoChangeRequestReply(utterance); // V22.9.185 N27: ‘커피 취소’
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.
   if (accessRole === "viewer") return kakaoText(roleBlockedMessage(accessRole, household.name));
   if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);

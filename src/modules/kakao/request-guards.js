@@ -56,7 +56,8 @@ import {
 } from "./budget-buttons-v229181.js";
 import {
   kakaoCommaAfterManV229185, kakaoEulReulV229185, kakaoFarDayV229185, kakaoFixLikeV229185,
-  kakaoMoneyBackV229185, kakaoNthWeekV229185, kakaoNumberReadV229185,
+  kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoMoneyBackV229185, kakaoNthWeekV229185,
+  kakaoNumberReadV229185,
 } from "./plain-talk-v229185.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
@@ -1004,8 +1005,14 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
 
 // 기존 ‘고치는 말’ 안내(저장 직전 looksLikeKakaoChangeRequest)와 같은 글. 안전망 ① 도 이 글로 답한다.
 const KAKAO_CHANGE_REQUEST_TEXT_V229120 = "기록을 고치거나 지우려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’으로 번호를 본 뒤 이렇게 보내 주세요.\n수정 01번 금액 5000\n삭제 01번\n방금 기록이라면 ‘방금 5000원으로 바꿔줘’·‘방금 삭제’로 돼요.\n\n새로 적는 거라면 ‘커피 5000원’처럼 보내 주세요.";
-function kakaoChangeRequestReply() {
-  return kakaoText(KAKAO_CHANGE_REQUEST_TEXT_V229120, [["오늘기록", "오늘기록"]]);
+// V22.9.185: 바꿀 금액이 분명한 말(‘아까 5000원 아니고 6000원이야’)이면 예시를 그 금액으로 적고, 방금 기록의 금액을 바꾸는 단추를 앞에 둔다(누를 때까지 아무것도 바뀌지 않는다).
+function kakaoChangeRequestPartsV229185(text = "") {
+  const amount = kakaoFixTargetV229185(text), replies = [["오늘기록", "오늘기록"]];
+  return amount ? { text: KAKAO_CHANGE_REQUEST_TEXT_V229120.replaceAll("5000", () => String(amount)), quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ...replies] } : { text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: replies };
+}
+function kakaoChangeRequestReply(text = "") {
+  const parts = kakaoChangeRequestPartsV229185(text);
+  return kakaoText(parts.text, parts.quickReplies);
 }
 function kakaoGuardShiftDateV229120(today, days) {
   const [y, m, d] = String(today).split("-").map(Number);
@@ -3909,8 +3916,13 @@ function kakaoGuardNewV229185(text, rows, today) {
   const typed = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(kakaoGuardNormV229120(text));
   if (!typed && rows.length === 1 && kakaoFixLikeV229185(text)) {
     const amount = Math.round(Number(rows[0].amount)), fix = `방금 ${amount}원으로 바꿔줘`;
-    const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
-    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", fix], ["오늘기록", "오늘기록"]] };
+    const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어|거|것|건|꺼|이거|그거)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
+    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ["오늘기록", "오늘기록"]] };
+  }
+  const instead = kakaoInsteadRowV229185(rows);
+  if (instead) {
+    const line = `${instead.memo} ${instead.amount}원`, short = instead.single && line.length <= 60, insteadExample = short ? line : "라떼 6000원";
+    return { kind: "instead", text: `‘${instead.word}’ 앞뒤가 두 건으로 읽혀서 저장하지 않았어요.\n쓴 것만 다시 보내 주세요.\n예: ${insteadExample}\n방금 적은 기록을 고치려면 ‘방금 ${instead.amount}원으로 바꿔줘’ 처럼 보내 주세요.`, quickReplies: short ? [[line, line], ["오늘기록", "오늘기록"]] : [["오늘기록", "오늘기록"]] };
   }
   const number = kakaoNumberReadV229185(text, rows);
   if (number) return { kind: "number_read", text: `${number}${kakaoEulReulV229185(number)} 금액으로 읽어서 저장하지 않았어요.\n쓴 돈이면 번호를 빼고 내용과 금액만 보내 주세요.\n예: 커피 4500원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
@@ -3940,7 +3952,7 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   if (kakaoTooLongV229168(text)) return null;
   const notice = kakaoGuardNoticeV229122(text.replace(/\r/g, ""), rows, today);
   if (notice) return notice;
-  if (kakaoGuardEditLikeV229120(text, rows)) return { kind: "edit", text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: [["오늘기록", "오늘기록"]] };
+  if (kakaoGuardEditLikeV229120(text, rows)) return { kind: "edit", ...kakaoChangeRequestPartsV229185(text) };
   const notRecord = kakaoGuardNotRecordV229120(text, rows, today);
   const browse = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
   if (notRecord === "question") {

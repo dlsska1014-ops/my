@@ -97,9 +97,11 @@ function kakaoAskTargetCountV229185(rows = [], ask = {}, { names = new Map(), us
   };
   const pick = (word) => {
     const forms = kakaoAskWordFormsV229185(word), name = categoryOf(word) || categoryOf(forms.at(-1).label) || "";
-    if (name) return ofCategory(name);
+    // 분류 이름과 같은 말이라도(‘택시’) 그 분류의 기록이 없으면 그 말이 든 기록을 센다 — 택시를 교통으로 적어 온 가계부에 ‘택시 0원’ 이라고 답하지 않는다.
+    const own = name ? ofCategory(name) : null;
+    if (own?.rows.length) return own;
     for (const form of forms) { const rows = pool.filter((row) => kakaoAskRowHasV229185(row, form)); if (rows.length) return { label: form.label, category: "", rows }; }
-    return { label: forms[0].label, category: "", rows: [] };
+    return own || { label: forms[0].label, category: "", rows: [] };
   };
   let matched = pool, category = "", hints = [], label = "";
   if (words.length) {
@@ -150,6 +152,17 @@ async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, as
   const ahead = range.start === `${today.slice(0, 7)}-01` && range.end === nextMonthStart(today.slice(0, 7));
   return kakaoAskTargetTextV229185(found, { label: range.label, today, ahead, refundOn: refundLinksEnabled(env) });
 }
+// 분류 한 장(skill-handler.js kakaoCategoryAskReplyV229162)이 0건일 때 덧붙이는 한 줄: 내용·결제수단에 그 말이 든 그 달의 다른 분류 지출(읽기 한 번, 없거나 읽지 못하면 빈 글).
+async function kakaoAskOtherCategoryLineV229185(env, householdId = "", { word = "", month = "" } = {}) {
+  try {
+    const rows = await fetchAdminRowsRange(env, { householdId, start: `${month}-01`, end: nextMonthStart(month), type: "expense", limit: 6000 });
+    const form = kakaoAskWordFormsV229185(normalizeText(word)).at(-1), hits = safeArray(rows).filter((row) => row?.type !== "income" && kakaoAskRowHasV229185(row, form));
+    return hits.length ? `다른 분류로 적은 ‘${form.label}’ 기록은 ${numberWithCommas(hits.reduce((total, row) => total + Number(row.amount || 0), 0))}원 · ${hits.length}건이에요.` : "";
+  } catch (_) { return ""; }
+}
 // @build:exports-start
-export { kakaoAskTargetReplyTextV229185, kakaoAskWordFormsV229185, parseKakaoAskTargetV229185 };
+export {
+  kakaoAskOtherCategoryLineV229185, kakaoAskTargetReplyTextV229185, kakaoAskWordFormsV229185,
+  parseKakaoAskTargetV229185,
+};
 // @build:exports-end

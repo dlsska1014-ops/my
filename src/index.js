@@ -72568,8 +72568,14 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
 
 // 기존 ‘고치는 말’ 안내(저장 직전 looksLikeKakaoChangeRequest)와 같은 글. 안전망 ① 도 이 글로 답한다.
 const KAKAO_CHANGE_REQUEST_TEXT_V229120 = "기록을 고치거나 지우려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’으로 번호를 본 뒤 이렇게 보내 주세요.\n수정 01번 금액 5000\n삭제 01번\n방금 기록이라면 ‘방금 5000원으로 바꿔줘’·‘방금 삭제’로 돼요.\n\n새로 적는 거라면 ‘커피 5000원’처럼 보내 주세요.";
-function kakaoChangeRequestReply() {
-  return kakaoText(KAKAO_CHANGE_REQUEST_TEXT_V229120, [["오늘기록", "오늘기록"]]);
+// V22.9.185: 바꿀 금액이 분명한 말(‘아까 5000원 아니고 6000원이야’)이면 예시를 그 금액으로 적고, 방금 기록의 금액을 바꾸는 단추를 앞에 둔다(누를 때까지 아무것도 바뀌지 않는다).
+function kakaoChangeRequestPartsV229185(text = "") {
+  const amount = kakaoFixTargetV229185(text), replies = [["오늘기록", "오늘기록"]];
+  return amount ? { text: KAKAO_CHANGE_REQUEST_TEXT_V229120.replaceAll("5000", () => String(amount)), quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ...replies] } : { text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: replies };
+}
+function kakaoChangeRequestReply(text = "") {
+  const parts = kakaoChangeRequestPartsV229185(text);
+  return kakaoText(parts.text, parts.quickReplies);
 }
 function kakaoGuardShiftDateV229120(today, days) {
   const [y, m, d] = String(today).split("-").map(Number);
@@ -75473,8 +75479,13 @@ function kakaoGuardNewV229185(text, rows, today) {
   const typed = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(kakaoGuardNormV229120(text));
   if (!typed && rows.length === 1 && kakaoFixLikeV229185(text)) {
     const amount = Math.round(Number(rows[0].amount)), fix = `방금 ${amount}원으로 바꿔줘`;
-    const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
-    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", fix], ["오늘기록", "오늘기록"]] };
+    const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어|거|것|건|꺼|이거|그거)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
+    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ["오늘기록", "오늘기록"]] };
+  }
+  const instead = kakaoInsteadRowV229185(rows);
+  if (instead) {
+    const line = `${instead.memo} ${instead.amount}원`, short = instead.single && line.length <= 60, insteadExample = short ? line : "라떼 6000원";
+    return { kind: "instead", text: `‘${instead.word}’ 앞뒤가 두 건으로 읽혀서 저장하지 않았어요.\n쓴 것만 다시 보내 주세요.\n예: ${insteadExample}\n방금 적은 기록을 고치려면 ‘방금 ${instead.amount}원으로 바꿔줘’ 처럼 보내 주세요.`, quickReplies: short ? [[line, line], ["오늘기록", "오늘기록"]] : [["오늘기록", "오늘기록"]] };
   }
   const number = kakaoNumberReadV229185(text, rows);
   if (number) return { kind: "number_read", text: `${number}${kakaoEulReulV229185(number)} 금액으로 읽어서 저장하지 않았어요.\n쓴 돈이면 번호를 빼고 내용과 금액만 보내 주세요.\n예: 커피 4500원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
@@ -75504,7 +75515,7 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   if (kakaoTooLongV229168(text)) return null;
   const notice = kakaoGuardNoticeV229122(text.replace(/\r/g, ""), rows, today);
   if (notice) return notice;
-  if (kakaoGuardEditLikeV229120(text, rows)) return { kind: "edit", text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: [["오늘기록", "오늘기록"]] };
+  if (kakaoGuardEditLikeV229120(text, rows)) return { kind: "edit", ...kakaoChangeRequestPartsV229185(text) };
   const notRecord = kakaoGuardNotRecordV229120(text, rows, today);
   const browse = [["오늘기록", "오늘기록"], ["이번달요약", "이번달요약"]];
   if (notRecord === "question") {
@@ -78908,6 +78919,9 @@ async function kakaoCategoryAskReplyV229162(env, household = {}, ask = {}) {
   } else {
     const usage = kakaoCategoryUsageV229162(result.data.rows, result.data.budgets, ask.category, { refundDeductions: result.data.refundDeductions });
     text = kakaoCategoryAskTextV229162(usage, label);
+    // V22.9.185 N9: 그 분류의 기록이 하나도 없으면, 그 말이 든 다른 분류의 기록이 있는지 한 번 더 읽어 알린다(택시를 교통으로 적어 온 가계부의 ‘택시 0원’).
+    const other = usage.count ? "" : await kakaoAskOtherCategoryLineV229185(env, household.id, { word: ask.category, month });
+    if (other) text += `\n${other}`;
   }
   markKakaoNluOutcomeV229148(env, "handled", text);
   return kakaoText(text, buttons);
@@ -80057,7 +80071,7 @@ ${formatRecentTransactions(rows)}`);
   // 먼저 그 일의 안내로 답한다(reply-texts.js KAKAO_HELP_TOPIC_TEXTS_V229167). 안내만이다 — 지우거나 바꾸지 않고 그런 단추도 없다. 금액이 든 말은 이 꼴이 아니다.
   const helpTopicV229167 = kakaoHelpTopicV229167(utterance, origin);
   if (helpTopicV229167) return kakaoHelpTopicReplyV229185(env, helpTopicV229167, accessRole);
-  if (looksLikeKakaoChangeRequest(commandText) || (!preParsedList.length && isKakaoCancelOneV229185(commandText))) return kakaoChangeRequestReply(); // V22.9.185 N27: ‘커피 취소’
+  if (looksLikeKakaoChangeRequest(commandText) || (!preParsedList.length && isKakaoCancelOneV229185(commandText))) return kakaoChangeRequestReply(utterance); // V22.9.185 N27: ‘커피 취소’
   // T-44: 조회 전용은 위 판정에서 막는다. 조회 판정이 넓어져도 새 기록 저장에는 닿지 않게 저장 바로 앞에서 한 번 더 본다.
   if (accessRole === "viewer") return kakaoText(roleBlockedMessage(accessRole, household.name));
   if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
@@ -86995,6 +87009,30 @@ function kakaoFixLikeV229185(source) {
   const marked = `${text.slice(0, spans[0].start)}§${text.slice(spans[0].end)}`.replace(/§\s?원/, "§").trim();
   return KAKAO_FIX_TO_V229185.test(marked) || KAKAO_FIX_ONLY_V229185.test(marked);
 }
+// 고치려는 말에서 바꿀 금액이 하나로 분명하면 그 금액이다: ‘5000원 아니고 6000원’·‘5000원에서 6000원으로 바꿔줘’ 는 뒤 금액, ‘커피 6000원으로 고쳐줘’·‘6000원이 맞아’·‘잘못 썼어 6000원이야’·‘금액 6000’ 은 그 금액.
+// 분명하지 않으면(‘금액 5000원이 틀렸어’) 0 이다. 답의 예시와 단추(‘방금 금액 6000’)에만 쓰고, 여기서 고치지는 않는다 — 예전에는 무엇을 적었든 ‘방금 5000원으로 바꿔줘’ 라고 알렸다.
+const KAKAO_FIX_INSTEAD_V229185 = /^\s?원?\s?(?:이|은|는|을|를)?\s?(?:아니고|아니라|아니구|아니에요|아니예요|아니야|아냐|아님|아닌데|말고|에서|대신|→|->|=>)[\s,.]*(?:[가-힣]{1,10}\s)?$/;
+const KAKAO_FIX_WANTED_V229185 = /^\s?원?\s?(?:(?:으로|로)\s?(?:수정|변경|정정|고쳐|고치|바꿔|바꾸)|(?:이|가)?\s?맞(?:아|음|습니다|는데|지))/;
+const KAKAO_FIX_SAID_END_V229185 = new RegExp(`^\\s?원?\\s?${KAKAO_FIX_SAID_V229185}$`);
+const KAKAO_FIX_INSTEAD_TAIL_V229185 = new RegExp(`^\\s?원?\\s?(?:이|은|는)?\\s?(?:아니고|아니라|아니구|아냐|말고)[\\s,.]*(\\S+?)${KAKAO_FIX_SAID_V229185}$`); // ‘9000원이 아니라 만원이야’ — 뒤 금액에 붙은 ‘이야’ 때문에 금액 자리가 하나로 보이는 말
+function kakaoFixTargetV229185(source) {
+  const text = normalizeText(foldInputWidth(String(source || "")));
+  if (text.length > 80) return 0;
+  const spans = findAmountTokenSpans(text), last = spans[spans.length - 1];
+  if (!last || spans.length > 2) return 0;
+  const tail = text.slice(last.end), usable = (amount) => amount >= 1 && amount <= 100000000 ? Math.round(amount) : 0;
+  if (spans.length === 2) return KAKAO_FIX_INSTEAD_V229185.test(text.slice(spans[0].end, last.start)) ? usable(last.amount) : 0;
+  const after = KAKAO_FIX_INSTEAD_TAIL_V229185.exec(tail);
+  if (after) return usable(parseAmountValue(/원$/.test(after[1]) ? after[1] : `${after[1]}원`));
+  if (/^(?:금액|가격)(?:을|를|은|는)?\s?$/.test(text.slice(0, last.start)) && /^\s?원?(?:으로|로)?\s?$/.test(tail)) return usable(last.amount); // 열린 창이 없을 때의 ‘금액 9000’
+  return KAKAO_FIX_WANTED_V229185.test(tail) || kakaoFixLikeV229185(text) || (/잘못|틀렸|틀려/.test(text.slice(0, last.start)) && KAKAO_FIX_SAID_END_V229185.test(tail)) ? usable(last.amount) : 0;
+}
+// ‘커피 5000원 아니고 라떼 6000원’·‘김밥 3000원 말고 떡볶이 4000원’: 앞의 것은 쓰지 않았다는 말인데 두 건(‘커피’·‘아니고 라떼’)으로 저장됐다. 두 건으로 읽혔을 때만 그 뒤엣것을 돌려준다.
+const KAKAO_INSTEAD_ROW_V229185 = /^(?:이\s|가\s)?(?:아니고|아니라|아니구|말고|말구)\s+(\S.*)$/;
+function kakaoInsteadRowV229185(rows = []) {
+  const at = rows.length > 1 ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
+  return at < 0 ? null : { memo: KAKAO_INSTEAD_ROW_V229185.exec(String(rows[at].memo))[1].trim(), amount: Math.round(Number(rows[at].amount) || 0), word: String(rows[at].memo).match(/아니고|아니라|아니구|말고|말구/)[0], single: rows.length === 2 };
+}
 // 6) 연도 없는 ‘월·일’ 이 한 해 가까이 지난 날로 읽힌 글(N8). 12월에 보낸 ‘1/2 숙소 150000’ 이 곧 올 1월 2일이 아니라 지난 1월 2일로 저장됐다. 다시 올 그 날이 90일 안이면 올해인지 내년인지 묻는다.
 // 연도를 적은 말(‘올해 1월 2일’·‘2026년 …’)과, 한 달보다 더 지난 다른 날이 함께 든 글(밀린 기록을 모아 적는 글)은 묻지 않는다.
 const KAKAO_YEAR_SAID_V229185 = /\d{2}\s?년|20\d{2}\s?[./-]|재작년|작년|지난\s?해|올해|금년|내년|다음\s?해|지난\s?(?=\d{1,2}\s?월)/;
@@ -87141,9 +87179,11 @@ function kakaoAskTargetCountV229185(rows = [], ask = {}, { names = new Map(), us
   };
   const pick = (word) => {
     const forms = kakaoAskWordFormsV229185(word), name = categoryOf(word) || categoryOf(forms.at(-1).label) || "";
-    if (name) return ofCategory(name);
+    // 분류 이름과 같은 말이라도(‘택시’) 그 분류의 기록이 없으면 그 말이 든 기록을 센다 — 택시를 교통으로 적어 온 가계부에 ‘택시 0원’ 이라고 답하지 않는다.
+    const own = name ? ofCategory(name) : null;
+    if (own?.rows.length) return own;
     for (const form of forms) { const rows = pool.filter((row) => kakaoAskRowHasV229185(row, form)); if (rows.length) return { label: form.label, category: "", rows }; }
-    return { label: forms[0].label, category: "", rows: [] };
+    return own || { label: forms[0].label, category: "", rows: [] };
   };
   let matched = pool, category = "", hints = [], label = "";
   if (words.length) {
@@ -87193,6 +87233,14 @@ async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, as
   if (found.onlyMine) return null;
   const ahead = range.start === `${today.slice(0, 7)}-01` && range.end === nextMonthStart(today.slice(0, 7));
   return kakaoAskTargetTextV229185(found, { label: range.label, today, ahead, refundOn: refundLinksEnabled(env) });
+}
+// 분류 한 장(skill-handler.js kakaoCategoryAskReplyV229162)이 0건일 때 덧붙이는 한 줄: 내용·결제수단에 그 말이 든 그 달의 다른 분류 지출(읽기 한 번, 없거나 읽지 못하면 빈 글).
+async function kakaoAskOtherCategoryLineV229185(env, householdId = "", { word = "", month = "" } = {}) {
+  try {
+    const rows = await fetchAdminRowsRange(env, { householdId, start: `${month}-01`, end: nextMonthStart(month), type: "expense", limit: 6000 });
+    const form = kakaoAskWordFormsV229185(normalizeText(word)).at(-1), hits = safeArray(rows).filter((row) => row?.type !== "income" && kakaoAskRowHasV229185(row, form));
+    return hits.length ? `다른 분류로 적은 ‘${form.label}’ 기록은 ${numberWithCommas(hits.reduce((total, row) => total + Number(row.amount || 0), 0))}원 · ${hits.length}건이에요.` : "";
+  } catch (_) { return ""; }
 }
 
 // V22.9.63: 줄머리 목록 표식. 한 줄짜리("1. 점심 12000원")와 여러 줄 모두에서 뗀다.

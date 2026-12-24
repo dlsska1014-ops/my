@@ -1,7 +1,7 @@
 // @build:imports-start
 import { foldInputWidth } from "../client/shared-input-nlu.js";
 import { findAmountTokenSpans } from "../nlu/transaction-parser.js";
-import { normalizeText } from "../nlu/amount-parser.js";
+import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 // @build:imports-end
 // V22.9.185 평소 말 그대로 적은 글을 틀리게 저장하던 꼴(12-24 점검). 여기서는 저장을 막는 판정만 한다 — 금액·날짜·구분을 새로 읽지 않고, 무엇으로도 바꿔 저장하지 않는다.
 // DB 를 부르지 않는다. 뜻이 하나뿐인 꼴(‘용돈 5만원 줌’·‘회비 걷음’)은 구분 판정(client/shared-input-parsers.js transactionTypeFromText)이 고치고, 두 뜻이 있는 꼴만 여기서 묻는다.
@@ -98,6 +98,30 @@ function kakaoFixLikeV229185(source) {
   const marked = `${text.slice(0, spans[0].start)}§${text.slice(spans[0].end)}`.replace(/§\s?원/, "§").trim();
   return KAKAO_FIX_TO_V229185.test(marked) || KAKAO_FIX_ONLY_V229185.test(marked);
 }
+// 고치려는 말에서 바꿀 금액이 하나로 분명하면 그 금액이다: ‘5000원 아니고 6000원’·‘5000원에서 6000원으로 바꿔줘’ 는 뒤 금액, ‘커피 6000원으로 고쳐줘’·‘6000원이 맞아’·‘잘못 썼어 6000원이야’·‘금액 6000’ 은 그 금액.
+// 분명하지 않으면(‘금액 5000원이 틀렸어’) 0 이다. 답의 예시와 단추(‘방금 금액 6000’)에만 쓰고, 여기서 고치지는 않는다 — 예전에는 무엇을 적었든 ‘방금 5000원으로 바꿔줘’ 라고 알렸다.
+const KAKAO_FIX_INSTEAD_V229185 = /^\s?원?\s?(?:이|은|는|을|를)?\s?(?:아니고|아니라|아니구|아니에요|아니예요|아니야|아냐|아님|아닌데|말고|에서|대신|→|->|=>)[\s,.]*(?:[가-힣]{1,10}\s)?$/;
+const KAKAO_FIX_WANTED_V229185 = /^\s?원?\s?(?:(?:으로|로)\s?(?:수정|변경|정정|고쳐|고치|바꿔|바꾸)|(?:이|가)?\s?맞(?:아|음|습니다|는데|지))/;
+const KAKAO_FIX_SAID_END_V229185 = new RegExp(`^\\s?원?\\s?${KAKAO_FIX_SAID_V229185}$`);
+const KAKAO_FIX_INSTEAD_TAIL_V229185 = new RegExp(`^\\s?원?\\s?(?:이|은|는)?\\s?(?:아니고|아니라|아니구|아냐|말고)[\\s,.]*(\\S+?)${KAKAO_FIX_SAID_V229185}$`); // ‘9000원이 아니라 만원이야’ — 뒤 금액에 붙은 ‘이야’ 때문에 금액 자리가 하나로 보이는 말
+function kakaoFixTargetV229185(source) {
+  const text = normalizeText(foldInputWidth(String(source || "")));
+  if (text.length > 80) return 0;
+  const spans = findAmountTokenSpans(text), last = spans[spans.length - 1];
+  if (!last || spans.length > 2) return 0;
+  const tail = text.slice(last.end), usable = (amount) => amount >= 1 && amount <= 100000000 ? Math.round(amount) : 0;
+  if (spans.length === 2) return KAKAO_FIX_INSTEAD_V229185.test(text.slice(spans[0].end, last.start)) ? usable(last.amount) : 0;
+  const after = KAKAO_FIX_INSTEAD_TAIL_V229185.exec(tail);
+  if (after) return usable(parseAmountValue(/원$/.test(after[1]) ? after[1] : `${after[1]}원`));
+  if (/^(?:금액|가격)(?:을|를|은|는)?\s?$/.test(text.slice(0, last.start)) && /^\s?원?(?:으로|로)?\s?$/.test(tail)) return usable(last.amount); // 열린 창이 없을 때의 ‘금액 9000’
+  return KAKAO_FIX_WANTED_V229185.test(tail) || kakaoFixLikeV229185(text) || (/잘못|틀렸|틀려/.test(text.slice(0, last.start)) && KAKAO_FIX_SAID_END_V229185.test(tail)) ? usable(last.amount) : 0;
+}
+// ‘커피 5000원 아니고 라떼 6000원’·‘김밥 3000원 말고 떡볶이 4000원’: 앞의 것은 쓰지 않았다는 말인데 두 건(‘커피’·‘아니고 라떼’)으로 저장됐다. 두 건으로 읽혔을 때만 그 뒤엣것을 돌려준다.
+const KAKAO_INSTEAD_ROW_V229185 = /^(?:이\s|가\s)?(?:아니고|아니라|아니구|말고|말구)\s+(\S.*)$/;
+function kakaoInsteadRowV229185(rows = []) {
+  const at = rows.length > 1 ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
+  return at < 0 ? null : { memo: KAKAO_INSTEAD_ROW_V229185.exec(String(rows[at].memo))[1].trim(), amount: Math.round(Number(rows[at].amount) || 0), word: String(rows[at].memo).match(/아니고|아니라|아니구|말고|말구/)[0], single: rows.length === 2 };
+}
 // 6) 연도 없는 ‘월·일’ 이 한 해 가까이 지난 날로 읽힌 글(N8). 12월에 보낸 ‘1/2 숙소 150000’ 이 곧 올 1월 2일이 아니라 지난 1월 2일로 저장됐다. 다시 올 그 날이 90일 안이면 올해인지 내년인지 묻는다.
 // 연도를 적은 말(‘올해 1월 2일’·‘2026년 …’)과, 한 달보다 더 지난 다른 날이 함께 든 글(밀린 기록을 모아 적는 글)은 묻지 않는다.
 const KAKAO_YEAR_SAID_V229185 = /\d{2}\s?년|20\d{2}\s?[./-]|재작년|작년|지난\s?해|올해|금년|내년|다음\s?해|지난\s?(?=\d{1,2}\s?월)/;
@@ -164,7 +188,8 @@ const isKakaoCancelOneV229185 = (text = "") => /^\S+(?:\s\S+){0,3}\s취소(?:\s?
 export {
   isKakaoCancelOneV229185, isKakaoDayListTalkV229185, isKakaoNoTalkV229185, isKakaoStopTalkV229185,
   isKakaoUndoTalkV229185, isKakaoWipeTalkV229185, kakaoCommaAfterManV229185, kakaoEulReulV229185,
-  kakaoFarDayV229185, kakaoFixLikeV229185, kakaoManyDeleteV229185, kakaoMoneyBackV229185,
-  kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoPlainAmountHintV229185,
+  kakaoFarDayV229185, kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185,
+  kakaoManyDeleteV229185, kakaoMoneyBackV229185, kakaoNthWeekV229185, kakaoNumberReadV229185,
+  kakaoPlainAmountHintV229185,
 };
 // @build:exports-end
