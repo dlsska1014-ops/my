@@ -647,6 +647,7 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     if (paymentMethod) {
       const pay = inputPaymentPatterns();
       const token = patterns.escape(paymentMethod);
+      if (memo.includes("머니")) memo = memo.replace(/페이\s?머니(?=$|[^가-힣]|로|에서)/g, "페이"); // V22.9.185: ‘카카오페이머니’·‘쿠페이 머니’ 도 그 이름이다(메모에 ‘머니’ 만 남았다).
       for (const [pattern, name] of pay.named) if (name === paymentMethod) memo = memo.replace(pattern, " ");
       if (patterns.commandWords.includes(paymentMethod)) memo = memo.replace(new RegExp("(^|\\s)" + token + "(?=\\s|\\d|$)", "g"), " ");
       else if (patterns.anywhere.test(paymentMethod)) {

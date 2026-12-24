@@ -1,7 +1,7 @@
 // V22.9.185 웹·예약 실행·가계부 고르기 고침(12-24 전체 검토의 L 묶음)을 지킨다. 오프라인(픽스처 + app.fetch/app.scheduled, DB·바깥 요청 없음).
 // L1 지운 가계부의 되살리기 자료·수정 창 / L3 자산 고치기 두 창 / L4 정산 복사 글 / L5 이번 달 몫을 넣지 않는 정기 항목의 안내 / L6 저장소가 모두를 거절한 말일 몫 /
 // L7 고친 정기 항목의 지난달 화면 / L8 달이 바뀐 뒤 누른 정산 단추 / L9 카드 아닌 자산과 이름이 같은 결제수단·자산 목록을 못 읽음 / L10 빈칸만 다른 분류 이름의 예산 /
-// L11 백업의 ‘일시불 (카드)’ / L16 연결 질문을 닫는 글 / N16 웹 빠른 입력의 수입·지출 / F-27 정해 둔 챌린지를 읽지 못한 화면.
+// L11 백업의 ‘일시불 (카드)’ / L14 가계부 고르기의 옛 번호 / L16 연결 질문을 닫는 글 / N16 웹 빠른 입력의 수입·지출 / F-27 정해 둔 챌린지를 읽지 못한 화면.
 import { app, BASE, ctx, failure, fixture, formFields, intercept, page, post, putSetting, settingValue } from "./lib-audit-v22934.mjs";
 import { at, clock, code, HH, ops, strip, TRIP } from "./lib-monthly-budget-v229183.mjs";
 import { resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
@@ -373,6 +373,40 @@ await scene("L11 카드 명세서", "2026-12-24 12:00", async (fx) => {
   await importReady(fx);
   const got = await reimport(fx, "이용일자,이용가맹점,이용금액,결제방법\n2026-12-03,신발가게,105000,일시불\n2026-12-04,전자상가,300000,3개월 할부\n");
   check(() => assert(!/일시불|할부/.test(got) && /신발가게/.test(got), got), "L11 명세서의 할부 칸은 결제수단으로 읽지 않는다");
+});
+
+// ── L14 가계부 고르기: 번호는 그 답에 보인 차례로 푼다. 그 사이 웹에서 나간 가계부가 앞에 있어도 옆 가계부가 골라지지 않고, 없어진 번호는 새 목록으로 다시 묻는다.
+const CAMP = "house-camp", picked = (fx) => settingValue(fx, `kakao_selected_household_v2251:${BIN}`);
+const listed = (text) => [...String(text).matchAll(/^(\d)\. (.+?) · /gm)].map((line) => line[2]);
+const chooseScene = (label, options, task) => scene(`L14 ${label}`, "2026-12-24 12:00", async (fx) => {
+  const trip = fx.db.households.find((item) => item.id === TRIP), mine = fx.db.household_members.find((item) => item.household_id === TRIP && item.user_id === BIN);
+  fx.db.households.push({ ...trip, id: CAMP, name: "캠핑모임", invite_code: "CAMPING" });
+  fx.db.household_members.push({ ...mine, household_id: CAMP, ...(mine.id ? { id: "member-camp" } : {}) });
+  const names = listed((await talk(fx, "가계부전환", options)).text);
+  check(() => assert(names.join() === "7월 제주여행,캠핑모임,우리집 생활비" && !picked(fx), `${names} ${picked(fx)}`), `L14 ${label}: 세 가계부 가운데 고르라고 묻는다`);
+  fx.db.household_members = fx.db.household_members.filter((item) => !(item.household_id === TRIP && item.user_id === BIN));
+  resetIsolate();
+  await task(fx);
+});
+for (const [words, id] of [["2", CAMP], ["가계부 선택 2", CAMP], ["2번", CAMP], ["3", HH], ["캠핑모임", CAMP]]) await chooseScene(words, {}, async (fx) => {
+  const reply = await talk(fx, words);
+  check(() => assert(picked(fx) === id && reply.text.includes(`‘${id === CAMP ? "캠핑모임" : "우리집 생활비"}’ 가계부를 선택했어요`), `${picked(fx)} ${reply.text.slice(0, 80)}`), `L14 ${words}: 앞에서 본 그 가계부를 고른다`);
+});
+for (const words of ["1", "없는 이름", "커피 4500원"]) await chooseScene(words, {}, async (fx) => {
+  const count = fx.db.transactions.length, reply = await talk(fx, words);
+  check(() => assert(!picked(fx) && fx.db.transactions.length === count && listed(reply.text).join() === "캠핑모임,우리집 생활비", `${picked(fx)} ${reply.text}`), `L14 ${words}: 고르지 않고 지금 목록을 이름과 함께 다시 보인다`);
+  await talk(fx, "1");
+  check(() => assert(picked(fx) === CAMP, String(picked(fx))), `L14 ${words}: 다시 보인 목록의 번호로 고른다`);
+});
+for (const words of ["2", "가계부 선택 2"]) await chooseScene(`방 ${words}`, { room: true }, async (fx) => {
+  const reply = await talk(fx, words, { room: true });
+  check(() => assert(/변경: 캠핑모임/.test(reply.text), reply.text), `L14 방 ${words}: 앞에서 본 그 가계부를 이을지 묻는다`);
+});
+await chooseScene("방 없어진 번호", { room: true }, async (fx) => {
+  const reply = await talk(fx, "1", { room: true }), names = listed(reply.text);
+  check(() => assert(names.join() === "캠핑모임,우리집 생활비" && reply.buttons.filter((item) => /^가계부 선택 [12]$/.test(item.label)).length === 2, reply.text), "L14 방 1: 번호만 있는 단추 위에 이름이 적힌 새 목록이 있다");
+  const next = await talk(fx, "가계부 선택 2", { room: true });
+  check(() => assert(/변경: 우리집 생활비/.test(next.text), next.text), "L14 방 1: 새 목록의 번호로 고른다");
 });
 
 // ── L16 새 가계부를 이 방에 이을지 묻는 중에 온 기록은 저장하지 않았다고 두 번 다 알린다.

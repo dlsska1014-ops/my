@@ -46,13 +46,14 @@ const kakaoPlainTextV229185 = (source) => String(source || "").normalize("NFC").
 function kakaoMoneyBackV229185(source) {
   if (!KAKAO_BACK_CUE_V229185.test(kakaoPlainTextV229185(source))) return false;
   const text = normalizeText(foldInputWidth(String(source || "")));
-  if (KAKAO_BACK_COST_V229185.test(text)) return false;
-  if (!KAKAO_BACK_SPENT_V229185.test(text) && KAKAO_BACK_WORDS_V229185.test(text)) return true;
+  // 들인 돈 말(수수료·배송비·구매 …)이 있으면 돌아온 돈으로 보지 않는다. 남이 보낸 돈은 그래도 본다 — ‘친구가 배송비 3000원 보냄’·‘민수가 세금 50000원 보냄’ 의 배송비·세금은 보낸 까닭이다.
+  const cost = KAKAO_BACK_COST_V229185.test(text);
+  if (!cost && !KAKAO_BACK_SPENT_V229185.test(text) && KAKAO_BACK_WORDS_V229185.test(text)) return true;
   if (/(?:한테|에게|께)(?!서)(?=\s|$)/.test(text.replace(/(?:나|저|우리|저희)(?:한테|에게)(?=\s|$)/g, "$&나"))) return false;
   const spans = findAmountTokenSpans(text);
   if (spans.length !== 1) return false;
   const marked = `${text.slice(0, spans[0].start)}§${text.slice(spans[0].end)}`.replace(/§\s?원/, "§").replace(/\s+/g, " ").trim();
-  if (KAKAO_BACK_POINT_V229185.test(marked)) return true;
+  if (!cost && KAKAO_BACK_POINT_V229185.test(marked)) return true;
   if (/(?:빌려|꿔)\s?준(?:\s?(?:돈|거|것))?\s?§\s?(?:을|를)?\s?(?:다\s)?(?:갚|돌려\s?[줌줬준드]|상환)/.test(marked)) return false; // ‘친구가 빌려준 돈 5만원 갚음’ 은 내가 갚은 돈이다
   const sent = KAKAO_SENT_V229185.exec(marked);
   return !!sent && kakaoSubjectWordV229185(sent[1]);
@@ -78,7 +79,7 @@ function kakaoNumberReadV229185(source, rows) {
 
 function kakaoEulReulV229185(word) {
   const code = String(word || "").charCodeAt(String(word || "").length - 1) - 44032;
-  return code >= 0 && code < 11172 ? (code % 28 ? "을" : "를") : "을(를)";
+  return code >= 0 && code < 11172 ? (code % 28 ? "을" : "를") : /OTP$/i.test(word) ? "를" : /PIN$/i.test(word) ? "을" : "을(를)";
 }
 // 쉼표로 이은 ‘만’ 금액(N26): ‘마트 3만,2000원’ 이 30,000원과 이름 없는 2,000원 두 건이 됐다. 쉼표 뒤에 빈칸이 없고 뒤 금액에 내용이 없을 때만이다(‘마트 3만,택시 2000원’·‘3만, 2000원’ 은 두 건 그대로).
 function kakaoCommaAfterManV229185(source, rows) {

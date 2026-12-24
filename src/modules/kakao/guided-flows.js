@@ -341,8 +341,9 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
         return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
       }
       // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+      // V22.9.185: 이름이 적힌 목록도 함께 보인다 — 단톡방 단추에는 번호만 있고, 가계부가 하나 빠졌으면 번호가 새로 매겨져 앞에서 본 목록의 번호를 누르면 다른 가계부가 골라진다.
       const retry = {
-        text: "가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.",
+        text: ["가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.", "", ...kakaoHouseholdListLines(candidates)].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
       markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
