@@ -1,11 +1,11 @@
 // V22.9.185 웹·예약 실행·가계부 고르기 고침(12-24 전체 검토의 L 묶음)을 지킨다. 오프라인(픽스처 + app.fetch/app.scheduled, DB·바깥 요청 없음).
 // L1 지운 가계부의 되살리기 자료·수정 창 / L3 자산 고치기 두 창 / L4 정산 복사 글 / L5 이번 달 몫을 넣지 않는 정기 항목의 안내 / L6 저장소가 모두를 거절한 말일 몫 /
 // L7 고친 정기 항목의 지난달 화면 / L8 달이 바뀐 뒤 누른 정산 단추 / L9 카드 아닌 자산과 이름이 같은 결제수단·자산 목록을 못 읽음 / L10 빈칸만 다른 분류 이름의 예산 /
-// L11 백업의 ‘일시불 (카드)’ / L16 연결 질문을 닫는 글 / N16 웹 빠른 입력의 수입·지출.
+// L11 백업의 ‘일시불 (카드)’ / L16 연결 질문을 닫는 글 / N16 웹 빠른 입력의 수입·지출 / F-27 정해 둔 챌린지를 읽지 못한 화면.
 import { app, BASE, ctx, failure, fixture, formFields, intercept, page, post, putSetting, settingValue } from "./lib-audit-v22934.mjs";
 import { at, clock, code, HH, ops, strip, TRIP } from "./lib-monthly-budget-v229183.mjs";
 import { resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
-import { webAdd } from "./lib-save-guard-web-v229181.mjs";
+import { assetText, quickPage, webAdd } from "./lib-save-guard-web-v229181.mjs";
 
 const { check, assert, show, fail, finish } = suite("V22.9.185 웹·예약 실행 고침 검사 통과");
 const BIN = "user-bin", WIFI = "user-wifi", BIN_KEY = "kakao_login:2265", WIFI_KEY = "kakao_login:2266", M = "2026-12";
@@ -97,6 +97,33 @@ for (const busy of [1, 9]) await scene(`L1 겹친 삭제 ${busy}`, "2026-12-24 1
   check(() => assert(start === "숙소 간식,산책 커피" && /household_deleted/.test(done.location), `${start} / ${done.decoded}`), `L1 겹친 삭제 ${busy}: 준비와 가계부 삭제`);
   if (busy === 1) check(() => assert(patches === 2 && memos() === "나중 라면1,숙소 간식" && !ops("household_selection_cleanup_failed").length, `${patches} ${memos()}`), "L1 읽은 뒤에 바뀐 되살리기 자료는 다시 읽어 지운 가계부의 몫만 뺀다");
   else check(() => assert(patches === 3 && memos() === "나중 라면3,나중 라면2,나중 라면1,숙소 간식,산책 커피" && ops("household_selection_cleanup_failed").length === 1, `${patches} ${memos()} ${show(ops("household_selection_cleanup_failed"))}`), "L1 세 번 모두 바뀌면 덮어쓰지 않고 남은 줄로 표시한다");
+});
+
+// 세 번째에도 어긋났지만 그사이 지운 가계부의 몫이 이미 빠졌으면 끝난 것이다. 한 사람의 줄이 끝내 어긋나도 다른 사람의 줄은 마저 정리한다(재검토 P2-08).
+for (const way of ["마지막에 이미 빠짐", "한 사람만 어긋남"]) await scene(`L1 ${way}`, "2026-12-24 12:00", async (fx) => {
+  choose(fx);
+  for (const words of ["산책 커피 4500원", "방금 삭제"]) await talk(fx, words);
+  choose(fx, TRIP);
+  for (const words of ["숙소 간식 7700원", "방금 삭제"]) await talk(fx, words);
+  choose(fx, HH, WIFI);
+  for (const words of ["야식 라면 5500원", "방금 삭제"]) await talk(fx, words, { user: WIFI_KEY });
+  const memos = (value) => (JSON.parse(value || "{}").items || []).map((entry) => entry.row.memo).join(), left = (key) => memos(fx.db.accountbook_settings.find((item) => item.key === key)?.value);
+  const rows = fx.db.accountbook_settings.filter((item) => item.key.startsWith("kakao_edit_undo_v4:")), mine = rows.find((item) => memos(item.value).includes("산책")), theirs = rows.find((item) => memos(item.value).includes("야식"));
+  const cookie = [fx.cookie, await reauth(fx, HH)].join("; ");
+  let patches = 0;
+  const stop = intercept((request) => {
+    if (!isUndoPatch(request) || !decodeURIComponent(request.url.search).includes(mine.key)) return null;
+    patches += 1;
+    const saved = JSON.parse(mine.value), without = saved.items.filter((item) => item.row.memo !== "산책 커피");
+    mine.value = JSON.stringify({ mark: `b1b2c3d${patches}`, items: way === "마지막에 이미 빠짐" && patches === 3 ? without : saved.items, expires_at: saved.expires_at });
+    return null;
+  });
+  let done;
+  try { done = await post(fx, "/my/household/delete", { household_id: HH, month: M, confirm_name: "우리집 생활비", understand_members: "1" }, { cookie }); } finally { stop(); }
+  const failed = ops("household_selection_cleanup_failed").length, clean = way === "마지막에 이미 빠짐";
+  check(() => assert(!!mine && !!theirs && /household_deleted/.test(done.location) && patches === 3, `${patches} ${done.decoded}`), `L1 ${way}: 준비와 가계부 삭제`);
+  check(() => assert(left(mine.key) === (clean ? "숙소 간식" : "숙소 간식,산책 커피") && failed === (clean ? 0 : 1), `${left(mine.key)} ${failed}`), `L1 ${way}: ${clean ? "남은 몫이 없으면 끝난 것이다" : "어긋난 줄은 덮어쓰지 않고 표시한다"}`);
+  check(() => assert(!left(theirs.key).includes("야식"), left(theirs.key)), `L1 ${way}: 다른 사람의 줄은 정리된다`);
 });
 
 // 사흘이 지난 되살리기 자료·수정 창은 매일 예약 실행이 한 번에 지운다(떼어 둔 몫이 없으면 다음 날, 실패는 표시만).
@@ -368,5 +395,41 @@ await scene("N16 홈 스크립트", "2026-12-24 12:00", async (fx) => {
   const { parseExpressionAt } = await import("../tools/vendor/acorn.mjs"), node = parseExpressionAt(source, start, { ecmaVersion: "latest" });
   const read = Function(`${source.slice(node.start, node.end)}; return transactionTypeFromText;`)();
   for (const [text, type] of TYPES) check(() => assert(read(text, []) === type, String(read(text, []))), `N16 홈 스크립트 ‘${text}’ = ${type === "income" ? "수입" : "지출"}`);
+});
+// ── N41·N43 수입인지 지출인지 모르는 글: 웹 빠른 입력도 카톡처럼 고르게 하고, 서버도 손으로 고르지 않았으면 저장하지 않는다(재검토 P1-19 — 예전에는 지출이나 수입으로 골라 저장했다).
+await scene("N43 구분 모르는 글", "2026-12-24 12:00", async (fx) => {
+  const home = (await page(fx, `/app?month=${M}&household_id=${HH}`)).html, source = await assetText(home.match(/src="(\/assets\/mobile-home-[^"]+\.js)[^"]*"/)?.[1] || "/");
+  const quick = quickPage(source, { today: "2026-12-24" });
+  for (const [text, amount, memo, type] of [["수입 과일 9000", "9000", "수입 과일", "expense"], ["월급 받고 치킨 20000", "20000", "월급 받고 치킨", "expense"], ["월급 들어와서 적금 50만원 이체", "500000", "월급 들어와서 적금", "income"]]) {
+    const shown = quick.type(text);
+    check(() => assert(/수입인지 지출인지 헷갈려요\. 수입 또는 지출을 직접 선택/.test(shown.after) && !shown.saves, show(shown)), `N43 웹 빠른 입력 ‘${text}’ 은 구분을 고르게 한다`);
+    const blocked = await webAdd(fx, { transaction_date: "2026-12-24", raw_text: text, amount, memo, type });
+    check(() => assert(blocked.err === "mixed_type_required" && !blocked.added.length, show(blocked)), `N43 웹 저장 ‘${text}’ 은 구분을 고르지 않았으면 저장하지 않는다`);
+    const chosen = await webAdd(fx, { transaction_date: "2026-12-24", raw_text: text, amount, memo, type: "expense", quick_manual_type: "1" });
+    check(() => assert(chosen.added.length === 1 && chosen.added[0].type === "expense" && chosen.added[0].amount === Number(amount), show(chosen)), `N43 웹 저장 ‘${text}’ 은 손으로 고르면 저장한다`);
+  }
+  for (const [text, amount, memo, type] of [["월급 받고 삼백만원", "3000000", "월급 받고", "income"], ["월급 수입 3000000", "3000000", "월급", "income"], ["치킨 20000", "20000", "치킨", "expense"]]) {
+    const shown = quick.type(text), saved = await webAdd(fx, { transaction_date: "2026-12-24", raw_text: text, amount, memo, type });
+    check(() => assert(!/헷갈려요/.test(shown.after) && saved.added.length === 1 && saved.added[0].type === type, `${show(shown)} ${show(saved)}`), `N43 웹 ‘${text}’ 은 그대로 저장된다`);
+  }
+  const told = entity(strip((await page(fx, `/app?month=${M}&household_id=${HH}&err=mixed_type_required`)).html));
+  check(() => assert(/수입인지 지출인지 헷갈려 저장하지 않았습니다/.test(told) && !/요청을 처리하지 못했습니다/.test(told), told.slice(0, 300)), "N43 웹 저장을 막은 까닭을 화면에 적는다");
+});
+// ── F-27(V184) 정해 둔 챌린지를 읽지 못한 순간: 기본 챌린지(무지출 데이 4일)를 내 것처럼 보이지 않고, 저장하면 정해 둔 것을 덮는 설정 폼도 내지 않는다. 읽히면 정해 둔 것이 그대로 보인다.
+await scene("F-27 못 읽은 챌린지", "2026-12-24 12:00", async (fx) => {
+  const INSIGHT = `/my/analysis?month=${M}&household_id=${HH}`, REPORT = `/my/analysis?view=report&month=${M}&household_id=${HH}`, HOME = `/app?month=${M}&household_id=${HH}`;
+  const card = (html) => html.match(/<(section|p)\b[^>]*id="reportChallenge"[\s\S]*?<\/\1>/)?.[0] || "";
+  const form = forms((await page(fx, REPORT)).html, "/my/report-challenge/save")[0];
+  await post(fx, "/my/report-challenge/save", { ...Object.fromEntries(form), title: "배달 줄이기", start_date: "2026-12-20", target_date: "2026-12-29" });
+  const read = async (path) => card((await page(fx, path)).html);
+  for (const [name, path] of [["소비 분석", INSIGHT], ["종합 리포트", REPORT], ["홈", HOME]]) {
+    const before = await read(path);
+    const stop = intercept((request) => (request.method === "GET" && request.url.pathname.endsWith("/accountbook_settings") && decodeURIComponent(request.url.search).includes("report_challenge:") ? failure(503, "simulated") : null));
+    let broken;
+    try { broken = await read(path); } finally { stop(); }
+    const after = await read(path);
+    check(() => assert(/배달 줄이기/.test(before) && before === after, show([strip(before).slice(0, 200), strip(after).slice(0, 200)])), `F-27 ${name}: 정해 둔 챌린지가 보이고, 다시 읽히면 그대로다`);
+    check(() => assert(!/무지출 데이|배달 줄이기|<form/.test(broken) && (name === "홈" ? !broken : /챌린지를 불러오지 못했어요/.test(broken)), show(strip(broken).slice(0, 300))), `F-27 ${name}: 읽지 못하면 기본 챌린지도 설정 폼도 보이지 않는다`);
+  }
 });
 finish();

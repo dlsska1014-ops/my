@@ -279,6 +279,7 @@ function moneyTokenSpans(text = "") {
 //    쓰는 말(낸·산·결제·수수료·세금 …)이 있거나 걷은 사람이 따로 적혀 있으면(‘총무가 회비 걷음’ — 내가 낸 돈일 수 있다) 바꾸지 않는다. ‘로또 당첨 기념 치킨’·‘경품 당첨 제세공과금’ 은 지출 그대로.
 //  · ‘환불 해줌·해줬어’(붙여 쓴 ‘환불해줌’ 도): 앞에 받는 사람(한테·에게·께)이나 손님·회원 같은 말이 있으면 내가 돌려준 돈(지출), 해 준 쪽(에서·께서·이·가)이나 가게 이름이 있으면 받은 돈(수입 —
 //    ‘쿠팡에서 환불 해줌’)이다. 그 밖(‘환불해줌’·‘민수 환불해줌’·‘신발 환불해줌’)은 내가 해 준 것인지 받은 것인지 몰라 묻는다(reason "refund"). 예전에는 붙여 쓰면 지출, 띄어 쓰면 수입이었다.
+//  · 물건을 꾸미는 ‘수입’(N41)과 받은 돈으로 쓴 말(N43)은 어느 쪽인지 몰라 묻는다(reason "mixed" — 웹 빠른 입력·저장도 카카오처럼 구분을 고르게 한다, Codex 재검토 P1-19).
 function transactionTypeFromText(text = "", rules = [], options = {}) {
   const raw = String(text || "").trim();
   // V22.9.185 N41·N43: ‘중고책 1만원 수입으로 기록해줘’ 도 구분을 밝힌 말이다(‘수입으로 바꿔줘’ 는 고치는 말이라 아니다). ‘수입 과일 9000’·‘수입 맥주 …’ 의 ‘수입’ 은 물건을 꾸미는 말이라 구분이 아니고,
@@ -293,7 +294,7 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
     return out;
   };
   if (saysIncome !== saysExpense) return result(saysIncome ? "income" : "expense");
-  if (goodsSaid && !saysIncome) return result("expense", true);
+  if (goodsSaid && !saysIncome) return result("expense", true, "mixed");
   // 사람 주어(이·가·께서 — 받침에 맞게 붙은 낱말). ‘내가·제가·우리가’ 와 ‘외가·처가·휴가’ 는 아니다.
   const giver = (word) => {
     if (/^(?:내|제|우리|저희|자기|본인|누)(?:이|가)$|^(?:외|본|처|친|시|양)가$|^(?:휴가|어린이)$/.test(word)) return false;
@@ -371,8 +372,9 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   if (/(?:적금|예금|저축|투자)\s*(?:입금|이체|납입|송금)/.test(raw)) return result("expense");
   const pocket = /용돈|세뱃돈/.test(raw); // 아래의 긴 식은 그 낱말이 있을 때만 본다(첫 해석이 느려지지 않게).
   const said = !pocket ? raw : raw.replace(/(용돈|세뱃돈)((?:을|를)?)\s*(?:\d[\d.,십백천만억]*|[일이삼사오육칠팔구십백천만억]*[십백천만억])(?:\s[\d일이삼사오육칠팔구]*[십백천][\d일이삼사오육칠팔구십백천]*)?\s?원?(?:을|를|씩|정도|쯤)?(?!\s*(?:이체|송금))(?:\s+|(?=줬|줌|준|주었|주셨|주심|드림|드렸|드린|드려|보냄|보냈|보내))/g, "$1$2 ");
-  // V22.9.185 N43: ‘월급 받고 치킨 20000’·‘용돈 받아서 …’·‘월급 들어온 김에 적금 50만원 넣고’ 는 받은 돈으로 쓴 말일 수 있다 — 뒤에 금액이 아닌 낱말이 오면 묻는다.
-  if (/받고|받아서|받은|들어온|들어와서|타서|탄/.test(raw) && /(?:^|\s)(?:월급|급여|주급|일당|용돈|세뱃돈|보너스|상여금?|수당|알바비)(?:을|를|이|가)?\s?(?:받고|받아서|받은\s?(?:김에|기념)|들어온\s?(?:김에|기념)|들어와서(?!\s*(?:기분|좋|행복|신나|신남|감사|다행))|타서|탄\s?김에)\s*(?:으로\s)?[가-힣A-Za-z]/.test(raw) && !/수수료|비용|이체|송금|갚|상환/.test(raw)) return result("income", true);
+  // V22.9.185 N43: ‘월급 받고 치킨 20000’·‘용돈 받아서 …’·‘월급 들어온 김에 적금 50만원 넣고’·‘월급 들어와서 적금 50만원 이체’ 는 받은 돈으로 쓴 말일 수 있다 — 뒤에 금액이 아닌 낱말이 오면
+  // 묻는다. 한글로 적은 금액(‘월급 받고 삼백만원’)은 낱말이 아니다.
+  if (/받고|받아서|받은|들어온|들어와서|타서|탄/.test(raw) && /(?:^|\s)(?:월급|급여|주급|일당|용돈|세뱃돈|보너스|상여금?|수당|알바비)(?:을|를|이|가)?\s?(?:받고|받아서|받은\s?(?:김에|기념)|들어온\s?(?:김에|기념)|들어와서(?!\s*(?:기분|좋|행복|신나|신남|감사|다행))|타서|탄\s?김에)\s*(?:으로\s)?(?!(?:\d+\s?)?[일이삼사오육칠팔구십백천만억]+\s?원?(?:\s|$))[가-힣A-Za-z]/.test(raw) && !/수수료/.test(raw)) return result("income", true, "mixed");
   const gaveMe = pocket && /(?:^|\s)([가-힣]{1,12}(?:이|가|께서))\s+(?:(?:또|오늘|어제|이번달|이번에|설|추석|명절|생일|새해)\s+)?(?:용돈|세뱃돈)\s*(?:을|를)?\s*(?:주셨|주심|줬|줌|준|주었|보냄|보냈|보내\s*(?:주셨|주심|줬|줌)|이체|송금|입금|부쳐\s*(?:줬|줌))/.exec(said);
   const receives = /(?:받음|받았|들어옴|들어온)|(?:돈|급여|월급|용돈|수당|정산금|대금)\s*(?:받은|받기)|받은\s*(?:돈|급여|월급|용돈|수당|정산금|대금)|(?:부모님|엄마|아빠|어머니|아버지|어머님|아버님|할머니|할아버지|이모|고모|삼촌|큰아빠|작은아빠|큰엄마|작은엄마|형|누나|언니|오빠|동생|친척|장모님|장인어른|시어머니|시아버지|남편|아내|와이프|신랑)\s*(?:이|가|께서)\s+(?:용돈|세뱃돈)\s*(?:을|를)?\s*(?:주셨|줬|줌|준|주었|보내\s*주셨|보내\s*줬|보내\s*줌)/.test(said) || (!!gaveMe && giver(gaveMe[1]));
   const gives = /(?:용돈|세뱃돈)\s*(?:을|를)?\s*(?:지급|송금|이체|줌|줬|준|주었|드림|드렸|드린|드려|보냄|보냈|보내\s*드)|(?:부모님|엄마|아빠|어머니|아버지|어머님|아버님|장모님|장인어른|장인|시어머니|시아버지|할머니|할아버지|조카|아이|애들|아들|딸|자녀|손주|손자|손녀|동생|남편|아내|와이프|배우자)(?:께|에게|한테)?(?!서)\s*(?:용돈|세뱃돈)/.test(said)
@@ -380,8 +382,9 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
     || (pocket && /(?:^|\s)(?:(?:조카|아이|애|아들|딸|자녀|손주|손자|손녀|동생|학생)들|애|막내|첫째|둘째|셋째|시댁|친정|처가|양가)(?:께|에게|한테|에)?\s*(?:용돈|세뱃돈)/.test(said));
   if (gives && !receives) return result("expense");
   if (receives) return result("income");
-  if (/걷[음었은]|탐|탔|당첨|받은|나[옴왔]/.test(raw) && !/지출|결제|구매|구입|샀|사서|썼|씀|쓴|냈|냄|낸|내고|납부|이체|송금|수수료|세금|공과금|비용|확인|나감|나갔|빠[져짐졌]/.test(raw)) {
-    const bare = raw.replace(/(^|\s)(?:\d[\d.,십백천만억]*|[일이삼사오육칠팔구십백천만억]*[십백천만억])(?:\s?원)?(?:을|를|씩|정도|쯤)?(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  const taken = !/걷[음었은]|탐|탔|당첨|받은|나[옴왔]/.test(raw) ? "" : raw.replace(/\s계좌\s?이체(?:로)?[\s~!.]*$/, ""); // 끝에 적은 ‘계좌이체’ 는 받은 방법이다(‘회비 5만원 걷음 계좌이체’)
+  if (taken && !/지출|결제|구매|구입|샀|사서|썼|씀|쓴|냈|냄|낸|내고|납부|이체|송금|수수료|세금|공과금|비용|확인|나감|나갔|빠[져짐졌]/.test(taken)) {
+    const bare = taken.replace(/(^|\s)(?:\d[\d.,십백천만억]*|[일이삼사오육칠팔구십백천만억]*[십백천만억])(?:\s?원)?(?:을|를|씩|정도|쯤)?(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     const took = /(?:^|\s)(?:[가-힣]{0,8}[비돈값](?:을|를|은|는)?\s?(?:다\s|모두\s|전부\s)?걷(?:음|었(?:어|다|음|네|지|어요|습니다)?|은\s?(?:거|것|건|돈|금액))|(?:정산|월세|[가-힣]{0,8}(?:비|값|돈|료|금|수당|급여|일당))(?:을|를|은|는)?\s?받은\s?(?:거|것|건|돈|금액)|[가-힣]{0,8}(?:보험금|지원금|장학금|보상금|환급금|퇴직금|위로금|장려금|실업급여)(?:이|가|은|는)?\s?(?:다\s)?나(?:옴|왔(?:어|다|음|네|지|어요|습니다)?)|(?:계|[가-힣]{0,4}(?:곗돈|계돈|보험금|실업급여|장학금|지원금|수당))(?:을|를)?\s?(?:탐|탔(?:어|다|음|네|지|어요|습니다)?)|[가-힣]{0,4}(?:로또|복권|스피또|토토|프로토)\d{0,4}(?:에|가|이)?\s?(?:[1-5]등\s?)?(?:에\s?)?당첨(?:됨|됐(?:어|다|음|네|지|어요|습니다)?|되었(?:어|다|음|어요|습니다))?)(?:\s?[ㅋㅎㅠㅜ~!.]{1,10})?(?:\s(?:오늘|어제|그제|그저께|방금|아까|현금|통장|계좌|토스|토뱅|카뱅|케뱅|[가-힣A-Za-z]{1,8}(?:페이|뱅크|은행|통장|계좌))(?:으로|로)?)?$/.exec(bare);
     const who = took ? /(?:^|\s)([가-힣]{1,12}(?:이|가|께서))\s/.exec(bare.slice(0, took.index + 1)) : null;
     if (took && !(who && giver(who[1]) && /걷/.test(took[0]))) return result("income");
@@ -908,13 +911,13 @@ function quickSmartInputController(config) {
   // V22.9.165 W5(F-27 = AGY A4-1): 구분을 직접 고르게 하는 까닭은 둘이다 — 결제·승인 취소("cancel")와, 수입으로 읽힌 대출 꼴 이자("loan", quickLoanInterestIncome — 카카오가 묻는 말).
   // 대출 꼴 이자를 지출로 바꿔 채우지 않고 고르게 하는 것은 카카오가 같은 말을 저장하지 않고 수입·지출을 묻기 때문이다(받는 쪽의 이자일 수도 있다). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
   // V22.9.167 W1·W2: 까닭 둘을 더한다 — ‘취소’ 로 끝나는 지출 글("cancel_end", cancelEndAskV229167 — 카카오가 결제·승인 취소와 같이 묻는 말)과 ‘환불’ 의 부정·대기 꼴
-  // ("refund", transactionTypeFromText 의 { detail: true } 결과 reason — 카카오가 구분을 묻는 말). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다.
+  // ("refund", transactionTypeFromText 의 { detail: true } 결과 reason — 카카오가 구분을 묻는 말). 홈 자산이 함께 싣지 않은 화면은 typeof 로 넘긴다. V22.9.185: 까닭 "mixed"(‘수입 과일 9000’·‘월급 받고 치킨 20000’)도 같다.
   // ‘환불’ 판정은 화면 미리 보기와 같은 글(readLine — 폭 접기·줄머리 표식 떼기·다듬기)로 본다: 임시저장 복원은 입력 칸의 원문을 넘기고, 서버(웹 거래 추가)도 접고 표식을 뗀 글을
   // 다듬어 본다 — 세 길이 같은 글을 본다(V22.9.165 W5 ⑰ 과 같은 까닭).
   const typeAsk = (text, type) => /(?:결제|승인)\s*취소/.test(text) && !/(?:^|\s)(?:수입|지출)(?=\s|$)/.test(text) ? "cancel"
     : typeof cancelEndAskV229167 === "function" && cancelEndAskV229167(text, type) ? "cancel_end"
-    : typeof transactionTypeFromText === "function" && (transactionTypeFromText(readLine(text), [], { detail: true }) || {}).reason === "refund" ? "refund"
-    : typeof quickLoanInterestIncome === "function" && quickLoanInterestIncome(text, type) ? "loan" : "";
+    : (typeof transactionTypeFromText === "function" && (transactionTypeFromText(readLine(text), [], { detail: true }) || {}).reason)
+    || (typeof quickLoanInterestIncome === "function" && quickLoanInterestIncome(text, type) ? "loan" : "");
   const readLine = typed => normalizeInputText(foldInputWidth(typed).replace(/^(?:\d{1,2}[.)]|[-•*])\s+/,""));
   // V22.9.166 W1: 지출로 읽힌 글이 수입 명사로 끝나는 기록 꼴(incomeNounEndV229166 — ‘알바 80000’·‘편의점 알바 80000’·‘국민연금 수령 600000’)이면 수입으로 고른다.
   // 서버 해석(parseTransaction — 카카오 기록)과 같은 함수에 같은 글(readLine 으로 다듬은 한 줄)과 입력 칸의 글 그대로(typed — 다듬기가 지우는 괄호·부호를 그 함수가 본다)를
@@ -940,7 +943,7 @@ function quickSmartInputController(config) {
     after.setAttribute("data-ab-quick-category", classificationPending ? "pending" : classificationFailed ? "failed" : "");
     if (foreignNeeded()) { after.textContent="외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요."; return; }
     if (splitNeeded()) { after.textContent="금액이 둘 이상이에요. 여기서는 한 번에 한 건만 저장돼요. 한 건씩 나눠 적어 주세요."; return; }
-    if (confirmType && !manual.type) { after.textContent=confirmType==="loan" ? "대출 이자는 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="refund" ? "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 수입·지출을 정하지 못했어요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="cancel_end" ? "취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : "결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요."; return; }
+    if (confirmType && !manual.type) { after.textContent=confirmType==="loan" ? "대출 이자는 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="mixed" ? "수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="refund" ? "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 수입·지출을 정하지 못했어요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : confirmType==="cancel_end" ? "취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요." : "결제·승인 취소 내역입니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요."; return; }
     if (invalidAmount || invalidDate) { after.textContent=invalidAmount ? "금액이 분명하지 않습니다. 유효한 금액을 직접 입력하거나 문장을 고쳐 주세요." : "날짜를 정확히 읽지 못했습니다. 날짜를 직접 선택하거나 문장을 고쳐 주세요."; return; }
     const value=cleanNumber();
     if (!value || !validAmount()) { after.textContent=after.getAttribute("data-has-budget")==="1" ? "금액을 넣으면 저장 뒤 남는 예산을 미리 보여드려요" : baseMessage; return; }

@@ -736,9 +736,17 @@ function kakaoEditSeqHeadV229185(body = "") {
   return body.match(/^수정\s*(\d{1,2})(?:\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를)?\s*|\s+|$)(.*)$/) || body.match(/^(\d{1,2})\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를|(?:은|는)(?=\s|$))?\s*(.*)$/);
 }
 // V22.9.185 N23: 번호로 고치는 말을 다른 번호의 ‘지금 수정 NN번 …’ 으로 옮긴 글(되묻기의 단추·예). 번호 뒤의 말은 받은 글 그대로 싣고, 40자를 넘으면 그 기록의 수정 창을 여는 말만 적는다.
+// 날짜를 바꾸는 말도 창을 여는 말만 적는다 — 그 기록이 다른 날로 가면 번호가 당겨져, 같은 단추를 한 번 더 누르면 다음 기록까지 옮겨졌다(Codex 재검토 P1-04). 창은 기록 하나를 쥐고 있어 두 번 눌러도 같다.
+const kakaoNumberEditRestV229185 = (text = "") => kakaoEditSeqHeadV229185(splitKakaoEditDatePrefixV4(stripKakaoNowNumberV229185(normalizeText(text))).body)?.[2]?.trim() || "";
+const KAKAO_DATE_EDIT_V229185 = /날짜|일자|날자|그끄저께|그끄제|그저께|그제|어저께|어제|어젯밤|엊저녁|전날|오늘|내일|모레|[월화수목금토일]요일|\d\s?월|\d\s?일|\d[./-]\d|[난번전]\s?(?:주|달)/;
+const KAKAO_OTHER_FIELD_EDIT_V229185 = /^(?:금액|가격|얼마|액수|돈|값|분류|카테고리|항목|결제|결재|수단|지불|내용|이름|품목|제목|메모|지출자|수입자|구분)/;
+function kakaoDateEditRestV229185(text = "") {
+  const said = kakaoNumberEditRestV229185(text);
+  return said.length <= 40 && KAKAO_DATE_EDIT_V229185.test(said) && !KAKAO_OTHER_FIELD_EDIT_V229185.test(said) ? said : "";
+}
 function kakaoNowEditCommandV229185(text = "", date = "", seq = 0) {
-  const said = kakaoEditSeqHeadV229185(splitKakaoEditDatePrefixV4(stripKakaoNowNumberV229185(normalizeText(text))).body)?.[2]?.trim() || "";
-  return `${kakaoEditDayPrefixV4(date)}지금 수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 ? ` ${said}` : ""}`;
+  const said = kakaoNumberEditRestV229185(text);
+  return `${kakaoEditDayPrefixV4(date)}지금 수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 && !kakaoDateEditRestV229185(text) ? ` ${said}` : ""}`;
 }
 
 function parseKakaoEditCommandV4(text = "") {
@@ -1137,12 +1145,12 @@ export {
   isKakaoSessionSeqReplyV4, isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers,
   kakaoCategoryButtonLikeV229163, kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162,
   kakaoCategoryStepButtonTextV229165, kakaoCategoryStepPickTextV229165,
-  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDayLabelV229179,
-  kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
-  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
-  kakaoEditRecordLineV4, kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditSessionKeyV4,
-  kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4, kakaoEditUndoItemsV4,
-  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDateEditRestV229185,
+  kakaoDayLabelV229179, kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4,
+  kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
+  kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditSeenStateV229181,
+  kakaoEditSeenV229181, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
+  kakaoEditUndoItemsV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
   kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoNowEditCommandV229185,
   kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
   kakaoRowOwnerSuffixV229135, kakaoRowShortV229185, kakaoSavedBulkRowLineV229148,

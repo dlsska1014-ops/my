@@ -522,12 +522,13 @@ function kakaoUndoWithoutHouseholdV229185(value = "", hid = "") {
 }
 
 // 되살리기 자료 한 줄에서 지운 가계부의 몫을 뺀다. 읽은 그 목록(mark — 쓰기마다 다르다)이 그대로일 때만 바꾸고, 그사이 그 사람이 다른 가계부의 기록을 지워 목록이 바뀌었으면 다시 읽어 뺀다
-// (V22.9.185 Codex ⑧: 읽은 값으로 덮어쓰면 방금 지운 기록의 되살리기 자료가 사라졌다). 남은 몫이 없으면 빈 값이다.
+// (V22.9.185 Codex ⑧: 읽은 값으로 덮어쓰면 방금 지운 기록의 되살리기 자료가 사라졌다). 남은 몫이 없으면 빈 값이다. 세 번 어긋나도 마지막에 읽은 값에 이 가계부 몫이 없으면 끝난 것이다(재검토 P2-08).
 async function dropHouseholdFromUndoV229185(env, row = {}, hid = "") {
   let value = row.value;
-  for (let tries = 0; tries < 3; tries += 1) {
+  for (let tries = 0; ; tries += 1) {
     const next = kakaoUndoWithoutHouseholdV229185(value, hid);
     if (next === null) return;
+    if (tries >= 3) throw new Error("kakao_undo_cleanup_busy");
     const mark = String(JSON.parse(value).mark || "");
     const params = new URLSearchParams({ key: `eq.${row.key}`, value: /^[0-9a-f-]{1,40}$/.test(mark) ? `like.{"mark":"${mark}",*` : `eq.${value}` });
     const changed = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: next }) });
@@ -535,7 +536,6 @@ async function dropHouseholdFromUndoV229185(env, row = {}, hid = "") {
     value = (await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(row.key)}&select=value`))?.[0]?.value;
     if (!value) return;
   }
-  throw new Error("kakao_undo_cleanup_busy");
 }
 
 // V22.9.154 재검토 #6·#8: 지운 가계부를 가리키는 줄의 정리(가계부 잠금 밖) — 삭제 직후(purgeHouseholdData)와 관리 화면 ‘남은 줄 정리’
@@ -585,7 +585,9 @@ async function sweepDeletedHouseholdRowsV229154(env, hid = "", pending = new Set
         body: JSON.stringify(selections),
       });
     }
-    for (const row of undoRows) await dropHouseholdFromUndoV229185(env, row, hid);
+    let failed = null; // 한 줄이 어긋나도 다른 사람의 줄은 마저 정리하고, 남은 것이 있으면 끝에 알린다.
+    for (const row of undoRows) await dropHouseholdFromUndoV229185(env, row, hid).catch((error) => { failed = error; });
+    if (failed) throw failed;
   } catch (err) {
     pending.add("kakao_selection");
     rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household selection cleanup pending" });

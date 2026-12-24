@@ -42,18 +42,19 @@ import {
   hasKakaoEditSessionHint, isKakaoDailyListCommand, isKakaoEditCancelCommand,
   isKakaoEditGuideCommand, isKakaoRowOwnedByRequesterV2254, isKakaoSessionSeqReplyV4,
   isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers, kakaoCategoryButtonLikeV229163,
-  kakaoCategoryStepPickTextV229165, kakaoDayLabelV229179, kakaoEditCommandHeadV229185,
-  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
-  kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditSeenStateV229181,
-  kakaoEditSeenV229181, kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162,
-  kakaoKeywordCandidateV229162, kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167,
-  kakaoNowEditCommandV229185, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
-  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoRowShortV229185,
-  kakaoShiftedByUndoV229185, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
-  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
-  parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4,
-  resolveKakaoEditDateV4, saveKakaoEditSessionV4, saveKakaoEditStepV229181,
-  splitKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoCategoryStepPickTextV229165, kakaoDateEditRestV229185, kakaoDayLabelV229179,
+  kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
+  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
+  kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditTargetRejectTextV4,
+  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoNowEditCommandV229185,
+  kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
+  kakaoRowOwnerSuffixV229135, kakaoRowShortV229185, kakaoShiftedByUndoV229185,
+  parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
+  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
+  parseKakaoSpenderChoiceValue, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4, twoDigitSeq,
+  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 } from "./edit-session-v4.js";
 import {
   KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS,
@@ -1032,12 +1033,13 @@ function kakaoDayListScopeV229185({ kakaoUserKey = "", payload = {} } = {}) {
   return room ? `room:${room}` : `user:${kakaoUserKey}`;
 }
 function kakaoShiftContextV229185(ctx = {}, { rows = [], date = "", seq = 0 } = {}) {
-  return { rows: safeArray(rows), householdId: ctx.household.id, userId: ctx.user?.id || "", date, seq, seenAt: kakaoDayListSeenAtV229185(kakaoDayListScopeV229185(ctx), ctx.household.id, date) };
+  const scope = kakaoDayListScopeV229185(ctx), mine = (row) => !!ctx.kakaoUserKey && String(row?.source_user_key || "").trim() === String(ctx.kakaoUserKey);
+  return { rows: safeArray(rows), householdId: ctx.household.id, mine, date, seq, seenAt: kakaoDayListSeenAtV229185(scope, ctx.household.id, date), askedAt: kakaoDayListSeenAtV229185(scope, ctx.household.id, `${date}#${seq}`) };
 }
 // 어느 기록인지 묻는 답(아무것도 바꾸지 않았다). 지금 번호의 기록과 지우기 전 그 번호였던 기록을 나란히 보인다. 지우기 단추는 번호와 금액을 함께 보내고(‘02번 9000원 삭제’ — 같은 단추를 다시
-// 눌러도 그 번호의 금액이 달라 다음 기록이 지워지지 않는다), 고치기 단추는 ‘지금 수정 NN번 …’ 을 보낸다(다시 묻지 않는다).
+// 눌러도 그 번호의 금액이 달라 다음 기록이 지워지지 않는다), 고치기 단추는 ‘지금 수정 NN번 …’ 을 보낸다(다시 묻지 않는다). 지우기 물음에 적은 번호는 물은 때를 기억해 두어, 답을 읽고 보낸 말을 다시 묻지 않는다.
 const KAKAO_NUMBER_UNREAD_TEXT_V229185 = "번호가 바뀌었는지 확인하지 못해 아무것도 바꾸지 않았어요. 잠시 후 다시 보내 주세요.";
-function kakaoShiftedNumberReplyV229185(env, raw = "", target = {}, shifted = {}, { erase = false } = {}) {
+function kakaoShiftedNumberReplyV229185(env, ctx, raw = "", target = {}, shifted = {}, { erase = false } = {}) {
   const no = twoDigitSeq(target.seq), day = kakaoEditDayPrefixV4(target.date);
   const commandFor = ({ row, seq }) => erase ? `${day}${twoDigitSeq(seq)}번 ${Math.round(Number(row.amount) || 0)}원 삭제` : kakaoNowEditCommandV229185(raw, target.date, seq);
   const picks = [...(shifted.current ? [{ row: shifted.current, seq: Number(target.seq) }] : []), ...shifted.was];
@@ -1046,10 +1048,14 @@ function kakaoShiftedNumberReplyV229185(env, raw = "", target = {}, shifted = {}
     : [`방금 기록을 지워 ${day}번호가 당겨졌어요. 어느 기록인지 몰라 아직 ${erase ? "지우지" : "고치지"} 않았어요.`,
       shifted.current ? `지금 ${no}번: ${kakaoRowShortV229185(shifted.current)}` : `지금은 ${no}번 기록이 없어요.`,
       ...shifted.was.map(({ row, seq }) => `지우기 전 ${no}번: ${kakaoRowShortV229185(row)} (지금 ${twoDigitSeq(seq)}번)`)];
-  const verb = erase ? "지우기" : "고치기";
+  if (erase) for (const pick of picks) rememberKakaoDayListSeenV229185(kakaoDayListScopeV229185(ctx), ctx.household.id, `${target.date}#${pick.seq}`, Date.now());
+  const verb = erase ? "지우기" : "고치기", opened = erase ? "" : kakaoDateEditRestV229185(raw), example = commandFor(shifted.was[0] || picks[0]);
+  const guide = shifted.repeated ? `이 기록도 지우려면 ‘${example}’처럼 보내 주세요. 같은 답이 또 오면 20초쯤 뒤에 보내 주세요.`
+    : opened ? `맞는 기록의 지금 번호로 ‘${example}’을 보낸 뒤, 이어서 ‘${opened}’처럼 보내 주세요.`
+    : `${erase ? "맞는 기록의 지금 번호와 금액으로" : "맞는 기록의 지금 번호로"} ‘${example}’처럼 보내 주세요.`;
   const labels = picks.map(({ row }) => `${String(row.memo || row.category || "기록").replace(/\s+/g, " ").trim().slice(0, 8)} ${verb}`);
   const clear = new Set(labels).size === labels.length;
-  return kakaoEditRowReplyV229148(env, "edit_target_changed", [...lines, `${erase ? "맞는 기록의 지금 번호와 금액으로" : "맞는 기록의 지금 번호로"} ‘${commandFor(shifted.was[0] || picks[0])}’처럼 보내 주세요.`].join("\n"),
+  return kakaoEditRowReplyV229148(env, "edit_target_changed", [...lines, guide].join("\n"),
     picks.map((pick, index) => [clear ? labels[index] : `지금 ${twoDigitSeq(pick.seq)}번 ${verb}`, commandFor(pick)]));
 }
 
@@ -1556,14 +1562,15 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const { row, rows, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, { ...deleteTarget, staleActionV229167: "delete" });
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     // V22.9.185 N23: 지우기 전 번호로 센 말이면 지우지 않고 묻는다. 그 번호가 지금 없으면(끝 번호가 당겨졌다) 복구 목록을 한 번 읽어 어느 기록이 됐는지 알린다.
-    const shift = deleteTarget.latest ? null : { ...kakaoShiftContextV229185(ctx, { rows, date: deleteTarget.date, seq }), ...(deleteTarget.amountV229185 ? { again: deleteTarget.amountV229185 } : {}) };
+    const priced = deleteTarget.amountV229185 !== undefined; // ‘02번 9000원 삭제’
+    const shift = deleteTarget.latest ? null : { ...kakaoShiftContextV229185(ctx, { rows, date: deleteTarget.date, seq }), again: deleteTarget.amountV229185 };
     if (!row && shift) {
       const shifted = kakaoShiftedByUndoV229185(await readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => []), shift);
-      if (shifted) return kakaoShiftedNumberReplyV229185(env, raw, deleteTarget, shifted, { erase: true });
+      if (shifted) return kakaoShiftedNumberReplyV229185(env, ctx, raw, deleteTarget, shifted, { erase: true });
     }
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(deleteTarget, dailyLimit, { dayCount }));
     // V22.9.185 Codex ④: 번호와 금액을 적은 삭제(번호 물음의 단추)는 지금 그 번호의 금액이 같을 때만 지운다 — 이미 지운 뒤 다시 눌러도 다음 기록은 그대로다.
-    if (deleteTarget.amountV229185 && Math.round(Number(row.amount)) !== deleteTarget.amountV229185) return kakaoEditRowReplyV229148(env, "edit_target_changed", `${twoDigitSeq(seq)}번은 ${numberWithCommas(deleteTarget.amountV229185)}원 기록이 아니라서 지우지 않았어요.\n지금 ${twoDigitSeq(seq)}번: ${kakaoRowShortV229185(row)}\n번호는 지울 때마다 당겨져요. ‘${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록’ 으로 지금 번호를 봐 주세요.`, [[`${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록`, `${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록`]]);
+    if (priced && Math.round(Number(row.amount)) !== deleteTarget.amountV229185) return kakaoEditRowReplyV229148(env, "edit_target_changed", `${twoDigitSeq(seq)}번은 ${numberWithCommas(deleteTarget.amountV229185)}원 기록이 아니라서 지우지 않았어요.\n지금 ${twoDigitSeq(seq)}번: ${kakaoRowShortV229185(row)}\n번호는 지울 때마다 당겨져요. ‘${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록’ 으로 지금 번호를 봐 주세요.`, [[`${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록`, `${kakaoEditDayPrefixV4(deleteTarget.date) || "오늘 "}기록`]]);
     if (windowRead && await windowRead === undefined) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
     const otherDay = windowRead ? kakaoOtherDayNumberReplyV229185(env, await windowRead, household.id, `삭제 ${twoDigitSeq(seq)}번`, { erase: true }) : null;
     if (otherDay) return otherDay;
@@ -1571,9 +1578,10 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const namesPromise = kakaoOwnerNamesPromiseV229135(env, household.id, [row], user.id);
     let deleted = null;
     try {
-      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: household.id, householdName: household.name, userId: user.id, role: ctx.role, shift }, row, seq);
+      // Codex 재검토 P1-05: 금액을 적은 삭제는 지우는 순간에도 읽은 값 그대로일 때만 지운다(수정 창의 삭제와 같은 조건부 삭제) — 그사이 고친 기록을 지우고 ‘복구’ 가 옛 금액으로 되돌렸다.
+      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: household.id, householdName: household.name, userId: user.id, role: ctx.role, shift, onlyUnchanged: priced }, row, seq);
     } catch (err) {
-      if (err?.kakaoDeleteShifted) return kakaoShiftedNumberReplyV229185(env, raw, deleteTarget, err.kakaoDeleteShifted, { erase: true });
+      if (err?.kakaoDeleteShifted) return kakaoShiftedNumberReplyV229185(env, ctx, raw, deleteTarget, err.kakaoDeleteShifted, { erase: true });
       const failed = kakaoEditDeleteFailedReplyV229148(err, row, seq); // 관제 결과는 갈래마다(V148:C-73)
       return kakaoEditRowReplyV229148(env, failed.nlu, failed.reply);
     }
@@ -1694,7 +1702,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (undoRead && await undoRead === undefined) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
     const shifted = undoRead ? kakaoShiftedByUndoV229185(await undoRead, kakaoShiftContextV229185(ctx, { rows, date: editTarget.date, seq })) : null;
-    if (shifted) return kakaoShiftedNumberReplyV229185(env, raw, editTarget, shifted);
+    if (shifted) return kakaoShiftedNumberReplyV229185(env, ctx, raw, editTarget, shifted);
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(editTarget, dailyLimit, { dayCount }));
     const bareNumber = kakaoBareNumberV229185(editTarget); // V22.9.185 N32
     // V22.9.93 Q-32: ‘방금 분류 이상해’ 는 그 칸을 다시 묻고, ‘아까 거 내용 뭐였지’ 는 기록을 보여 준다. 둘 다 값이 아니라 기록을 바꾸지 않는다.

@@ -567,9 +567,13 @@ function splitTransactionClauses(text) {
     const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds);
     for (let [k, piece] of pieces.entries()) {
       const own = hasDateHint(piece) && !sharedDate.has(at);
+      // V22.9.185 Codex 재검토 P1-06: 날짜로 시작한 한 줄 글에서 뒤 조각이 다른 날로 시작하면, 그 뒤의 날짜 없는 조각은 그날을 잇는다(‘어제 커피 4500 오늘 빵 3000 우유 2000’ 의 우유가 어제로
+      // 저장됐다). 줄마다 적은 목록과 ‘3일 전’ 처럼 사이를 세는 말은 예전 그대로다.
+      const later = datePrefix && own && sourceLines.length === 1 && (at || k) ? extractLeadingDateHint(piece) || headDateWithParticleV229185(piece) : "";
       // V22.9.81 U-24: 머리 날짜로 시작하는 조각(첫 조각)에는 다시 붙이지 않는다. 달 없는 ‘25일’은 조각 날짜 판정에 없어 두 번 붙으면 메모에 ‘25일’이 남는다.
       if (datePrefix && !hasDateHint(piece) && !`${piece} `.startsWith(`${datePrefix} `) && !(headed && at === 0 && k === 0)) piece = `${carryDate(datePrefix)} ${piece}`;
       if (piece.trim()) { clauses.push(piece.trim()); ownDate.push(own); }
+      if (later && !/[전후]$/.test(later)) datePrefix = later;
     }
   }
   if (dateJoined) clauses.dateJoined = true;

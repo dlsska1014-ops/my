@@ -134,7 +134,8 @@ function kakaoAskTargetTextV229185(found = {}, { label = "이번 달", today = "
   ].join("\n");
 }
 // 그 기간 기록을 읽고, 지출한 사람이 둘 이상이거나 나 아닌 사람이면 구성원 이름을 읽어 답 글을 만든다. 모두 내 지출이어도 물은 말이 든 기록이 하나도 없으면 이름일 수 있어 그때만 이름을 읽는다
-// (‘내 이름 하준’ 뒤의 ‘이번 달 하준 얼마 썼어’ 에 0원이라고 답했다 — Codex ⑱). ‘내가 얼마 썼어’ 인데 그 기간 지출이 모두 내 것이면 null(예전 요약이 더 자세하다). ‘이번 주’ 는 요약처럼 오늘까지만 센다.
+// (‘내 이름 하준’ 뒤의 ‘이번 달 하준 얼마 썼어’ 에 0원이라고 답했다 — Codex ⑱). 그 말이 든 기록이 있어도 이름이면 이름이 먼저다(‘하준 커피’ 로 적은 한 건만 답했다 — Codex 재검토 P2-07): 첫 낱말이 한글
+// 2~8자이고 분류 이름이 아닐 때만 읽어 본다. ‘내가 얼마 썼어’ 인데 그 기간 지출이 모두 내 것이면 null(예전 요약이 더 자세하다). ‘이번 주’ 는 요약처럼 오늘까지만 센다.
 async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, ask = {}, { categoryOf } = {}) {
   const { range } = ask, today = formatDate(nowKstDate());
   let rows;
@@ -149,7 +150,8 @@ async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, as
   const members = shared ? await fetchHouseholdMembers(env, household.id) : [];
   const labelsOf = (list) => householdPersonLabels(list, [], safeArray(list).map((member) => member?.user_id));
   let found = kakaoAskTargetCountV229185(rows, ask, { names: labelsOf(members), userId: user.id, categoryOf });
-  if (!shared && !ask.me && !found.count && safeArray(ask.words).length && safeArray(rows).length) {
+  const nameLike = !found.category && /^[가-힣]{2,8}$/.test(safeArray(ask.words)[0] || "");
+  if (!shared && !ask.me && (!found.count || nameLike) && safeArray(ask.words).length && safeArray(rows).length) {
     const named = kakaoAskTargetCountV229185(rows, ask, { names: labelsOf(await fetchHouseholdMembers(env, household.id)), userId: user.id, categoryOf });
     if (named.who) found = named;
   }

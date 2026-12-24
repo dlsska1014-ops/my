@@ -40,29 +40,36 @@
 // V22.9.185 N19·N21: 뜻이 하나뿐인 날짜 말을 읽는 꼴로 맞춘다. ‘담주·차주 금요일’(다음주를 못 알아들어 **지난** 금요일로 저장됐다)·‘요번주 월요일’·‘20일자’·‘20일저녁’·‘그젯밤’(오늘로 저장됐다)과, 읽기는
 // N39: ‘점심 11000요’·‘커피 4500이요’·‘택시 9000씀’ 처럼 ‘원’ 없이 끝말을 붙인 금액을 읽지 못해, 한 건이면 안내만 하고 여러 건이면 그 건을 말없이 빠뜨렸다(‘점심 12000, 커피 4500요’ 에서 커피가 사라졌다).
 // 띄어 쓴 ‘택시 9000 씀’ 과 ‘11000원요’ 는 예전부터 읽는 꼴이라, 앞에 낱말이 있고 1,000 이상이며 0 으로 끝나는 수에만 ‘원’ 을 끼운다. 키·사이즈·연도·번호(‘170입니다’·‘2026임’·‘1234요’)와 범위(‘8000이나 9000쯤’)는
-// 예전처럼 읽지 않는다. 이음말(이고·이랑·과)은 여기서 넓히지 않는다 — ‘정가 10000이고 할인가 7000원’ 이 두 건이 된다(카톡은 앞 금액이 메모에 남으면 나눈 문장으로 되묻는다, kakaoLostAmountV229185).
+// 예전처럼 읽지 않는다. 바로 앞이 번호·재는 말이면(‘차량번호 1230입니다’·‘걸음 12340임’) 금액이 아니다(Codex 재검토 P1-07·08 — 주차비 옆의 차량번호가 1,230원 기록이 됐다). 이음말(이고·이랑·과)은 여기서 넓히지 않는다 — ‘정가 10000이고 할인가 7000원’ 이 두 건이 된다(카톡은 앞 금액이 메모에 남으면 나눈 문장으로 되묻는다, kakaoLostAmountV229185).
 // 맞지만 메모에 글자가 남던 ‘12/20(일)’(메모 ‘일 치킨’)·‘일요일날’(메모 ‘날 치킨’)이다. ‘12/20저녁’ 은 달력에 없는 날짜라고 답했다. ‘담주’·‘차주’ 는 요일이 이어질 때만, ‘요번’ 은 요일·날이 이어질 때만 바꾼다(‘요번주 장보기’·‘차주 연락처’ 는 그대로).
+// N47(12-24 점검): 때가 붙은 날 말과 월·일 뒤의 ‘에’ 는 뒤에 낱말이 둘 이상이면 떼지 않아, ‘어젯밤에 라면 콜라 2000’·‘엊저녁에 삼겹살 소주 45000’ 은 말없이 오늘로 저장되고 ‘12월 20일에 라면 콜라 2000’ 은
+// 날짜를 못 읽었다고 거절했다(V165:F-13). 붙여 쓴 ‘어제저녁에’ 는 뒤에 오늘 말이 없으면 띄어 쓴 ‘어제 저녁에’ 와 같게 읽는다. 이음말(…고·…서·는데)·다른 날 말·안/못·횟수·그날이 아닌 일(‘12월 20일에 산 옷 환불’·‘25일에 줄 선물’)이 없는 낱말 넷까지와 금액 하나로 끝나는 절이면 뗀다(manyItems). ‘어저께’ 는 어제, ‘간밤·지난밤’ 은 어젯밤이다.
 function foldInputWidth(text = "", memo = false) {
   // 분해된 한글(NFD — 다른 앱에서 옮겨 온 글)은 먼저 모은다(‘커피 4500원’ 의 메모가 ‘커피 원’ 이 됐다). 띄어 쓴 ‘4500 KRW’ 는 원화다(메모에 KRW 가 남았다 — 붙여 쓴 ‘5000KRW’ 는 읽지 않는다, 이름일 수 있다).
   const wide = String(text || "").normalize("NFC").replace(/[０-９，．：／－＋％（）]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
     .replace(/(\d)\s+KRW(?![A-Za-z])/gi, "$1원").replace(/(^|\s)KRW\s+(\d[\d,]*)(?=\s|$)/gi, "$1$2원");
   const tail = "(?:이?요|이?에요|예요|입니다|임|씀|썼(?:어요?|음|다|습니다)|냄|냈(?:어요?|음|다|습니다)|나옴|나왔(?:어요?|음|다|습니다)|쯤|정도|가량)(?![가-힣A-Za-z0-9])";
   const worded = !/\d(?:이?[요에예]|입|임|씀|썼|냄|냈|나|쯤|정|가)/.test(wide) ? wide : wide
-    .replace(foldInputWidth.tail || (foldInputWidth.tail = new RegExp("([가-힣A-Za-z)]\\s?)([1-9]\\d{0,2}(?:,\\d{3})+|[1-9]\\d{2,5}0)(?=" + tail + ")", "g")), (all, lead, number, at, whole) => (/\d\s?[만천]?\s?원?\s?(?:이나|에서|부터|또는|~)\s?$/.test(whole.slice(Math.max(0, at - 12), at) + lead) ? all : lead + number + "원"));
-  const folded = !/\)|일자|\d일?[아점저새밤오]|요일\s?날|[담차]\s?주|요번|그젯밤/.test(worded) ? worded : worded
+    .replace(foldInputWidth.tail || (foldInputWidth.tail = new RegExp("([가-힣A-Za-z)]\\s?)([1-9]\\d{0,2}(?:,\\d{3})*,\\d{2}0|[1-9]\\d{2,5}0)(?=" + tail + ")", "g")), (all, lead, number, at, whole) => (/\d\s?[만천]?\s?원?\s?(?:이나|에서|부터|또는|~)\s?$|(?:번호|비번|코드|자리|번지|[학사군]번|차번|송장|버전|모델|걸음|걸음수|만보기|조회수?|점수|몸무게|체중|칼로리|무게|거리|수량|인원|팔로워|구독자|회원|포인트|마일리지|연도|연식)(?:은|는|이|가|도|만)?\s?$/.test(whole.slice(Math.max(0, at - 12), at) + lead) ? all : lead + number + "원"));
+  const folded = !/\)|일자|\d일?[아점저새밤오]|요일\s?날|[담차]\s?주|요번|그젯밤|어저께|간밤|지난\s?밤|[제께늘][아점저새밤오]/.test(worded) ? worded : worded
     .replace(/((?:\d{1,2}[./-]\d{1,2}|\d{1,2}\s?일)\.?)\s?\(\s?[월화수목금토일](?:요일)?\s?\)/g, "$1 ")
     .replace(/(^|[^\d가-힣])((?:\d{1,2}\s?월\s?|\d{1,2}[./-])?\d{1,2}\s?일)자(?:로)?(?=\s|$)/g, "$1$2")
     .replace(/(^|[^\d가-힣])((?:\d{1,2}\s?월\s?)?\d{1,2}일|\d{1,2}\/\d{1,2})(?=(?:아침|점심|저녁|새벽|오전|오후|밤)(?:\s|$))/g, "$1$2 ")
     .replace(/([월화수목금토일]요일)\s?날(?:에는|에|엔)?(?=\s|$)/g, "$1")
     .replace(/(^|[^가-힣])(?:담\s?주|차주)(?=\s?[월화수목금토일]요일)/g, "$1다음주")
     .replace(/(^|[^가-힣])요번(?=\s?주\s?[월화수목금토일]요일|\s?달\s?\d{1,2}\s?일)/g, "$1이번")
-    .replace(/(^|\s)그젯밤(?=\s|$)/g, "$1그제 밤");
+    .replace(/(^|\s)그젯밤(?=(?:에는|에|엔)?(?:\s|$))/g, "$1그제 밤")
+    .replace(/(^|[^가-힣])어저께/g, "$1어제")
+    .replace(/(^|\s)(?:간밤|지난\s?밤)(?=(?:에는|에|엔)?(?:\s|$))/g, "$1어젯밤")
+    .replace(/(^|[^가-힣])(엊?그제|그끄제|그저께|어제|오늘)(?=(?:아침|점심|저녁|새벽|밤|오전|오후)(?:에는?|엔|은)(?:\s|$))(?![^\n]{0,80}(?:오늘|금일|지금|방금))/g, "$1$2 ");
   if (!/[일늘제께녁밤날레]|[전후][에엔]|\d[./-]\d|\d\.\s+\d/.test(folded)) return folded;
   const rules = foldInputWidth.rules || (foldInputWidth.rules = (() => {
     const parts = "(?:아침|점심|저녁|밤|새벽|오전|오후)";
     const days = "그끄저께|그끄제|엊그저께|엊그제|그저께|어젯밤|엊저녁|어제|오늘";
-    const particle = "(?:에는|에도|엔|에|은|는|도)(?=\\s|$)";
+    const particle = "(에는|에도|엔|에|은|는|도)(?=\\s|$)";
+    const otherDay = "(?:" + days + "|그제|전날|금일|지금|방금|내일|모레|[월화수목금토일]요일)(?:\\s|$)", count = "(?:한|두|세|네)(?:번|잔|끼|개|병|명|장|판|캔|회|차|알|권|통|벌|대)씩?";
     return {
+      manyItems: new RegExp("^\\s*(?:(?!" + otherDay + "|[가-힣]*(?:[았었했샀냈줬썼갔왔봤탔셨쌌잤였렸겼찼났][가-힣]{0,2}|는데|은데|인데|니까|지만|[고며]|다가|느라|면서|으면|[아어해라워와져여러가나려]서)\\s|(?:무지출|공짜|무료|쉼|굶음|휴무|쉬는날|하나|안|못|또|대신|말고|환불|반품|취소|빌린|빌려[준간]|줄|살|갈|쓸|낼|탈|볼|먹을|받을|보낼|(?:안|못)[가-힣]*[음함심서]|" + count + ")\\s)(?:[가-힣A-Za-z]+|\\d{1,2}(?:잔|개|병|캔|명|마리|인분|판|그릇|장|권|봉지?|팩|줄|통|박스|세트|근|벌|켤레))\\s+){1,4}(?:\\d[\\d,]*[\\d십백천만억]*|[일이삼사오육칠팔구십백천만억]+)\\s*원?(?:\\s*(?:썼(?:어요?|음)|씀|결제(?:함|했어요?)?|냄|냈어요?))?(?:\\s+(?:현금|계좌이체|[가-힣A-Za-z]{0,6}(?:카드|페이)))?\\s*$"),
       thousandDots: /(^|[^\d.,]|[^\d.,],)([1-9]\d{0,2}(?:\.\d{3}){1,2})(?=(\s*[원₩￦])|[!?~.,;:)\]]*(?:\s|$)|[,;][가-힣A-Za-z])(?!\s*(?:달러|불|유로|엔|위안|리터|키로|퍼센트|프로|포인트|kg|km|ml|l|g|m|%)(?![가-힣a-z]))/gi,
       spacedDate: /(^|\n|[,;/]\s)([ \t]*(?:[-•*]\s+|\d{1,2}\)\s+|1?\d\.\s+)?)(20\d{2}\.\s*|2\d\.\s+)?(\d{1,2})\.\s+(\d{1,2})(?:\.(?!\d|\s+\d{1,2}(?:\s|$|\.\s))\s*|(?=\s)(?!\s+(?:인분|개|잔|병|캔|장|권|벌|대|명|마리|켤레|박스|상자|세트|봉지|번|킬로|키로|리터|그램|시간|그릇|판|팩|줄|포기|통|송이|근|컵|회|층|호|호선|차|인|부|달|주|살|세|kg|g|ml|l)(?:\s|$)))/g,
       moneyAfterDay: /^\s+(?:[억만천백십]+(?:\s|$|원)|원(?![가-힣]))/,
@@ -76,9 +83,9 @@ function foldInputWidth(text = "", memo = false) {
       clauseEnd: /\n|;|,(?!\d)/,
       dayItem: new RegExp("^\\s*(?!(?:" + days + "|그제|전날|금일|지금|방금|내일|모레|[월화수목금토일]요일)(?:\\s|$)|[가-힣]*(?:[았었했샀냈줬썼갔왔봤탔셨쌌잤였렸겼찼났][가-힣]?|는데|은데|인데|니까|아서|어서|해서|라서|지만)\\s|(?:무지출|공짜|무료|쉼|굶음|휴무|쉬는날|하나|(?:안|못)[가-힣]*[음함심서]|(?:한|두|세|네)(?:번|잔|끼|개|병|명|장|판|캔|회|차|알|권|통|벌|대)씩?)\\s)[가-힣A-Za-z]+\\s+(?:\\d[\\d,]*[\\d십백천만억]*|[일이삼사오육칠팔구십백천만억]+)\\s*원?\\s*$"),
       dayGlued: new RegExp("(^|\\s)(" + days + "|그제(?=" + parts + "))(" + parts + ")?(?!의|날(?!짜|씨)|서야|오늘|내일|에(?:\\s|$)|보다|보단|처럼|만큼|까지|까진|부터|부턴|같이|같은|(?:자|자로|회|야|가|이|를|을|로|(?:만|와|과|랑|이랑|하고)[은는도]?)(?:\\s|$))(?=[가-힣A-Za-z0-9])", "g"),
-      dateParticle: /(^|\s)(\d{1,2}월\s*\d{1,2}일)(?:날에|날|에는|에도|엔|에|은|는|도|쯤)(?=\s|$)/g,
-      loneDateParticle: /(^|\n|[,;]\s*)(\d{1,2}일|(?!(?:1\/[2-9]|2\/3|3\/4)(?:날|에|엔))\d{1,2}\/\d{1,2}|\d{2}\.\d{1,2}|\d\.\d{2})(?:날에|날|에는|에도|엔|에)(?=\s|$)/g,
-      agoParticle: /(^|\s)((?:(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후])(?:에는|에도|엔|에)(?=\s|$)/g,
+      dateParticle: /(^|\s)(\d{1,2}월\s*\d{1,2}일)(날에|날|에는|에도|엔|에|은|는|도|쯤)(?=\s|$)/g,
+      loneDateParticle: /(^|\n|[,;]\s*)(\d{1,2}일|(?!(?:1\/[2-9]|2\/3|3\/4)(?:날|에|엔))\d{1,2}\/\d{1,2}|\d{2}\.\d{1,2}|\d\.\d{2})(날에|날|에는|에도|엔|에)(?=\s|$)/g,
+      agoParticle: /(^|\s)((?:(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후])(에는|에도|엔|에)(?=\s|$)/g,
       stayDays: /(\d{1,2}|무)박\s+(\d{1,2})일(?=\s|$)(?!\s*[전후](?:\s|$))/g,
       decimalUnit: /(\d\.\d{1,2})\s+(리터|인치|인분|킬로|키로|그램|미터|센티|근|kg|ml|l|g)(?=\s|$)/gi,
       dayInstead: new RegExp("(^|\\s)(?:" + days + "|그제)\\s+말고\\s+(?=(?:" + days + "|그제)(?:\\s|$))", "g"),
@@ -98,11 +105,11 @@ function foldInputWidth(text = "", memo = false) {
     const tail = whole.slice(at + all.length, at + all.length + 40).split(rules.clauseEnd)[0];
     return !/\S/.test(tail) || rules.dayItem.test(tail);
   };
-  const plainDay = (all, lead, at, whole) => {
+  const plainDay = (all, lead, at, whole, many) => {
     const from = at + lead.length;
-    return !/\S/.test(whole.slice(Math.max(0, from - 24), from).split(rules.clauseEnd).pop()) && itemTail(all, at, whole);
+    return !/\S/.test(whole.slice(Math.max(0, from - 24), from).split(rules.clauseEnd).pop()) && (itemTail(all, at, whole) || (!!many && rules.manyItems.test(whole.slice(at + all.length, at + all.length + 60).split(rules.clauseEnd)[0])));
   };
-  const plainDate = (all, lead, date, at, whole) => (plainDay(all, lead, at, whole) ? lead + date : all);
+  const plainDate = (all, lead, date, josa, at, whole) => (plainDay(all, lead, at, whole, /[월\/]/.test(date) && /^(?:날에|에는?|엔)$/.test(josa)) ? lead + date : all);
   const joinDate = (all, lead, mark, year, month, day, at, whole) => {
     const moneyAfter = rules.moneyAfterDay.test(whole.slice(at + all.length));
     const first = year ? 0 : (/^[ \t]*(\d{1,2})\.\s+$/.exec(mark) || [])[1];
@@ -116,7 +123,7 @@ function foldInputWidth(text = "", memo = false) {
   const fullYear = (all, lead, mark, year, sep, month, day) => (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > 31 ? all : apart(lead) + mark + "20" + year + "." + month + "." + day);
   return (memo ? folded : folded.replace(rules.spacedDate, joinDate).replace(rules.spacedFullDate, (all, lead, year, month, day) => fullYear(all, lead, "", year.slice(-2), "", month, day)).replace(rules.shortYearWord, (all, lead, year) => apart(lead) + "20" + year + "년 ").replace(rules.shortYear, fullYear).replace(rules.thousandDots, joinDots))
     .replace(rules.dayInstead, "$1")
-    .replace(rules.dayParticle, (all, lead, day, part, at, whole) => (plainDay(all, lead, at, whole) ? lead + day + (part || "") : all))
+    .replace(rules.dayParticle, (all, lead, day, part, josa, at, whole) => (plainDay(all, lead, at, whole, (part || /밤$|저녁$/.test(day)) && /^(?:에는?|엔)$/.test(josa)) ? lead + day + (part || "") : all))
     .replace(rules.dayGlued, (all, lead, day, part, at, whole) => (plainDay(all, lead, at, whole) ? lead + day + (part || "") + " " : all))
     .replace(rules.dateParticle, plainDate)
     .replace(rules.loneDateParticle, plainDate)
@@ -399,7 +406,7 @@ function inputPaymentPatterns() {
   inputPaymentPatterns.cache = {
     end,
     named,
-    nameWords: "(?:" + [...banks.map((bank) => bank[0]), ...cardBrands, ...own].join("|") + ")\\s*(?:체크\\s*)?카드|쿠팡\\s?페이|쿠페이|구글\\s?페이|SSG\\s?페이|쓱페이|스마일페이|엘페이|L\\s?페이",
+    nameWords: "(?:(?:KB|NH|KEB|BC)\\s?)?(?:" + [...banks.map((bank) => bank[0]), ...cardBrands, ...own].join("|") + ")\\s*(?:체크\\s*)?카드|쿠팡\\s?페이|쿠페이|구글\\s?페이|SSG\\s?페이|쓱페이|스마일페이|엘페이|L\\s?페이|(?:온누리\\s?상품권|지역화폐|지역상품권)(?=\\s*$|로(?:\\s|$)|으로(?:\\s|$))",
     methods: [
       ...named,
       ...cardBrands.map((brand) => [new RegExp(brand + "\\s*카드", "i"), ["KB", "NH", "BC"].includes(brand.toUpperCase()) ? brand.toUpperCase() + "카드" : brand + "카드"]),

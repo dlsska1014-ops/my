@@ -383,7 +383,9 @@ function renderChallengeProgress(challenge = {}, { hydrate = false } = {}) {
   return `<div class="reportChallengePercent"><b>${rate}%</b><div class="reportChallengeTrack" role="progressbar" aria-label="${escapeHtml(progressLabel)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${rate}"><i style="width:${rate}%"></i></div><span>${safe.progress || 0}/${safe.targetDays || 0}일 달성</span></div>`;
 }
 
+// V22.9.185(V184:F-27): 정해 둔 챌린지를 읽지 못했으면(unread) 기본 챌린지를 내 것처럼 그리지 않는다 — 그 카드의 설정 폼을 저장하면 정해 둔 챌린지가 기본값으로 바뀔 수 있었다. 홈에는 그리지 않는다.
 function renderReportChallenge(challenge = {}, { householdId = "", canManage = false, home = false } = {}) {
+  if (challenge?.unread) return home ? "" : '<section class="card" id="reportChallenge" data-challenge-unread><b>챌린지를 불러오지 못했어요.</b><p class="dataNote" style="margin:6px 0 0">정해 둔 챌린지는 그대로 있어요. 잠시 뒤 새로고침해 주세요.</p></section>';
   const safe = challenge && typeof challenge === "object" ? challenge : buildReportChallenge([], currentMonthKst(), {});
   const qs = `month=${encodeURIComponent(safe.month || currentMonthKst())}&household_id=${encodeURIComponent(householdId)}`;
   // V22.9.85 T-10: 홈 배지의 불꽃은 빈 <i> 에 셸 CSS 가 Lucide flame 마스크로 그린다(icon-mask-css.js). 분석·리포트 화면은 보호 화면이라 이모지 그대로다.

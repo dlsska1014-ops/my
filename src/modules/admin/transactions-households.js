@@ -320,7 +320,9 @@ async function handleAdminAddTransaction(request, env) {
   }
   // V22.9.167 W2: ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — transactionTypeFromText 의 { detail: true } 결과 reason "refund", 카카오는 구분 되묻기)은
   // 구분을 손으로 고르지 않았으면 저장하지 않는다. 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 글에 수입을 미리 골라 보낸다.
-  if ((transactionTypeFromText(normalizeInputText(smartText), [], { detail: true }) || {}).reason === "refund" && form.get("quick_manual_type")!=="1") return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err:"refund_type_required"}),transactionAddRedirectExtras(form,{err:"refund_type_required"},"error")));
+  // V22.9.185: 까닭이 "mixed" 인 글(‘수입 과일 9000’·‘월급 받고 치킨 20000’ — 카카오는 구분 되묻기)도 같다.
+  const typeReason = form.get("quick_manual_type") === "1" ? "" : (transactionTypeFromText(normalizeInputText(smartText), [], { detail: true }) || {}).reason;
+  if (typeReason) { const err = typeReason === "refund" ? "refund_type_required" : "mixed_type_required"; return redirectResponse(returnLocation(form,transactionReturnFallback(month,householdId,{err}),transactionAddRedirectExtras(form,{err},"error"))); }
   // V22.9.165 W5(F-27 — AGY b-kakao-nlu 10번): 화면 빠른 입력과 같은 판정으로 서버도 막는다. 외화 금액(기호·코드·띄어 쓴 통화 낱말 — foreignCurrencyAmountIn 의 { words: true },
   // 카카오 기록 되묻기와 같은 판정)은 금액 칸을 손으로 채우지 않았으면, 수입으로 고른 대출 꼴 이자(quickLoanInterestIncome)는 구분을 손으로 고르지 않았으면 저장하지 않는다.
   // 예전 화면(배포 전에 열어 둔 1년 캐시 스크립트)은 이 판정을 몰라 ‘호텔 100 유로’ 를 100원으로, ‘마통 이자 30000원’ 을 수입으로 보냈다. 돌아간 화면은 새 스크립트가 같은 안내를 보인다.
