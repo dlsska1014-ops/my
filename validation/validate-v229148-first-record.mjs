@@ -133,6 +133,7 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
     ["수입", ["numberWithCommas(income)", 'incomeFocus ? ` · ${incomes.length}건` : ""', 'wholeThisMonth && aheadIncome ? ` (오늘 뒤 날짜 ${numberWithCommas(aheadIncome)}원 포함)` : ""']], // 숫자·건수
     ["지출", ["numberWithCommas(expense)", "expenses.length", 'expenseNotes.length ? ` (${expenseNotes.join(" · ")})` : ""', "numberWithCommas(week.expense)", "week.count"]], // 숫자·건수(V22.9.163 지난주 요약 카드의 지난주 합계·건수 포함), 오늘 뒤 날짜 금액·환불 차감(domain/refund-links.js refundDeductionNote — 숫자와 정해 둔 글)
     ["입력 금액", ["numberWithCommas(amount)", "numberWithCommas(tooLarge.amount)"]], ["한 사람 몫", ["numberWithCommas(perHead)", 'remainder ? ` (나머지 ${numberWithCommas(remainder)}원은 마지막 참여자 몫)` : ""']], // 숫자
+    ["바꾸기 전 금액", ["numberWithCommas(row.amount)"]], // 숫자(edit-flow-v4.js — 번호 없이 고친 답, V22.9.186)
     ["용도", ["kind"]], // 정해 둔 다섯 종류(household-budget-commands.js parseKakaoCreateKind·inferKakaoCreateKind)
     ["초대코드", ["household.invite_code", "code"]], // 만든 초대코드
     ["한 줄로도 돼요", ["person", "other"]], // ‘지출자’·‘수입자’, ‘지출’·‘수입’(edit-session-v4.js kakaoEditMenuTextV4)
@@ -1695,6 +1696,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
       // 이 판 또는 뒤 판: 단톡방 분류 단추의 첫 걸음 글(‘01번 모모 분류’)이 어긋나면(이미 다른 분류·낱말 다름·없는 번호) 되묻기 둘(edit_target_changed = clarify)이,
       // 맞으면 분류 단계를 여는 수정 창 답(openKakaoCategoryStepV229165 — 기록 줄 + 분류 이름 단추, 처리함) 하나가 더해졌다(validate-v229165-kakao-fixes).
       ["kakao/edit-flow-v4.js:handleKakaoEditCommandV4:row:edit_target_changed:-", 5], // 분류 단추 — 번호가 바뀜·이미 다른 분류·지운 분류(N8) + 첫 걸음 — 이미 다른 분류·번호가 바뀜
+      // V22.9.186: ‘방금 점심 8000 수정’ 이 바로 앞 기록과 맞지 않을 때(그 기록 줄)와 같은 이름이 여럿이거나 오늘 것이 아닐 때(그 기록 줄들) — 바꾸지 않고 번호로 고르게 한다(처리함).
+      ["kakao/edit-flow-v4.js:kakaoLatestNamedChoiceV229186:row:handled:?", 2],
       ["kakao/edit-flow-v4.js:openKakaoCategoryStepV229165:send:handled:-", 1], // 분류 단추 첫 걸음 — 그 기록의 분류 단계(수정 창)
       // 이 판 또는 뒤 판(V22.9.165 재검토 R2-K1): 분류 단계 단추가 번호는 같지만 다른 카드의 것이면 지금 고르는 기록 줄을 보여 주는 알림(바꾸지 않음, 처리함) 하나.
       ["kakao/edit-flow-v4.js:handleKakaoEditSessionMessageV4:row:handled:?", 1],

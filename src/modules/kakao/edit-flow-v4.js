@@ -1393,24 +1393,22 @@ function kakaoEditNamesRowV4(row = {}, word = "") {
 
 // V22.9.186 K4: ‘방금 점심 8000 수정’ 은 바로 앞 기록의 내용이 그 말과 똑같을 때만 고친다 — 들어 있기만 한 이름(‘커피’ 와 ‘커피머신’)도, 끝 글자를 떼야 같은 이름(‘파이’ 와 ‘파’)도 다른 기록일 수 있다.
 const kakaoSameNameV229186 = (row = {}, word = "") => !!compact(row?.memo || "") && compact(row.memo) === compact(word);
-// 고칠 수 없으면 답할 글과 단추, 고쳐도 되면 null. 이 명령은 대화에 남아 다른 날에도, 단톡방에서는 다른 사람도 누를 수 있다 — 바로 앞 기록이 오늘 것이고 그날 가계부(rows)와 내 최근 서른 건(recent)에
+// 고칠 수 없으면 보낼 답(기록 줄이 들어 있어 관제 결과를 함께 적는다), 고쳐도 되면 null. 이 명령은 대화에 남아 다른 날에도, 단톡방에서는 다른 사람도 누를 수 있다 — 바로 앞 기록이 오늘 것이고 그날 가계부(rows)와 내 최근 서른 건(recent)에
 // 같은 이름이 하나뿐일 때만 바로 고친다. 그 밖은 기록을 보이고 번호로 고르게 하며, 번호를 모르는 다른 날 기록이면 그날 목록을 보는 말을 준다. 이미 읽은 두 목록만 본다(DB 를 더 부르지 않는다).
-function kakaoLatestNamedChoiceV229186({ row, rows = [], recent = [], seq = 0 }, target = {}) {
+function kakaoLatestNamedChoiceV229186(env, { row, rows = [], recent = [], seq = 0 }, target = {}) {
   const word = target.namedWord, same = (item) => kakaoSameNameV229186(item, word), look = ["오늘기록", "오늘기록"];
   const command = (entry) => `${kakaoEditDayPrefixV4(entry.item.transaction_date)}수정 ${twoDigitSeq(entry.seq)}번 ${target.rest}`, usable = (entry) => entry.seq >= 1 && entry.seq <= 99, shownAs = (entry) => `${kakaoEditDayPrefixV4(entry.item.transaction_date)}${kakaoRowLabel(entry.item, entry.seq)}`;
   const listed = rows.flatMap((item, index) => (same(item) ? [{ item, seq: index + 1 }] : []));
   const others = recent.filter((item) => same(item) && !listed.some((entry) => String(entry.item.id) === String(item.id))).map((item) => ({ item, seq: 0 }));
   const count = listed.length + others.length, latest = same(row), ofToday = String(row.transaction_date || "") === formatDate(nowKstDate());
   if (latest && count === 1 && ofToday) return null;
-  if (!count) return { text: [shownAs({ item: row, seq }), `보낸 내용(‘${word}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, command({ item: row, seq }), "다른 기록이면 ‘오늘기록’ 으로 번호를 봐 주세요."].join("\n"), quickReplies: [look] };
+  if (!count) return kakaoEditRowReplyV229148(env, "handled", [shownAs({ item: row, seq }), `보낸 내용(‘${word}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, command({ item: row, seq }), "다른 기록이면 ‘오늘기록’ 으로 번호를 봐 주세요."].join("\n"), [look]);
   const shown = [...listed.slice(-3), ...others.slice(0, 2)], numbered = shown.filter(usable), first = numbered.find((entry) => String(entry.item.id) === String(row.id)) || numbered.at(-1);
   const listOf = (entries) => [...new Set(entries.map((entry) => `${kakaoEditDayPrefixV4(entry.item.transaction_date).trim() || "오늘"}기록`.replace("일기록", "일 기록")))], days = listOf(shown.filter((entry) => !usable(entry)));
   const why = count > 1 ? `‘${word}’ 기록이 ${count}건이라 고치지 않았어요. 고칠 기록의 번호로 보내 주세요.`
     : `${latest ? "오늘 날짜의 기록이" : "바로 앞에 적은 기록이"} 아니라서 고치지 않았어요. 이 기록이 맞다면 ${first ? "이렇게 보내" : `‘${days[0]}’ 으로 번호를 봐`} 주세요.`;
-  return {
-    text: [...shown.map(shownAs), why, ...(first ? [command(first)] : []), ...(count > 1 && days.length ? [`번호가 없는 기록은 ‘${days.join("’·‘")}’ 으로 번호를 봐 주세요.`] : [])].join("\n"),
-    quickReplies: [...numbered.map((entry) => [command(entry), command(entry)]), ...listOf(shown).filter((day) => day !== "오늘기록").map((day) => [day, day]), look],
-  };
+  return kakaoEditRowReplyV229148(env, "handled", [...shown.map(shownAs), why, ...(first ? [command(first)] : []), ...(count > 1 && days.length ? [`번호가 없는 기록은 ‘${days.join("’·‘")}’ 으로 번호를 봐 주세요.`] : [])].join("\n"),
+    [...numbered.map((entry) => [command(entry), command(entry)]), ...listOf(shown).filter((day) => day !== "오늘기록").map((day) => [day, day]), look]);
 }
 
 async function handleKakaoEditCommandV4(env, ctx) {
@@ -1738,8 +1736,8 @@ async function handleKakaoEditCommandV4(env, ctx) {
     }
     // V22.9.93 Q-62: 말한 내용이 그 번호의 기록이 아니면 고치지 않는다(‘3번 버스 1400원으로’ 가 3번 김밥 기록의 금액을 덮어썼다. 금액은 ‘복구’ 로 되돌릴 수 없다).
     if (editTarget.namedWord && editTarget.latest) {
-      const choice = kakaoLatestNamedChoiceV229186({ row, rows, recent, seq }, editTarget); // V22.9.186 K4: ‘방금 점심 8000 수정’
-      if (choice) return kakaoEditRowReplyV229148(env, "handled", choice.text, choice.quickReplies);
+      const choice = kakaoLatestNamedChoiceV229186(env, { row, rows, recent, seq }, editTarget); // V22.9.186 K4: ‘방금 점심 8000 수정’
+      if (choice) return choice;
     } else if (editTarget.namedWord && !kakaoEditNamesRowV4(row, editTarget.namedWord)) {
       const shown = twoDigitSeq(seq);
       return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${shown}번 ${editTarget.rest}`].join("\n"));
