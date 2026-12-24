@@ -215,7 +215,7 @@ const kakaoOtherDayV229185 = (rows = []) => rows.map((row) => (KAKAO_OTHER_DAY_V
 // 메모에 ‘,000이고’ 만 남는다 — 받은 글의 쉼표 금액이 어느 기록에도 없는지 본다(Codex 재검토 P1-18). { memo, amount, parts: [[이름, 금액] …] } 또는 null(이름을 모르면 parts 가 없다).
 // V22.9.186 K3: 앞이 하나 값이고 뒤가 그 배수의 합계면(‘1인 15000에 4명 60000’·‘입장료 15000에 2명 30000’·‘월 55000에 12개월 660000’) 잃은 금액이 아니다 — 이음말 뒤가 수와 세는 말뿐이고, 두 금액의 비가 그 수(앞에도 수가
 // 있으면 두 수의 비 — ‘붕어빵 3개 2000에 6개 4000’)와 같을 때만이다. 더하는 말(더하기·이랑·하고 …)로 이었으면 따로 낸 돈이다. K7: 숫자가 든 이름(‘비타500음료’·‘뉴발란스530운동화’)이거나 뒤가 세는 말이면(‘쌀10000그람’·‘주차1000시간당’·‘커피4500두잔’) 이름이다.
-const KAKAO_LOST_JOIN_V229185 = /^(.*[가-힣A-Za-z)])\s?(?<!\d만\s?)(\d{1,3}(?:,\d{3})+|\d{3,5}0|\d{1,4}만(?:\s?\d{1,4}천?)?|\d{1,2}천(?:\s?\d백)?)\s?원?((?:쯤|정도|가량)?(?:에다가?|에|및|더하기|플러스|이랑|하고|과|이고요?|이구요?|이며|이[었였]고)|(?:쯤|정도|가량)?(?:썼고|쓰고|냈고|내고|나왔고|나오고|먹었고|먹고|샀고|사고))\s+(?:(?:같이|함께)\s+)?(\S.*)$/; // V22.9.186: 어림말·‘이구요’·‘썼고’ 를 붙인 앞 금액도(‘통신비 55000이구요 커피 4500이요’)
+const KAKAO_LOST_JOIN_V229185 = /^(.*[가-힣A-Za-z)])\s?(?<!\d만\s?)(\d{1,3}(?:,\d{3})+|\d{3,5}0|\d{1,4}만(?:\s?\d{1,4}천?)?|\d{1,2}천(?:\s?\d백)?|(?<=\s)[일이삼사오육칠팔구십백천만]*[십백천만](?=\s?원(?:쯤|정도|가량)?이[고구]))\s?원?((?:쯤|정도|가량)?(?:에다가?|에|및|더하기|플러스|이랑|하고|과|이고요?|이구요?|이며|이[었였]고)|(?:쯤|정도|가량)?(?:썼고|쓰고|냈고|내고|나왔고|나오고|먹었고|먹고|샀고|사고))\s+(?:(?:같이|함께)\s+)?(\S.*)$/; // V22.9.186: 어림말·‘이구요’·‘썼고’ 를 붙인 앞 금액과 한글로 적은 앞 금액도(‘통신비 55000이구요 커피 4500이요’·‘점심 만원이구요 커피 4500이요’)
 const KAKAO_LOST_NOT_PAID_V229185 = /보증금|전세|원룸|투룸|오피스텔|번지|정가|원가|원래|정상가|판매가|할인|쿠폰|포인트|마일리지|적립|캐시백|상품권|기프티콘|시급|일당|주급|연봉|개당|인당|잔액|한도/;
 const KAKAO_LOST_GLUED_V229185 = /^(?:[가-힣]{1,10}(?:\d{1,3}(?:,\d{3})+|\d{2,5}0)(?!번|호(?!떡|두|텔)|개(?!껌)|명(?!란|태)|년|피스|장(?!보|어)|인분|권|층|도(?!시|넛)|포인트|점(?!심)|짜리|리터|그램|그람|미리|밀리|씨씨|암페어|알피엠|킬로|키로|미터|시간당|(?:한|두|세|네)\s?(?:잔|개|병|캔|판|줄|조각|장|마리|그릇|인분|팩|통|봉지?|박스|상자)|(?:정|매|입|포|캡슐|알|병|캔|봉|봉지|팩|통|곡|구|회|차|주년|일|시간?|분|초|평|석|세트|박스|상자|곽|갑|줄|근|필|벌|켤레|자루|송이|단|묶음|와트|볼트|칼로리|센티|인치|잔|마리|조각|페트|메가|기가|테라|루베|티켓|루멘|룩스|데니어|데시벨)(?:짜리|들이)?(?![가-힣])))+[가-힣]{1,10}$/;
 const KAKAO_GLUED_NAME_V229186 = /^(?:비타|뉴발란스?|나이키|에어맥스|조던|아디다스|리복|삼다수|아이시스|포카리(?:스웨트)?|파워에이드|게토레이|지포스|라이젠|보잉)$/;
@@ -242,7 +242,7 @@ function kakaoLostAmountV229185(rows = [], source = "") {
     const memo = String(row?.memo || "").trim(), last = Math.round(Number(row?.amount) || 0);
     const joined = KAKAO_LOST_JOIN_V229185.exec(memo);
     if (joined && !KAKAO_LOST_NOT_PAID_V229185.test(joined[1]) && !(/에$/.test(joined[3]) && /^(?:산(?=\s|거|것|건|걸|게|$)|샀|구[매입]한\s|팔(?:았|린|던|려던|려고|고)|파는\s)/.test(joined[4])) && paidAfter(joined[2], joined[3])) { // V22.9.186: ‘신발 60000에 산 거 수선 5000’ 은 예전에 산 값이다
-      const first = /[만천]/.test(joined[2]) ? parseAmountValue(joined[2]) : Number(joined[2].replace(/,/g, "")); // ‘영화 2만에 팝콘 7천’·‘월세 50만에 관리비 5만’
+      const first = /[십백천만]/.test(joined[2]) ? parseAmountValue(joined[2]) : Number(joined[2].replace(/,/g, "")); // ‘영화 2만에 팝콘 7천’·‘월세 50만에 관리비 5만’
       if (first && !kakaoCountedTotalV229186(joined[1], first, joined[4], last, joined[3])) return { memo: joined[1], amount: first, parts: [[joined[1], first], [joined[4], last]] };
     }
     if (!KAKAO_LOST_GLUED_V229185.test(memo)) continue;
@@ -253,7 +253,7 @@ function kakaoLostAmountV229185(rows = [], source = "") {
   // V22.9.186: ‘점심 9000쯤이랑 커피 4500쯤’ 은 ‘이랑’ 에서 나뉘면서 앞 도막이 통째로 버려져 메모에도 남지 않았다 — 한 건만 읽힌 한 줄의 앞 금액을 받은 글에서 본다.
   const dropped = rows.length === 1 && /(?:쯤|정도|가량)(?:이랑|하고|이고|에)\s/.test(folded) && !/\n/.test(folded.trim()) ? KAKAO_LOST_JOIN_V229185.exec(folded.trim()) : null;
   if (dropped && !KAKAO_LOST_NOT_PAID_V229185.test(dropped[1]) && findAmountTokenSpans(dropped[4]).length === 1) {
-    const amount = /[만천]/.test(dropped[2]) ? parseAmountValue(dropped[2]) : Number(dropped[2].replace(/,/g, "")), last = Math.round(Number(rows[0]?.amount) || 0), memo = String(rows[0]?.memo || "").trim();
+    const amount = /[십백천만]/.test(dropped[2]) ? parseAmountValue(dropped[2]) : Number(dropped[2].replace(/,/g, "")), last = Math.round(Number(rows[0]?.amount) || 0), memo = String(rows[0]?.memo || "").trim();
     if (amount && amount !== last && memo && !/\d/.test(memo) && !kakaoCountedTotalV229186(dropped[1], amount, memo, last, dropped[3])) return { memo: dropped[1], amount, parts: [[dropped[1], amount], [memo, last]] };
   }
   if (!rows.some((row) => /(?:^|[^\d]),\d{3}/.test(String(row?.memo || "")))) return null;
