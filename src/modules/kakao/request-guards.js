@@ -57,7 +57,8 @@ import {
 import {
   kakaoCommaAfterManV229185, kakaoDoubleCountV229185, kakaoEulReulV229185, kakaoFarDayV229185,
   kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoLostAmountV229185,
-  kakaoMoneyBackV229185, kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoOtherDayV229185,
+  kakaoMoneyBackV229185, kakaoNotYetV229185, kakaoNthWeekV229185, kakaoNumberReadV229185,
+  kakaoOtherDayV229185,
 } from "./plain-talk-v229185.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
@@ -3982,6 +3983,7 @@ function kakaoGuardNewV229185(text, rows, today) {
   const source = (row) => (typeof row?.raw_text === "string" ? row.raw_text : rows.length === 1 ? text : "");
   if (rows.some((row) => kakaoManCommaAmountV229182(source(row))) || kakaoCommaAfterManV229185(text, rows)) return kakaoCutAmountGuardV229181(text);
   if (!typed && rows.some((row) => row.type === "expense" && kakaoMoneyBackV229185(source(row)))) return { ...kakaoGuardTypeConflictReplyV229126(text, rows), kind: "money_back" };
+  if (!typed && rows.some((row) => kakaoNotYetV229185(source(row), String(row.transaction_date || "") > today))) return { kind: "not_yet", text: "쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.\n" + KAKAO_GUARD_NOT_RECORD_LINES_V229168, quickReplies: KAKAO_GUARD_BROWSE_V229168 };
   return null;
 }
 function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKstDate()), probe = null) {

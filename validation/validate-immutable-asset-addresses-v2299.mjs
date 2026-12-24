@@ -31,8 +31,8 @@ const PINNED = {
   // 금액 moneyTokenSpans)을 인라인으로 싣는 홈 셸·홈 스크립트와 공용 금액 판정을 싣는 예산 저장 띠 스크립트의 바이트가 바뀌어 세 주소를 v229185 로 올렸다. 옛 주소 셋(홈 셸·홈 스크립트 v229181 —
   // V22.9.181 부터, 예산 저장 띠 v229168 — V22.9.168 부터 앞 판까지)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙(v229167)과 월급날 보기 CSS 는
   // 바이트가 같아 그대로다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/mobile-home-shell-v229185.js": "c291615a85fdd0bfe5d387b4be9b78abc7f9d1720135423a6e1ef0d7b0be2504",
-  "/assets/mobile-home-v229185.js": "5a46ae525b095c922a4a6134216fe805ae33f56389031ef6fece3c91930fc0bb",
+  "/assets/mobile-home-shell-v229185.js": "b1e8fbacdb860b40625f3a4572249daa777e7e16c4affbbab3e291f3142d4044",
+  "/assets/mobile-home-v229185.js": "57ba2c3ba0fecb17a38e77a98cbb4c4c150f478dfa42c12b5f1f40e7d4197ad3",
   "/assets/accountbook-budget-preview-v229185.js": "5d39196c9ff3bc48d28cb3abada1fb2feee83c3ba2043e1a07216931b4189381",
   // V22.9.184: 소비 분석의 월급날 기준 보기 CSS(assets/payday-view-css-v229184.js — 전환 줄·정하기 칸·이동 줄·기간 요약)가 새로 생겼다. 다른 자산의 바이트는 그대로다.
   // 새 주소라 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
