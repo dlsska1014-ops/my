@@ -37,14 +37,39 @@
 // V22.9.93 Q-102 (독립 검토 6회차): 은·는 을 뗀 날 말이 뒤의 날 말을 이겨 ‘어제는 못 샀고 오늘 커피 4000’ 이 어제가 됐다. Q-103: ‘3일에 걸쳐’·‘3일에 나눠서’·‘1일에 세 끼’ 는 기간이다.
 // V22.9.93 Q-106·Q-114 (독립 검토 7·8회차): 조사를 떼고 붙은 말을 띄우자 운영이 오늘로 맞게 저장하던 말이 어제·내일이 됐다. 막는 말을 덧대도 다음 검토가 또 찾아서, 꼴이 정확할 때만 뗀다. 절 머리의 날 말 + 낱말 하나 + 금액 + 절 끝이거나(‘어제는 커피 4000’) 날 말만 있는 절이다(‘어제는’). 그 밖은 운영 그대로다(‘어제는 참았는데 치킨 2만원’·‘어제도 마셨는데 오늘 또 커피 4000’·‘커피 4000 어제도 마셨어’). 낱말 자리에 동사·활용형·횟수가 오면 뗀 말이 날이 아닐 수 있어 운영 그대로다(‘1/2에 샀어 3000’·‘어제는 쌌는데 5000’·‘어제는 무지출 5000’·‘3일에 한번 5000’). ‘1/2에’·‘2/3에’·‘3/4에’ 는 분수와 가릴 수 없어 떼지 않는다. Q-120: 환율·단가 뒤의 점 수는 자릿수로 읽지 않는다(‘환율 1.300’). ‘내일’·‘모레’ 는 어떤 조사도 떼지 않고 ‘만’ 은 떼지도 띄우지도 않는다(띄우면 ‘오늘만 특가 5000’ 의 ‘만’ 이 1만 원이 된다). 앞뒤는 일정한 길이만 봐서 긴 입력에서 처리 시간이 입력 길이의 제곱으로 늘지 않는다.
 // Q-104: 여행 기간은 ‘N박 N+1일’ 과 세 밤 이상의 ‘3박 3일’·‘3박 5일’, ‘무박 3일’ 까지다(‘다낭 3박 5일 패키지’ 가 5일이 됐다). ‘호텔 1박 3일 결제’ 의 3일은 날짜다.
+// V22.9.185 N19·N21: 뜻이 하나뿐인 날짜 말을 읽는 꼴로 맞춘다. ‘담주·차주 금요일’(다음주를 못 알아들어 **지난** 금요일로 저장됐다)·‘요번주 월요일’·‘20일자’·‘20일저녁’·‘그젯밤’(오늘로 저장됐다)과, 읽기는
+// N39: ‘점심 11000요’·‘커피 4500이요’·‘택시 9000씀’ 처럼 ‘원’ 없이 끝말을 붙인 금액을 읽지 못해, 한 건이면 안내만 하고 여러 건이면 그 건을 말없이 빠뜨렸다(‘점심 12000, 커피 4500요’ 에서 커피가 사라졌다).
+// 띄어 쓴 ‘택시 9000 씀’ 과 ‘11000원요’ 는 예전부터 읽는 꼴이라, 앞에 낱말이 있고 1,000 이상이며 0 으로 끝나는 수에만 ‘원’ 을 끼운다. 키·사이즈·연도·번호(‘170입니다’·‘2026임’·‘1234요’)와 범위(‘8000이나 9000쯤’)는
+// 예전처럼 읽지 않는다. 바로 앞이 번호·재는 말이면(‘차량번호 1230입니다’·‘걸음 12340임’) 금액이 아니다(Codex 재검토 P1-07·08 — 주차비 옆의 차량번호가 1,230원 기록이 됐다). 이음말(이고·이랑·과)은 여기서 넓히지 않는다 — ‘정가 10000이고 할인가 7000원’ 이 두 건이 된다(카톡은 앞 금액이 메모에 남으면 나눈 문장으로 되묻는다, kakaoLostAmountV229185).
+// 맞지만 메모에 글자가 남던 ‘12/20(일)’(메모 ‘일 치킨’)·‘일요일날’(메모 ‘날 치킨’)이다. ‘12/20저녁’ 은 달력에 없는 날짜라고 답했다. ‘담주’·‘차주’ 는 요일이 이어질 때만, ‘요번’ 은 요일·날이 이어질 때만 바꾼다(‘요번주 장보기’·‘차주 연락처’ 는 그대로).
+// N47(12-24 점검): 때가 붙은 날 말과 월·일 뒤의 ‘에’ 는 뒤에 낱말이 둘 이상이면 떼지 않아, ‘어젯밤에 라면 콜라 2000’·‘엊저녁에 삼겹살 소주 45000’ 은 말없이 오늘로 저장되고 ‘12월 20일에 라면 콜라 2000’ 은
+// 날짜를 못 읽었다고 거절했다(V165:F-13). 붙여 쓴 ‘어제저녁에’ 는 뒤에 오늘 말이 없으면 띄어 쓴 ‘어제 저녁에’ 와 같게 읽는다. 이음말(…고·…서·는데)·다른 날 말·안/못·횟수·그날이 아닌 일(‘12월 20일에 산 옷 환불’·‘25일에 줄 선물’)이 없는 낱말 넷까지와 금액 하나로 끝나는 절이면 뗀다(manyItems). ‘어저께’ 는 어제, ‘간밤·지난밤’ 은 어젯밤이다.
 function foldInputWidth(text = "", memo = false) {
-  const folded = String(text || "").replace(/[０-９，．：／－＋％（）]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  // 분해된 한글(NFD — 다른 앱에서 옮겨 온 글)은 먼저 모은다(‘커피 4500원’ 의 메모가 ‘커피 원’ 이 됐다). 띄어 쓴 ‘4500 KRW’ 는 원화다(메모에 KRW 가 남았다 — 붙여 쓴 ‘5000KRW’ 는 읽지 않는다, 이름일 수 있다).
+  const wide = String(text || "").normalize("NFC").replace(/[０-９，．：／－＋％（）]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/(\d)\s+KRW(?![A-Za-z])/gi, "$1원").replace(/(^|\s)KRW\s+(\d[\d,]*)(?=\s|$)/gi, "$1$2원");
+  const tail = "(?:이?요|이?에요|예요|입니다|임|씀|썼(?:어요?|음|다|습니다)|냄|냈(?:어요?|음|다|습니다)|나옴|나왔(?:어요?|음|다|습니다)|쯤|정도|가량)(?![가-힣A-Za-z0-9])";
+  const worded = !/\d(?:이?[요에예]|입|임|씀|썼|냄|냈|나|쯤|정|가)/.test(wide) ? wide : wide
+    .replace(foldInputWidth.tail || (foldInputWidth.tail = new RegExp("([가-힣A-Za-z)]\\s?)([1-9]\\d{0,2}(?:,\\d{3})*,\\d{2}0|[1-9]\\d{2,5}0)(?=" + tail + ")", "g")), (all, lead, number, at, whole) => (/\d\s?[만천]?\s?원?\s?(?:이나|에서|부터|또는|~)\s?$|(?:번호|비번|코드|자리|번지|[학사군]번|차번|송장|버전|모델|걸음|걸음수|만보기|조회수?|점수|몸무게|체중|칼로리|무게|거리|수량|인원|팔로워|구독자|회원|포인트|마일리지|연도|연식)(?:은|는|이|가|도|만)?\s?$/.test(whole.slice(Math.max(0, at - 12), at) + lead) ? all : lead + number + "원"));
+  const folded = !/\)|일자|\d일?[아점저새밤오]|요일\s?날|[담차]\s?주|요번|그젯밤|어저께|간밤|지난\s?밤|[제께늘][아점저새밤오]/.test(worded) ? worded : worded
+    .replace(/((?:\d{1,2}[./-]\d{1,2}|\d{1,2}\s?일)\.?)\s?\(\s?[월화수목금토일](?:요일)?\s?\)/g, "$1 ")
+    .replace(/(^|[^\d가-힣])((?:\d{1,2}\s?월\s?|\d{1,2}[./-])?\d{1,2}\s?일)자(?:로)?(?=\s|$)/g, "$1$2")
+    .replace(/(^|[^\d가-힣])((?:\d{1,2}\s?월\s?)?\d{1,2}일|\d{1,2}\/\d{1,2})(?=(?:아침|점심|저녁|새벽|오전|오후|밤)(?:\s|$))/g, "$1$2 ")
+    .replace(/([월화수목금토일]요일)\s?날(?:에는|에|엔)?(?=\s|$)/g, "$1")
+    .replace(/(^|[^가-힣])(?:담\s?주|차주)(?=\s?[월화수목금토일]요일)/g, "$1다음주")
+    .replace(/(^|[^가-힣])요번(?=\s?주\s?[월화수목금토일]요일|\s?달\s?\d{1,2}\s?일)/g, "$1이번")
+    .replace(/(^|\s)그젯밤(?=(?:에는|에|엔)?(?:\s|$))/g, "$1그제 밤")
+    .replace(/(^|[^가-힣])어저께/g, "$1어제")
+    .replace(/(^|\s)(?:간밤|지난\s?밤)(?=(?:에는|에|엔)?(?:\s|$))/g, "$1어젯밤")
+    .replace(/(^|[^가-힣])(엊?그제|그끄제|그저께|어제|오늘)(?=(?:아침|점심|저녁|새벽|밤|오전|오후)(?:에는?|엔|은)(?:\s|$))(?![^\n]{0,80}(?:오늘|금일|지금|방금))/g, "$1$2 ");
   if (!/[일늘제께녁밤날레]|[전후][에엔]|\d[./-]\d|\d\.\s+\d/.test(folded)) return folded;
   const rules = foldInputWidth.rules || (foldInputWidth.rules = (() => {
     const parts = "(?:아침|점심|저녁|밤|새벽|오전|오후)";
     const days = "그끄저께|그끄제|엊그저께|엊그제|그저께|어젯밤|엊저녁|어제|오늘";
-    const particle = "(?:에는|에도|엔|에|은|는|도)(?=\\s|$)";
+    const particle = "(에는|에도|엔|에|은|는|도)(?=\\s|$)";
+    const otherDay = "(?:" + days + "|그제|전날|금일|지금|방금|내일|모레|[월화수목금토일]요일)(?:\\s|$)", count = "(?:한|두|세|네)(?:번|잔|끼|개|병|명|장|판|캔|회|차|알|권|통|벌|대)씩?";
     return {
+      manyItems: new RegExp("^\\s*(?:(?!" + otherDay + "|[가-힣]*(?:[았었했샀냈줬썼갔왔봤탔셨쌌잤였렸겼찼났][가-힣]{0,2}|는데|은데|인데|니까|지만|[고며]|다가|느라|면서|으면|[아어해라워와져여러가나려]서)\\s|(?:무지출|공짜|무료|쉼|굶음|휴무|쉬는날|하나|안|못|또|대신|말고|환불|반품|취소|빌린|빌려[준간]|줄|살|갈|쓸|낼|탈|볼|먹을|받을|보낼|(?:안|못)[가-힣]*[음함심서]|" + count + ")\\s)(?:[가-힣A-Za-z]+|\\d{1,2}(?:잔|개|병|캔|명|마리|인분|판|그릇|장|권|봉지?|팩|줄|통|박스|세트|근|벌|켤레))\\s+){1,4}(?:\\d[\\d,]*[\\d십백천만억]*|[일이삼사오육칠팔구십백천만억]+)\\s*원?(?:\\s*(?:썼(?:어요?|음)|씀|결제(?:함|했어요?)?|냄|냈어요?))?(?:\\s+(?:현금|계좌이체|[가-힣A-Za-z]{0,6}(?:카드|페이)))?\\s*$"),
       thousandDots: /(^|[^\d.,]|[^\d.,],)([1-9]\d{0,2}(?:\.\d{3}){1,2})(?=(\s*[원₩￦])|[!?~.,;:)\]]*(?:\s|$)|[,;][가-힣A-Za-z])(?!\s*(?:달러|불|유로|엔|위안|리터|키로|퍼센트|프로|포인트|kg|km|ml|l|g|m|%)(?![가-힣a-z]))/gi,
       spacedDate: /(^|\n|[,;/]\s)([ \t]*(?:[-•*]\s+|\d{1,2}\)\s+|1?\d\.\s+)?)(20\d{2}\.\s*|2\d\.\s+)?(\d{1,2})\.\s+(\d{1,2})(?:\.(?!\d|\s+\d{1,2}(?:\s|$|\.\s))\s*|(?=\s)(?!\s+(?:인분|개|잔|병|캔|장|권|벌|대|명|마리|켤레|박스|상자|세트|봉지|번|킬로|키로|리터|그램|시간|그릇|판|팩|줄|포기|통|송이|근|컵|회|층|호|호선|차|인|부|달|주|살|세|kg|g|ml|l)(?:\s|$)))/g,
       moneyAfterDay: /^\s+(?:[억만천백십]+(?:\s|$|원)|원(?![가-힣]))/,
@@ -58,9 +83,9 @@ function foldInputWidth(text = "", memo = false) {
       clauseEnd: /\n|;|,(?!\d)/,
       dayItem: new RegExp("^\\s*(?!(?:" + days + "|그제|전날|금일|지금|방금|내일|모레|[월화수목금토일]요일)(?:\\s|$)|[가-힣]*(?:[았었했샀냈줬썼갔왔봤탔셨쌌잤였렸겼찼났][가-힣]?|는데|은데|인데|니까|아서|어서|해서|라서|지만)\\s|(?:무지출|공짜|무료|쉼|굶음|휴무|쉬는날|하나|(?:안|못)[가-힣]*[음함심서]|(?:한|두|세|네)(?:번|잔|끼|개|병|명|장|판|캔|회|차|알|권|통|벌|대)씩?)\\s)[가-힣A-Za-z]+\\s+(?:\\d[\\d,]*[\\d십백천만억]*|[일이삼사오육칠팔구십백천만억]+)\\s*원?\\s*$"),
       dayGlued: new RegExp("(^|\\s)(" + days + "|그제(?=" + parts + "))(" + parts + ")?(?!의|날(?!짜|씨)|서야|오늘|내일|에(?:\\s|$)|보다|보단|처럼|만큼|까지|까진|부터|부턴|같이|같은|(?:자|자로|회|야|가|이|를|을|로|(?:만|와|과|랑|이랑|하고)[은는도]?)(?:\\s|$))(?=[가-힣A-Za-z0-9])", "g"),
-      dateParticle: /(^|\s)(\d{1,2}월\s*\d{1,2}일)(?:날에|날|에는|에도|엔|에|은|는|도|쯤)(?=\s|$)/g,
-      loneDateParticle: /(^|\n|[,;]\s*)(\d{1,2}일|(?!(?:1\/[2-9]|2\/3|3\/4)(?:날|에|엔))\d{1,2}\/\d{1,2}|\d{2}\.\d{1,2}|\d\.\d{2})(?:날에|날|에는|에도|엔|에)(?=\s|$)/g,
-      agoParticle: /(^|\s)((?:(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후])(?:에는|에도|엔|에)(?=\s|$)/g,
+      dateParticle: /(^|\s)(\d{1,2}월\s*\d{1,2}일)(날에|날|에는|에도|엔|에|은|는|도|쯤)(?=\s|$)/g,
+      loneDateParticle: /(^|\n|[,;]\s*)(\d{1,2}일|(?!(?:1\/[2-9]|2\/3|3\/4)(?:날|에|엔))\d{1,2}\/\d{1,2}|\d{2}\.\d{1,2}|\d\.\d{2})(날에|날|에는|에도|엔|에)(?=\s|$)/g,
+      agoParticle: /(^|\s)((?:(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*[전후])(에는|에도|엔|에)(?=\s|$)/g,
       stayDays: /(\d{1,2}|무)박\s+(\d{1,2})일(?=\s|$)(?!\s*[전후](?:\s|$))/g,
       decimalUnit: /(\d\.\d{1,2})\s+(리터|인치|인분|킬로|키로|그램|미터|센티|근|kg|ml|l|g)(?=\s|$)/gi,
       dayInstead: new RegExp("(^|\\s)(?:" + days + "|그제)\\s+말고\\s+(?=(?:" + days + "|그제)(?:\\s|$))", "g"),
@@ -80,11 +105,11 @@ function foldInputWidth(text = "", memo = false) {
     const tail = whole.slice(at + all.length, at + all.length + 40).split(rules.clauseEnd)[0];
     return !/\S/.test(tail) || rules.dayItem.test(tail);
   };
-  const plainDay = (all, lead, at, whole) => {
+  const plainDay = (all, lead, at, whole, many) => {
     const from = at + lead.length;
-    return !/\S/.test(whole.slice(Math.max(0, from - 24), from).split(rules.clauseEnd).pop()) && itemTail(all, at, whole);
+    return !/\S/.test(whole.slice(Math.max(0, from - 24), from).split(rules.clauseEnd).pop()) && (itemTail(all, at, whole) || (!!many && rules.manyItems.test(whole.slice(at + all.length, at + all.length + 60).split(rules.clauseEnd)[0])));
   };
-  const plainDate = (all, lead, date, at, whole) => (plainDay(all, lead, at, whole) ? lead + date : all);
+  const plainDate = (all, lead, date, josa, at, whole) => (plainDay(all, lead, at, whole, /[월\/]/.test(date) && /^(?:날에|에는?|엔)$/.test(josa)) ? lead + date : all);
   const joinDate = (all, lead, mark, year, month, day, at, whole) => {
     const moneyAfter = rules.moneyAfterDay.test(whole.slice(at + all.length));
     const first = year ? 0 : (/^[ \t]*(\d{1,2})\.\s+$/.exec(mark) || [])[1];
@@ -98,7 +123,7 @@ function foldInputWidth(text = "", memo = false) {
   const fullYear = (all, lead, mark, year, sep, month, day) => (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > 31 ? all : apart(lead) + mark + "20" + year + "." + month + "." + day);
   return (memo ? folded : folded.replace(rules.spacedDate, joinDate).replace(rules.spacedFullDate, (all, lead, year, month, day) => fullYear(all, lead, "", year.slice(-2), "", month, day)).replace(rules.shortYearWord, (all, lead, year) => apart(lead) + "20" + year + "년 ").replace(rules.shortYear, fullYear).replace(rules.thousandDots, joinDots))
     .replace(rules.dayInstead, "$1")
-    .replace(rules.dayParticle, (all, lead, day, part, at, whole) => (plainDay(all, lead, at, whole) ? lead + day + (part || "") : all))
+    .replace(rules.dayParticle, (all, lead, day, part, josa, at, whole) => (plainDay(all, lead, at, whole, (part || /밤$|저녁$/.test(day)) && /^(?:에는?|엔)$/.test(josa)) ? lead + day + (part || "") : all))
     .replace(rules.dayGlued, (all, lead, day, part, at, whole) => (plainDay(all, lead, at, whole) ? lead + day + (part || "") + " " : all))
     .replace(rules.dateParticle, plainDate)
     .replace(rules.loneDateParticle, plainDate)
@@ -133,7 +158,7 @@ function foldInputWidth(text = "", memo = false) {
 // V22.9.93 Q-81: 끝맺음도 ‘원’ 처럼 금액의 끝이다(‘택시 삼만 오천쯤’ 이 두 건으로 갈렸다).
 function joinSpacedKoreanAmount(text = "") {
   if (!joinSpacedKoreanAmount.pattern) {
-    const end = "(?:\\s*원|\\s*$|\\s*(?:이요|요|이에요|예요|입니다|임|정도|쯤|가량|에)\\s*$|\\s+(?:" + inputPaymentPatterns().methods.map((method) => method[0].source).join("|") + "))";
+    const end = "(?:\\s*원|\\s*$|\\s*(?:이요|요|이에요|예요|입니다|임|정도|쯤|가량|에)\\s*$|\\s+(?:" + inputPaymentPatterns().methods.filter((method) => !inputPaymentPatterns().named.includes(method)).map((method) => method[0].source).join("|") + "|" + inputPaymentPatterns().nameWords + "))";
     const after = "(?=" + end + ")";
     const chain = "(?=" + end + "|\\s+(?:[일이삼사오육칠팔구]|\\d{1,3})?[천백십][일이삼사오육칠팔구십백]*" + end + ")";
     joinSpacedKoreanAmount.smallHead = new RegExp("(^|\\s)(십|[일이삼사오육칠팔구십백천]+[십백천])\\s+([일이삼사오육칠팔구십백천]+|\\d{1,4})([만억])" + chain, "gi");
@@ -243,8 +268,9 @@ function normalizeInputText(text) {
 // 카카오 기록 되묻기와 웹이 함께 쓰는 합집합 하나다(이고·이다·이네·라고 … — 카카오도 이 함수를 부르므로 목록이 한 곳에만 있다). 한 글자 한글 수 다음 빈칸 뒤의 ‘동’
 // (‘쌀국수 오만 동’)도 금액 자리다(single — 붙여 쓴 ‘백동 수저’·‘101 동이었어’ 는 그대로). R2-W3 ‘파운드’ 를 무게로 보는 원화 금액에서 통화 바로 앞의 그 수는 뺀다
 // (weight — ‘호텔 천 파운드’ 는 되묻기, ‘삼겹살 2파운드 3만원’ 은 저장).
+// V22.9.185(N13): 여행에서 흔한 기호 ₫·฿·₱·₹ 과 수 바로 뒤의 한자 円·元 도 외화다 — ‘라멘 1200円’ 이 1,200원으로 저장됐다.
 function foreignCurrencyAmountIn(text, options) {
-  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡]) ?\d|\d ?(?:US\$|[$€£¥￥￡])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP)(?![A-Za-z])/i);
+  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡₫฿₱₹]) ?\d|\d ?(?:US\$|[$€£¥￥￡₫฿₱₹円元])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP)(?![A-Za-z])/i);
   const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, " ");
   if (rule.test(folded)) return true;
   if (!options || options.words !== true) return false;
@@ -253,7 +279,7 @@ function foreignCurrencyAmountIn(text, options) {
     counter: /^(?:%|퍼센트|프로|퍼|개월|명당|인분|인당|인(?![가-힣])|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)|^\s(?:%|퍼센트|프로|개월|인분|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|(?:개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)(?:이서|이|에|씩|째|짜리|당|도|만|은|는|을|를|간|전|후|치)?(?![가-힣]))/,
     after: new RegExp(/^\s?(?:달러|유로|위안|엔화|파운드|바트|엔)(?:$|[^가-힣]|짜리|어치|씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|썼|씀|결제|사용|나왔|나옴|냈|냄|SAID)/.source.replace("SAID", said)),
     before: /(?:^|[^가-힣])(?:달러|유로|위안|엔화|파운드|바트)\s?(?=[\d일이삼사오육칠팔구십백천만억])/g,
-    sign: /[$€£¥￥￡]\s?\d|\d\s?[$€£¥￥￡]/,
+    sign: /[$€£¥￥￡₫฿₱₹]\s?\d|\d\s?[$€£¥￥￡₫฿₱₹円元]/,
     short: /^\s?(불|동|페소|링깃|루피아|루피)(?:$|[^가-힣]|(?:짜리|어치)(?:야|요|임|이야|에요|예요|이에요|였어요?|였음|였다|였네|였는데|인데|라서|라|를|로|가|는|도|만)?(?![가-힣])|(?:씩|정도|쯤|가량|이|가|은|는|을|를|에|으로|로|도|만|요|임|이야|이에요|이요)(?![가-힣])|썼|씀|결제|사용|나왔|나옴|냈|냄)/,
     saidShort: new RegExp(/^\s?(불|동|페소|링깃|루피아|루피)(?:SAID)/.source.replace("SAID", said)),
     single: /^\s?(?:달러|유로|위안|엔화|파운드|바트|엔|불|페소|링깃|루피)|^\s동/,
@@ -345,6 +371,10 @@ function foreignCurrencyAmountIn(text, options) {
 // 사이에 금액·날짜 말이 끼면 한 덩어리로 보지 않는다(예전 그대로). methods 의 찾는 순서와 낱말은 예전 결제수단 판정 그대로다
 // (앞: 어디에 있든 읽는 온전한 이름, 뒤: 낱말 끝에서만 읽는 짧은 말). protect 는 메모에서 지우지 않을 낱말을 가리는 정규식이다 —
 // 결제수단 판정(methods)이 읽지 않은 바로 그 낱말이며, 메모 다듬기가 금액 같은 것을 지우기 전에 한 번 가린다.
+// V22.9.185(N10): 적은 카드 이름이 저장 때 사라졌다 — ‘씨티카드’·‘카카오뱅크 카드’ 는 그냥 ‘카드’, ‘신한 체크카드’ 는 ‘체크카드’ 와 메모 ‘신한’, ‘법인카드’ 는 ‘카드’ 와 메모 ‘법인’ 이 됐다.
+// named 는 그 이름을 적은 그대로 읽는 목록이다: 카드사·은행 이름 + 체크카드, 은행 이름 + 카드, 붙여 쓴 내 카드 이름(법인·엄마·생활비 …), 온전한 간편결제 이름, 끝이나 ‘로’ 앞의 지역화폐·온누리상품권.
+// 자리 이름이기도 한 은행(우체국·수협 …)은 카드에 붙여 쓴 것만 본다(‘우체국 5000 카드’). ‘지역화폐 충전’·‘그래픽카드’·‘선물카드’ 는 예전 그대로다. 메모에서도 같은 자리만 지운다(cleanInputMemo).
+// 세 번째 칸은 그 이름에 꼭 있는 글자다 — 글에 없으면 긴 식을 만들지 않는다(첫 기록 한 건의 해석이 19ms 에서 50ms 로 늘었다). 띄어 쓴 금액 잇기(joinSpacedKoreanAmount)에는 이름만 모은 짧은 식(nameWords)을 준다.
 function inputPaymentPatterns() {
   if (inputPaymentPatterns.cache) return inputPaymentPatterns.cache;
   const end = "(?=$|[^가-힣]|(?:으로|로|에|이|가|을|를|은|는|도|만|와|과|의|랑|하고|결제|결재|계산|지불|지출|지급|구매|구입|납부|환불|사용|썼|씀|긁|찍|냄|냈|했|함|해|줌|줬|줘|드림|드렸|보냄|보냈|승인|취소|할부|일시불|송금|입금|출금))";
@@ -356,9 +386,29 @@ function inputPaymentPatterns() {
   const pick = (anywhere, short) => new RegExp([anywhere, short].filter(Boolean).join("|"));
   const cardBrands = ["신한", "현대", "삼성", "국민", "KB", "우리", "롯데", "하나", "농협", "NH", "BC", "비씨", "카카오", "토스"];
   const instrumentWords = "카드|체크|통장|계좌|페이|뱅크";
+  const brandName = (brand) => ["KB", "NH", "BC"].includes(brand.toUpperCase()) ? brand.toUpperCase() : brand;
+  const cardEnd = end + "(?!" + cardBody + ")";
+  const banks = [["카카오뱅크|카뱅", "카카오뱅크", 1], ["케이뱅크|케뱅", "케이뱅크", 1], ["씨티", "씨티", 1], ["IBK\\s?기업", "기업", 1], ["IBK", "IBK", 1], ["SC\\s?제일(?:은행)?", "SC제일", 1], ["기업", "기업"], ["우체국", "우체국"], ["수협", "수협"], ["신협", "신협"], ["새마을금고", "새마을금고"], ["새마을", "새마을"]];
+  const lead = { 국민: "KB", 농협: "NH", 하나: "KEB", 비씨: "BC" }; // ‘KB국민체크카드’ 의 KB 까지 한 이름이다(메모에 남지 않게).
+  const own = ["법인", "회사", "개인", "공용", "공동", "모임", "생활비", "가족", "엄마", "아빠", "남편", "아내", "와이프", "신랑", "부모님", "복지", "나라사랑", "국민행복", "기후동행"];
+  const named = [
+    ...banks.flatMap(([word, name, apart]) => ["체크", ""].map((kind) => [new RegExp("(?:" + word + ")" + (apart ? "\\s*" : "") + (kind && "체크\\s*") + "카드" + cardEnd, "i"), name + kind + "카드", word.toLowerCase().replace(/\\s.*?(?=\||$)/g, "").split("|")])),
+    ...cardBrands.map((brand) => [new RegExp((lead[brand] ? "(?:" + lead[brand] + "\\s?)?" : "") + brand + "\\s*체크\\s*카드" + cardEnd, "i"), brandName(brand) + "체크카드", [brand.toLowerCase()]]),
+    ...own.map((name) => [new RegExp("(?:^|[^가-힣A-Za-z])" + name + "카드" + cardEnd), name + "카드", [name + "카드"]]),
+    [/쿠팡\s?페이|쿠페이(?!백)/, "쿠팡페이"],
+    [/구글\s?페이/, "구글페이"],
+    [/SSG\s?페이|쓱페이/i, "SSG페이"],
+    [/스마일페이/, "스마일페이"],
+    [/(?:^|[^A-Za-z가-힣])(?:엘페이|L\s?페이)/i, "엘페이"],
+    [/(?:^|\s)(?:[가-힣]{2,3})?(?:지역화폐|지역상품권)(?=\s*$|로(?:\s|$)|으로(?:\s|$))/, "지역화폐"],
+    [/(?:^|\s)온누리\s?상품권(?=\s*$|으로(?:\s|$)|로(?:\s|$))/, "온누리상품권"],
+  ];
   inputPaymentPatterns.cache = {
     end,
+    named,
+    nameWords: "(?:(?:KB|NH|KEB|BC)\\s?)?(?:" + [...banks.map((bank) => bank[0]), ...cardBrands, ...own].join("|") + ")\\s*(?:체크\\s*)?카드|쿠팡\\s?페이|쿠페이|구글\\s?페이|SSG\\s?페이|쓱페이|스마일페이|엘페이|L\\s?페이|(?:온누리\\s?상품권|지역화폐|지역상품권)(?=\\s*$|로(?:\\s|$)|으로(?:\\s|$))",
     methods: [
+      ...named,
       ...cardBrands.map((brand) => [new RegExp(brand + "\\s*카드", "i"), ["KB", "NH", "BC"].includes(brand.toUpperCase()) ? brand.toUpperCase() + "카드" : brand + "카드"]),
       [pick("삼성\\s*페이", "삼페" + end), "삼성페이"],
       [pick("카카오\\s*페이", "카페이" + end), "카카오페이"],
@@ -390,7 +440,8 @@ function inputPaymentPatterns() {
 
 // 정규화한 문장에서 결제수단을 찾는다. 서버 detectPaymentMethod 와 화면 빠른 입력이 같은 함수를 쓴다(V77 N-11).
 function detectInputPayment(raw) {
-  for (const [pattern, method] of inputPaymentPatterns().methods) if (pattern.test(raw)) return method;
+  const low = String(raw || "").toLowerCase();
+  for (const [pattern, method, words] of inputPaymentPatterns().methods) if ((!words || words.some((word) => low.includes(word))) && pattern.test(raw)) return method;
   return "";
 }
 
@@ -403,10 +454,11 @@ function detectInputPayment(raw) {
 // 끝이나 바로 뒤에 붙은 카드·체크이면 맞지 않는다. 기본 판정이 그 이름 그대로 읽는 말(카드·현금·토스·신한카드 …)은 기본 판정
 // (detectInputPayment)에 맡긴다 — 웹 목록에서 먼저 찾으면 "라면 1500 현대 카드"가 카카오(현대카드)와 달리 ‘카드’였다. issuer 를 참으로
 // 주면 등록 결제수단의 발급사 말(‘토스’ 발급 카드)로 보고 기본 판정이 읽는 말이어도 찾는다(낱말 끝 규칙은 같다).
+// V22.9.185: 이 판에 더한 이름(named — ‘법인카드’·‘온누리상품권’)은 기본 판정이 읽는 자리가 좁아(온누리상품권은 끝이나 ‘로’ 앞) 맡기지 않는다. 그 이름을 등록한 가계부는 예전처럼 문장 어디서나 찾는다.
 function inputPaymentNameIn(raw, name, issuer) {
   const text = String(raw || ""), word = normalizeInputText(name);
-  if (!word || (!issuer && detectInputPayment(word) === word)) return false;
   const pay = inputPaymentPatterns(), latin = /[A-Za-z0-9]$/.test(word);
+  if (!word || (!issuer && detectInputPayment(word) === word && !pay.named.some((item) => item[1] === word))) return false;
   let guarded = null;
   for (let at = text.indexOf(word), seen = 0; at >= 0 && seen < 16; at = text.indexOf(word, at + 1), seen += 1) {
     const tail = at + word.length, rest = text.slice(tail), joined = pay.joined.test(rest);
@@ -525,6 +577,8 @@ function inferInputCategory(raw, type, rules) {
 // - 그 밖의 ‘○○카드’(‘그래픽카드’·‘선물카드’·‘스벅카드’·‘법인카드’)와 금액 앞의 낱말, ‘계좌 개설 수수료’ 처럼 결제 말이 아닌 낱말이 이어지는 것은
 //   운영 메모 그대로다(‘50000원 컴퓨터 그래픽카드’ → ‘컴퓨터 그래픽’). 통째로 지워 메모가 비면(‘5000 교통카드’) 운영 메모(‘교통’)를 쓴다.
 // 금액·날짜 읽기와 결제수단 감지는 바꾸지 않는다(메모 정리만).
+// V22.9.185: 뒤에 붙인 시키는 말(‘커피 4500원 기록해줘’·‘… 적어 주세요’·‘… 가계부에 적어줘’)과 앞에 둔 ‘기록해줘’·‘적어줘’, 공손한 말끝(‘썼어요’·‘샀습니다’·‘결제했어요’·‘결제함’·‘씀’)도
+// 뗀다. ‘썼어’·‘샀어’ 는 예전부터 떼어 ‘커피’ 인데 ‘커피 4500원 썼어요’ 의 메모는 ‘커피 썼어요’ 였다. ‘보냈어요’·‘끝냈어요’ 는 ‘냈’ 앞 글자로 가려 그대로 둔다.
 function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const patterns = cleanInputMemo.cache || (cleanInputMemo.cache = (() => {
     const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -576,10 +630,15 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
   const amountAt = tail && amountRaw ? memo.indexOf(amountRaw) : -1;
   const cut = amountAt + (amountRaw ? amountRaw.length : 0);
   const tailMemo = amountAt >= 0 ? memo.slice(0, cut) + memo.slice(cut).replace(tail, keep) : memo;
-  const amountPattern = amountRaw ? new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량)(?=\\s|$))?", "g") : null;
+  const said = "이야|야|이다|이네요?|네요|이었어요?|였어요?|이었음|였음|이었다|였다|이었네요?|였네요?|이더라|더라";
+  const amountPattern = !amountRaw ? null : !/[이야네요임입쯤가씩예였더]/.test(memo) ? new RegExp(patterns.escape(amountRaw), "g") : new RegExp(patterns.escape(amountRaw) + "(?:\\s*(?:이요|요|이에요|예요|입니다|임|쯤|가량|씩)(?=\\s|$)|(?:" + said + ")(?=\\s|$)|\\s*(?:" + said + "|네)(?=\\s*$))?", "g");
   const cleanBase = (text) => {
     let out = text;
-    if (amountPattern) out = out.replace(amountPattern, " ");
+    // V22.9.185: 금액 글자가 더 긴 수의 한 부분이면 그 수는 자르지 않는다(‘월세 500000이고 관리비 50000’ 의 메모가 ‘월세 0이고 관리비’ 였다).
+    if (amountPattern) out = out.replace(amountPattern, (all, at, whole) => (/\d/.test(whole[at - 1] || "") || (/\d$/.test(all) && /\d/.test(whole[at + all.length] || "")) ? all : " "));
+    if (/수입으로|지출로/.test(out)) out = out.replace(/(^|\s)(?:수입으로|지출로)(?:\s*(?:적|기록|넣|저장|등록|입력|처리|잡|해\s?[줘주줄])[가-힣]*(?:\s?(?:줘|주세요)[가-힣]*)?)?\s*[.!~]*$/, "$1 ");
+    if (/줘|주세요|줄래|주라|둬|놔|할[게께]|부탁/.test(out)) out = out.replace(/(^|\s)(?:가계부에\s?)?(?:(?:기록|저장|입력|등록|추가|메모)\s?(?:좀\s?)?(?:해\s?(?:줘|주세요|줄래|주라|둬|놔)|할[게께]|부탁(?:해|드려|합니다|드립니다)?)|(?:좀\s?)?(?:적어|넣어|써)\s?(?:줘|주세요|줄래|주라|둬|놔))(?:요|라)?\s*[.!~]*$/, "$1 ")
+      .replace(/^\s*(?:가계부에\s?)?(?:(?:기록|저장|입력|추가)\s?(?:좀\s?)?해\s?|(?:좀\s?)?적어\s?)(?:줘|주세요)요?\s+(?=\S)/, " ");
     for (const pattern of patterns.fixed) out = out.replace(pattern, " ");
     return out;
   };
@@ -588,6 +647,8 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
     if (paymentMethod) {
       const pay = inputPaymentPatterns();
       const token = patterns.escape(paymentMethod);
+      if (memo.includes("머니")) memo = memo.replace(/페이\s?머니(?=$|[^가-힣]|로|에서)/g, "페이"); // V22.9.185: ‘카카오페이머니’·‘쿠페이 머니’ 도 그 이름이다(메모에 ‘머니’ 만 남았다).
+      for (const [pattern, name] of pay.named) if (name === paymentMethod) memo = memo.replace(pattern, " ");
       if (patterns.commandWords.includes(paymentMethod)) memo = memo.replace(new RegExp("(^|\\s)" + token + "(?=\\s|\\d|$)", "g"), " ");
       else if (patterns.anywhere.test(paymentMethod)) {
         const core = token.replace(/(카드|페이)$/, "\\s*$1");
@@ -611,17 +672,19 @@ function cleanInputMemo(raw, amountRaw, type, paymentMethod, category) {
       .replace(/(^|[^주연])(?:(?:지지난|저저번|지난|저번|이번|다음)\s*달|이달|담달)?\s*말일(?!정(?![산기])|당(?!일))/g, "$1 ")
       .replace(/(?:재작년|작년|지난\s*해|올해|금년|내년|다음\s*해)\s*(?=\d{1,2}\s*(?:월|[./]))/g, " ")
       .replace(/\d{1,2}\s*월\s*\d{1,2}일?/g, " ")
-      .replace(/\d{1,2}[.\/]\d{1,2}(?!\d|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$))/g, " ")
+      .replace(/\d{1,2}[.\/]\d{1,2}(?:일(?=\s|$)|(?!\d|[A-Za-z]|인치|리터|인분|단계|시간|킬로|키로|그램|미터|센티|마리|[평배도근병잔개줄판통](?=\s|$)))/g, " ")
+      .replace(/(^|\s)(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])일?(?=\s|$)/g, "$1 ")
       .replace(/(?:^|\s)\d{1,2}일(?:\s|$)/g, " ")
       .replace(patterns.cardName, keep)
       .replace(patterns.paymentWord, " ")
       .replace(/([가-힣A-Za-z0-9]{2,})(에서|으로|에게|한테)(?=\s|$)/g, "$1 ")
-      .replace(/([가-힣]{2,})(썼어|썼다|썻어|썼음|냈어|냈음|샀어|샀음|했어|했다)(?=\s|$)/g, "$1 ")
-      .replace(/(?:^|\s)(에서|으로|에게|한테|로|에|을|를|은|는|이|가|썼어|썼다|썻어|썼음|냄|냈어|냈음|샀어|샀음|삼|했어|함|했다|사용|결제|구매|납부|송금|이체)(?=\s|$)/g, " ")
+      .replace(/([가-힣]{2,})([썼썻냈샀했])(?:어요?|습니다|음|다)(?=\s|$)/g, (all, head, verb) => (verb === "냈" && /[보끝혼지해떼꺼]$/.test(head) ? all : head + " "))
+      .replace(/(?:^|\s)(에서|으로|에게|한테|로|에|을|를|은|는|이|가|[썼썻냈샀했](?:어요?|습니다|음|다)|씀|냄|삼|함|(?:사용|결제|구매|납부|송금|이체|지출)함?)(?=\s|$)/g, " ")
       .replace(/(?:^|\s)(?:원|정도|어치|짜리)(?=\s|$)/g, " ")
       .replace(/\s+/g, " ")
       .trim()
-      .replace(/^(?:[.,;:·~+\-–—ㅡ]+(?:\s+|$))+|(?:\s+[.,;:·~…]+)+$/g, "")
+      .replace(/^[→⇒]$/, "→").replace(/^(?!→$)(?:[.,;:·~+\-–—ㅡ→⇒=]+(?:\s+|$))+|(?:\s+[.,;:·~…\-–—ㅡ→⇒=]+)+$/g, "")
+      .replace(/([가-힣]값)(?:이|은)$/, "$1")
       .split(mark).join("");
     return memo;
   };

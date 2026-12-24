@@ -220,6 +220,8 @@ const BASE_PIN_COMMIT = "14f12996";
 // V22.9.169 W-1(휴대폰 홈 ‘입력 바로 기록’ 바로가기): 쓸 수 있는 세션의 그 바로가기에 빠른 입력을 여는 표시(data-ab-quick-open, +19 B)를 달아 ‘다른 화면 홈’ 한 장면만 달라졌다
 // (DB 호출 8 그대로). 바탕(64ec5a70)과 이 검사의 해시 입력 92개를 견줘 그 표시를 가리면 바이트까지 같음을 확인했고(같음 89·표시만 다름 3·그 밖 0 — 판 폴더
 // work/hash-dump-compare-v169.mjs), 그 장면의 기대값을 이 판 번들 값으로 옮겼다.
+// V22.9.185 평소 말 그대로 적은 기록(빠른 입력이 카카오와 같은 판정을 싣는다): 홈 셸·홈 스크립트의 1년 캐시 주소가 v229185 로 올라 ‘다른 화면 홈’ 한 장면만 달라졌다(바이트 수·DB 호출 8 그대로).
+// 바탕(efedeb03)과 이 검사의 해시 입력 92개를 두 모드에서 견줘 두 주소를 가리면 바이트까지 같음을 확인했고(같음 89·주소만 다름 3·그 밖 0), 그 장면의 기대값을 이 판 번들 값으로 옮겼다.
 // V22.9.181 날짜·금액을 끝까지 읽기(빠른 입력이 카카오와 같은 판정을 싣는다): 홈 셸·홈 스크립트의 1년 캐시 주소가 v229181 로 올라 ‘다른 화면 홈’ 한 장면만 달라졌다(바이트 수·DB 호출 8
 // 그대로). 바탕(f05901e5)과 이 검사의 해시 입력 92개를 두 모드에서 견줘 두 주소를 가리면 바이트까지 같음을 확인했고(같음 89·주소만 다름 3·그 밖 0), 그 장면의 기대값을 이 판 번들 값으로 옮겼다.
 // V22.9.168 입력 갈래(‘환불’ 의 진행·대기 꼴·긴 소수 금액 조각과 긴 숫자 줄의 판정 시간): 홈 셸·홈 스크립트·예산 저장 띠 스크립트의 1년 캐시 주소가 v229168 로 올라 ‘다른 화면 홈’
@@ -251,7 +253,7 @@ const BASE_PINS = {
   "화면 household_id 두 번·기억": "200||6|41642|dbf74e2648268df7",
   "화면 정산 이력 있음": "200||6|41902|2d660256fd713bae",
   "화면 정산 이력 읽기 실패": "200||6|21968|4f99c798250396ce",
-  "다른 화면 홈": "200||8|30154|b8a7fdbc3f6c0ab0",
+  "다른 화면 홈": "200||8|30154|38b6422f49491240",
   "다른 화면 전체 메뉴": "200||3|48148|afae2230e259ac94",
   "다른 화면 내 화면": "303|/app?month=2026-11&household_id=house-home|2|0|e3b0c44298fc1c14",
   "다른 화면 설정": "303|/budgets?household_id=house-home|2|0|e3b0c44298fc1c14",
@@ -287,10 +289,10 @@ const pinNorm = (text) => norm(text).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREA
 // 다른 화면이나 요약·도움말·기록 답에 붙으면 앞 판의 값과 달라져 잡힌다. 그 단추를 보내면 무엇을 하는지는 validate-v229173-settled-bulk 의 K-1 이 본다.
 const settledPage = (text) => withoutSettledPartsV229173(text);
 const SETTLE_ASKS = new Set(["정산", "이번 달 정산", "11월 정산"]);
-const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "이번 달 정산 완료") : undefined;
+const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "11월 정산 완료") : undefined; // V22.9.185: 단추는 이번 달도 달 이름으로(이 장면의 달 = 11월)
 // V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’ 단추 하나가 더 붙는다(글·DB 호출 수는 그대로). 방의 ‘정산’ 두 장면만 그 단추를 먼저 뗀 뒤(withoutInviteButtonV229176 —
 // 딱 하나여야 한다) 위와 같이 견준다. 1:1 답과 방의 요약·도움말·기록 답에 그 단추가 붙으면 앞 판의 값과 달라져 잡힌다. 어디에 붙는지는 validate-v229176-settle-join 이 본다.
-const roomSettleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(withoutInviteButtonV229176(text), "이번 달 정산 완료") : undefined;
+const roomSettleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(withoutInviteButtonV229176(text), "11월 정산 완료") : undefined;
 const sha16 = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const byteLen = (text) => Buffer.byteLength(String(text), "utf8");
 const pinOf = (r, strip = (text) => text) => { const body = pinNorm(strip(r.text)); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };

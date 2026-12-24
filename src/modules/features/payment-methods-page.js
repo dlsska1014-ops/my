@@ -4,7 +4,7 @@ import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import {
   PAYMENT_ASSET_GROUP_CATALOG, PAYMENT_ASSET_KIND_CATALOG, computePaymentAssetTotals,
   fetchAssetHistory, fetchPaymentAssets, isValidPaymentAssetKind, normalizePaymentAssetAmount,
-  paymentAssetGroupMeta, paymentAssetKindMeta, paymentMethodsLocation,
+  paymentAssetFormWasV229185, paymentAssetGroupMeta, paymentAssetKindMeta, paymentMethodsLocation,
 } from "../settings/payment-assets.js";
 import {
   fetchAdminRows, getScopedHouseholdsForPage, selectRequestedScopedHousehold,
@@ -62,10 +62,12 @@ function computeCardUsageMap(assets = [], rows = []) {
   const usage = Object.create(null);
   for (const c of cards) usage[c.id] = { count: 0, amount: 0 };
   if (!cards.length) return usage;
+  // V22.9.185 L9: 결제수단이 카드가 아닌 자산의 이름과 똑같으면 그 자산의 것이다 — 카드 ‘토스’ 와 페이 ‘토스페이’ 를 함께 등록하면 ‘토스페이’ 로 낸 돈이 카드값에도 들었다(‘신한’ 과 ‘신한통장’ 도).
+  const others = new Set(safeArray(assets).filter((a) => paymentAssetKindMeta(a.kind).group !== "card").map((a) => normalizeText(a.name || "")).filter(Boolean));
   for (const r of safeArray(rows)) {
     if (String(r.type) === "income") continue;
     const pm = normalizeText(r.payment_method || "");
-    if (!pm) continue;
+    if (!pm || others.has(pm)) continue;
     // V22.9.109 G-4(Gemini ④): 어떻게 맞았는지를 먼저 본다 — 이름 일치 > 이름 포함 > 발급사(2자 이상 + ‘카드’) 순. 같은 단계 안에서는 더 긴
     // 이름(더 구체적인 카드)이 이기고 그것도 같으면 목록 앞 카드다. 예전에는 단계와 무관하게 이름 길이만 비교해(`nm.length >= bestLen`) 이름으로
     // 정확히 맞은 ‘신한카드 Mr.Life’ 가 발급사로만 맞은 더 긴 이름의 ‘신한카드 Deep Dream’ 에 졌고, 길이가 같으면 목록 뒤 카드가 가져갔다.
@@ -202,7 +204,7 @@ function renderPaymentAssetRow(a, ctx = {}) {
   const kindOptions = PAYMENT_ASSET_KIND_CATALOG.map((k) => `<option value="${k.kind}"${k.kind === a.kind ? " selected" : ""}>${k.icon} ${escapeHtml(k.label)}</option>`).join("");
   const quickForm = isCard ? "" : `<form class="quickBal" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="balance"/><label>지금 잔액${isLoan ? " (남은 원금)" : ""}<input name="balance" inputmode="numeric" value="${Math.round(Number(a.balance || 0))}"/></label><button type="submit">잔액 저장</button></form>`;
   const cardLink = a.kind === "credit_card" && ctx.cardBenefitsEnabled ? `<a class="cardCalcLink" href="/card-benefits?month=${encodeURIComponent(ctx.month)}&household_id=${encodeURIComponent(ctx.householdId)}">이 카드 혜택·실적 계산 →</a>` : "";
-  return `<details class="assetRow${excluded ? " excluded" : ""}"><summary>${summaryInner}<span class="chev">▾</span></summary><div class="rowBody">${quickForm}${cardLink}<details class="editBox"><summary>상세 정보 수정</summary><form class="editGrid" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="edit"/><label>이름<input name="name" required value="${escapeHtml(a.name)}"/></label><label>종류<select name="kind">${kindOptions}</select></label><label>은행·발급사<input name="issuer" value="${escapeHtml(a.issuer || "")}" list="assetIssuerList"/></label><label>잔액·평가액<input name="balance" inputmode="numeric" value="${normalizePaymentAssetAmount(a.balance)}"/></label><label>메모<input name="memo" value="${escapeHtml(a.memo || "")}"/></label><label class="chk"><input type="checkbox" name="include_in_asset" value="on"${a.include_in_asset !== false ? " checked" : ""}/> 자산 합계에 포함</label><button type="submit">수정 저장</button></form></details><form class="delForm" method="post" action="/admin/payment-asset/delete" onsubmit="return confirm('이 자산 항목을 삭제할까요?')">${hidden}<button class="delBtn" type="submit">삭제</button></form></div></details>`;
+  return `<details class="assetRow${excluded ? " excluded" : ""}"><summary>${summaryInner}<span class="chev">▾</span></summary><div class="rowBody">${quickForm}${cardLink}<details class="editBox"><summary>상세 정보 수정</summary><form class="editGrid" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="edit"/><input type="hidden" name="was" value="${escapeHtml(paymentAssetFormWasV229185(a))}"/><label>이름<input name="name" required value="${escapeHtml(a.name)}"/></label><label>종류<select name="kind">${kindOptions}</select></label><label>은행·발급사<input name="issuer" value="${escapeHtml(a.issuer || "")}" list="assetIssuerList"/></label><label>잔액·평가액<input name="balance" inputmode="numeric" value="${normalizePaymentAssetAmount(a.balance)}"/></label><label>메모<input name="memo" value="${escapeHtml(a.memo || "")}"/></label><label class="chk"><input type="checkbox" name="include_in_asset" value="on"${a.include_in_asset !== false ? " checked" : ""}/> 자산 합계에 포함</label><button type="submit">수정 저장</button></form></details><form class="delForm" method="post" action="/admin/payment-asset/delete" onsubmit="return confirm('이 자산 항목을 삭제할까요?')">${hidden}<button class="delBtn" type="submit">삭제</button></form></div></details>`;
 }
 
 function renderAssetGroupCards(assets = [], ctx = {}) {
@@ -267,7 +269,9 @@ async function handlePaymentMethodsPage(request, env, url) {
   };
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
   const rows = await fetchAdminRows(env, { month, householdId, type: "all" });
-  const assets = await fetchPaymentAssets(env, householdId);
+  // V22.9.185 L9: 자산 목록은 엄격하게 읽는다. 읽지 못한 것을 빈 목록으로 보면 ‘현재 순자산 0원 · 아직 등록된 자산이 없어요’ 라 했다(있는 자산이 지워진 것처럼 보인다).
+  const assetsRead = await fetchPaymentAssets(env, householdId, { strict: true }).catch(() => null);
+  const assetsUnread = assetsRead === null, assets = assetsRead || [];
   const history = await fetchAssetHistory(env, householdId);
   const totals = computePaymentAssetTotals(assets);
   const usageMap = computeCardUsageMap(assets, rows);
@@ -287,7 +291,8 @@ async function handlePaymentMethodsPage(request, env, url) {
   const prevKey = Object.keys(history).sort().filter((m) => m < nowMonth).pop() || "";
   const prev = prevKey ? history[prevKey] : null;
   let deltaHtml;
-  if (prev) {
+  if (assetsUnread) deltaHtml = `<p class="heroDelta flat" role="alert">자산 목록을 불러오지 못했어요. 새로고침해 다시 확인해 주세요.</p>`;
+  else if (prev) {
     const diff = totals.netWorth - prev.net_worth;
     const pctBase = Math.abs(prev.net_worth);
     const pct = pctBase > 0 ? Math.round((Math.abs(diff) / pctBase) * 1000) / 10 : null;
@@ -308,7 +313,7 @@ async function handlePaymentMethodsPage(request, env, url) {
   const ctx = { month, householdId, usageMap, prefill, canManage, cardBenefitsEnabled: cardPerformanceEnabled(env) };
   const groupsHtml = renderAssetGroupCards(assets, ctx);
   const unregistered = Object.values(methods).filter((m) => m.name !== "미지정" && normalizeText(m.name) && !findPaymentAssetForMethod(m.name, assets));
-  const unregChips = canManage ? unregistered.map((m) => `<a class="preset warn" href="${escapeHtml(paymentMethodsLocation(month, householdId, { add_name: m.name, add_kind: guessAssetKindFromMethodName(m.name) }))}#add">＋ ${escapeHtml(m.name)} 등록</a>`).join("") : "";
+  const unregChips = canManage && !assetsUnread ? unregistered.map((m) => `<a class="preset warn" href="${escapeHtml(paymentMethodsLocation(month, householdId, { add_name: m.name, add_kind: guessAssetKindFromMethodName(m.name) }))}#add">＋ ${escapeHtml(m.name)} 등록</a>`).join("") : "";
   const pmDrill = `/app?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
   const methodRows = Object.values(methods).sort((a, b) => b.expense - a.expense).map((m) => {
     const matchedAsset = findPaymentAssetForMethod(m.name, assets);
@@ -316,6 +321,8 @@ async function handlePaymentMethodsPage(request, env, url) {
     const nameCell = m.name === "미지정" ? escapeHtml(m.name) : `<a style="color:#1d4ed8;text-decoration:none;font-weight:600" href="${escapeHtml(`${pmDrill}&payment_method=${encodeURIComponent(m.name)}&feed=all`)}#feed">${escapeHtml(m.name)}</a>`;
     const status = m.name === "미지정"
       ? `<span class="note">결제수단 없이 기록된 거래</span>`
+      : assetsUnread
+      ? `<span class="note">확인 불가</span>`
       : isRegistered
         ? `<span class="badge okb">${escapeHtml(matchedAsset.name)} 연결</span>`
         : canManage
@@ -324,10 +331,12 @@ async function handlePaymentMethodsPage(request, env, url) {
     // V22.9.124: 좁은 화면에서 줄마다 카드로 쌓을 때(셸 CSS .abStackTable) 칸 위에 머리글이 보이게 data-label 을 단다.
     return `<tr><td data-label="결제수단">${nameCell}</td><td data-label="지출 건수">${numberWithCommas(m.count)}건</td><td data-label="지출">${numberWithCommas(m.expense)}원</td><td data-label="수입">${numberWithCommas(m.income)}원</td><td data-label="상태">${status}</td></tr>`;
   }).join("") || `<tr><td colspan="5">${escapeHtml(monthLabel)} 결제수단 데이터가 없습니다.</td></tr>`;
-  const summarySections = assets.length
+  const summarySections = assetsUnread
+    ? `<section class="card"><h2>자산 목록을 불러오지 못했어요</h2><p class="note">등록한 자산이 지워진 것은 아니에요. 새로고침해 목록이 보이는지 확인한 뒤 추가하거나 고쳐 주세요.</p></section>`
+    : assets.length
     ? `${donutHtml ? `<section class="card"><h2>자산 구성</h2>${donutHtml}</section>` : ""}<section class="card"><h2>순자산 추이</h2>${trendSvg ? `<div class="trendWrap">${trendSvg}</div>` : `<p class="note">아직 지난달 기록이 없습니다. 잔액을 저장할 때마다 이번 달 순자산이 자동 기록되고, 다음 달부터 막대 그래프로 추이를 보여드립니다.</p>`}</section>${groupsHtml}`
     : `<section class="card assetEmptyState"><div class="assetEmptyMain"><span class="assetEmptyMark" aria-hidden="true">＋</span><div><h2>아직 등록된 자산이 없어요</h2><p class="note">통장이나 카드 하나만 등록해도 순자산과 월별 변화를 확인할 수 있습니다.</p></div>${canManage ? `<a class="emptyCta" href="#add">첫 자산 등록하기</a>` : ""}</div>${canManage ? `<div class="presetRow compactPresets"><span>예시로 시작</span>${renderAssetQuickPresets(month, householdId, 3)}</div>` : `<p class="note">자산 등록은 가계부 소유자/관리자만 할 수 있습니다.</p>`}</section>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>자산·결제수단</title><style>${PAYMENT_METHODS_PAGE_STYLE}</style></head><body>${renderUnifiedNav("payment-methods", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h) => h.id === householdId) || {}), households) || (households.find((h) => h.id === householdId) || {}).name, role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><p class="heroLabel">현재 순자산</p><div class="heroNet">${numberWithCommas(totals.netWorth)}원</div>${deltaHtml}<div class="heroChips"><span>자산 ${numberWithCommas(totals.assetTotal)}원</span><span>부채 ${numberWithCommas(totals.liabilityTotal)}원</span><span>${escapeHtml(monthLabel)} 카드 결제 ${numberWithCommas(cardUsageTotal)}원</span>${creditCardUsageTotal > 0 ? `<span class="dim">미결제 신용카드 반영 시 약 ${numberWithCommas(totals.netWorth - creditCardUsageTotal)}원</span>` : ""}</div><form class="filters" method="get" action="/payment-methods"><label class="srOnly" for="assetHousehold">가계부</label><select id="assetHousehold" name="household_id">${householdOptions}</select><label class="srOnly" for="assetMonth">조회 월</label><input id="assetMonth" type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section>${msg ? `<div class="ok" role="status">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error" role="alert">${formatMessage(err)}</div>` : ""}${summarySections}${renderAssetAddSection(ctx)}<section class="card"><h2>${escapeHtml(monthLabel)} 결제수단별 흐름</h2>${unregChips ? `<div class="unregBox"><b>미등록 결제수단 ${numberWithCommas(unregistered.length)}개</b><p>거래에 나온 결제수단을 자산으로 등록하면 카드 사용액 계산과 자산 요약이 더 정확해집니다.</p><div class="presetRow">${unregChips}</div></div>` : ""}<div class="tableWrap abStackWrap" tabindex="0" aria-label="결제수단별 흐름 표"><table class="abStackTable"><thead><tr><th>결제수단</th><th>지출 건수</th><th>지출</th><th>수입</th><th>상태</th></tr></thead><tbody>${methodRows}</tbody></table></div></section><section class="card"><h2>카드 실적·결제수단 참고 글</h2><p class="note">전월 실적을 채울 때의 손익분기와 계좌 현금흐름은 공개 계산표에서 직접 계산해 볼 수 있습니다. 카드 공제 문턱을 넘긴 뒤의 결제수단 점검은 정리 글로 읽을 수 있습니다.</p><p class="abLinkRow"><a href="/card-income-deduction-basics">카드 소득공제와 11~12월 결제수단</a> · <a href="/card-spending-threshold">카드 전월 실적 손익 계산표</a> · <a href="/cash-flow-table">계좌 범위 현금흐름 계산표</a></p></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>자산·결제수단</title><style>${PAYMENT_METHODS_PAGE_STYLE}</style></head><body>${renderUnifiedNav("payment-methods", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h) => h.id === householdId) || {}), households) || (households.find((h) => h.id === householdId) || {}).name, role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><p class="heroLabel">현재 순자산</p><div class="heroNet">${assetsUnread ? "확인 불가" : `${numberWithCommas(totals.netWorth)}원`}</div>${deltaHtml}${assetsUnread ? "" : `<div class="heroChips"><span>자산 ${numberWithCommas(totals.assetTotal)}원</span><span>부채 ${numberWithCommas(totals.liabilityTotal)}원</span><span>${escapeHtml(monthLabel)} 카드 결제 ${numberWithCommas(cardUsageTotal)}원</span>${creditCardUsageTotal > 0 ? `<span class="dim">미결제 신용카드 반영 시 약 ${numberWithCommas(totals.netWorth - creditCardUsageTotal)}원</span>` : ""}</div>`}<form class="filters" method="get" action="/payment-methods"><label class="srOnly" for="assetHousehold">가계부</label><select id="assetHousehold" name="household_id">${householdOptions}</select><label class="srOnly" for="assetMonth">조회 월</label><input id="assetMonth" type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section>${msg ? `<div class="ok" role="status">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error" role="alert">${formatMessage(err)}</div>` : ""}${summarySections}${assetsUnread ? "" : renderAssetAddSection(ctx)}<section class="card"><h2>${escapeHtml(monthLabel)} 결제수단별 흐름</h2>${unregChips ? `<div class="unregBox"><b>미등록 결제수단 ${numberWithCommas(unregistered.length)}개</b><p>거래에 나온 결제수단을 자산으로 등록하면 카드 사용액 계산과 자산 요약이 더 정확해집니다.</p><div class="presetRow">${unregChips}</div></div>` : ""}<div class="tableWrap abStackWrap" tabindex="0" aria-label="결제수단별 흐름 표"><table class="abStackTable"><thead><tr><th>결제수단</th><th>지출 건수</th><th>지출</th><th>수입</th><th>상태</th></tr></thead><tbody>${methodRows}</tbody></table></div></section><section class="card"><h2>카드 실적·결제수단 참고 글</h2><p class="note">전월 실적을 채울 때의 손익분기와 계좌 현금흐름은 공개 계산표에서 직접 계산해 볼 수 있습니다. 카드 공제 문턱을 넘긴 뒤의 결제수단 점검은 정리 글로 읽을 수 있습니다.</p><p class="abLinkRow"><a href="/card-income-deduction-basics">카드 소득공제와 11~12월 결제수단</a> · <a href="/card-spending-threshold">카드 전월 실적 손익 계산표</a> · <a href="/cash-flow-table">계좌 범위 현금흐름 계산표</a></p></section></main></body></html>`);
 }
 // @build:exports-start
 export { computeCardUsageMap, handlePaymentMethodsPage };

@@ -188,11 +188,13 @@ const T1_KEEP = [["환불 완료 15000", "수입|환급|15000"], ["환불 받았
   ["환불 들어옴 15000", "수입|환급|15000"], ["쿠팡 환불 15000", "수입|환급|15000"], ["환불 불가 상품 30000", "지출|기타지출|30000"], ["환불 수수료 3000", "지출|세금/수수료|3000"],
   ["환불불가 호텔 80000", "지출|여행|80000"]];
 const T2_TWO = ["커피 3000 빵 5000 총 금액 8000", "커피 3000 빵 5000 총 비용 8000", "커피 3000 빵 5000 총 결제금액 8000", "커피 3000 빵 5000 총 결제 금액 8000", "커피 3000 빵 5000 합계 금액 8000",
-  "커피 3000 빵 5000 총 금액은 8000", "커피 3000\n빵 5000\n총 금액 8000"];
+  "커피 3000 빵 5000 총 금액은 8000", "커피 3000\n빵 5000\n총 금액 8000",
+  // V22.9.185: 금액 뒤의 ‘이야’ 를 메모에서 떼어 합이 맞는 합계 끝말로 읽는다(앞 판은 메모 ‘총 금액은 이야’ 라 되물었다). 합이 안 맞으면 아래처럼 되묻는다.
+  "커피 3000 빵 5000 총 금액은 8000원이야"];
 const T2_ASK = ["커피 3000 빵 5000 총 금액 9000", "커피 3000 빵 5000 총 비용 9000", "커피 3000 빵 5000 총 결제금액 9000", "커피 3000 빵 5000 총 결제 금액 9000", "커피 3000 빵 5000 합계 금액 9000",
   // 통합 보강(합계를 뜻하는 낱말로만 된 메모 — 바탕은 합계까지 세 건, ‘커피 3000 총결제금액 3000’ 은 같은 금액 두 건)
   "커피 3000 빵 5000 총결제금액 8000", "커피 3000 빵 5000 합계금액 8000", "커피 3000 빵 5000 총결제금액 9000", "커피 3000 총결제금액 3000", "커피 3000 빵 5000 결제금액 8000",
-  "커피 3000 빵 5000 총 결제액 8000", "커피 3000 빵 5000 총 가격 8000", "커피 3000 빵 5000 최종 결제금액 8000", "커피 3000 빵 5000 총 금액은 8000원이야", "총 금액 8000 커피 3000 빵 5000",
+  "커피 3000 빵 5000 총 결제액 8000", "커피 3000 빵 5000 총 가격 8000", "커피 3000 빵 5000 최종 결제금액 8000", "커피 3000 빵 5000 총 금액은 9000원이야", "총 금액 8000 커피 3000 빵 5000",
   "커피 3000 빵 5000 총 금액 9000 카드"];
 const T2_KEEP = [["커피 3000 빵 5000 총금액 8000", [3000, 5000]], ["커피 3000 빵 5000 합계 8000", [3000, 5000]], ["합정역 택시 8000", [8000]], ["총각김치 12000", [12000]], ["총 금액 8000", [8000]],
   ["택시비 총 비용 12000", [12000]],
@@ -558,7 +560,7 @@ await bothPlaces("R1-18 구분 되묻기 예문(같은 상태)", ["환불 처리
 const R2_BILL_ASK = ["커피 3000원 빵 5000원 청구 비용 8000원", "커피 3000원 빵 5000원 청구비용 8000원", "커피 3000원 빵 5000원 청구 가격 8000원", "커피 3000원\n빵 5000원\n청구 비용 8000원",
   "커피 3000원 빵 5000원 청구 비용 8000원 카드"];
 const R2_BILL_KEEP = [["어제 카드 청구금액 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]], ["어제 카드 청구 비용 8000 오늘 택시 8000", ["2026-12-08|8000", `${TODAY}|8000`]],
-  ["커피 3000 빵 5000 청구 비용 9000", [`${TODAY}|3000`, `${TODAY}|5000`, `${TODAY}|9000`]], ["어제 커피 3000원 오늘 빵 5000원 청구 비용 8000원", ["2026-12-08|3000", `${TODAY}|5000`, "2026-12-08|8000"]],
+  ["커피 3000 빵 5000 청구 비용 9000", [`${TODAY}|3000`, `${TODAY}|5000`, `${TODAY}|9000`]], ["어제 커피 3000원 오늘 빵 5000원 청구 비용 8000원", ["2026-12-08|3000", `${TODAY}|5000`, `${TODAY}|8000`]], // V22.9.185: 뒤에 적은 날짜가 그 뒤 기록에도 이어진다(앞 판은 셋째가 첫 날짜였다)
   ["관리비 청구 비용 187000", [`${TODAY}|187000`]], ["청구 가격 12000", [`${TODAY}|12000`]]];
 const R2_GUARD_ASK = [
   // R2-7
@@ -839,7 +841,7 @@ await run("웹 저장", () => withClock(TODAY, () => fixture(async (fx) => {
     const kept = await webSave(fx, { raw_text: text, amount: want.split("|").at(-1), memo: text.replace(/\s*\d+$/, ""), type: want.startsWith("수입") ? "income" : "expense" });
     check(() => eq([kept.err, kept.saved.map((row) => row.split("|")[0])], ["", [want.split("|")[0]]], `T1 웹 저장 그대로 ‘${text}’`), "T1 웹 저장");
   }
-  check(() => ok(/진행 중인 내역/.test(formatMessage("refund_type_required")), "T1 웹 저장 막음의 안내 글(앞 판 그대로)"), "T1 웹 저장");
+  check(() => ok(/아직 진행 중인지/.test(formatMessage("refund_type_required")), "T1 웹 저장 막음의 안내 글(V22.9.185 의 새 글)"), "T1 웹 저장");
   // V22.9.168 검토 R1-3·R1-4: 서버 웹 저장도 같은 판정(구분을 손으로 고르지 않으면 막음 / 그대로인 글은 그 구분으로 저장).
   for (const [text, amount] of R1_TYPE_ASK) {
     const blocked = await webSave(fx, { raw_text: text, amount: String(amount), memo: "환불", type: "income" });
@@ -910,12 +912,12 @@ const WEB_FNS = ["parseKoreanAmount", "abNorm", "detectQuickType", "detectQuickP
   "foreignCurrencyAmountIn", "quickAmountFieldState", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns", "parseMobileAmountText", "moneyTokenSpans",
   "transactionTypeFromText", "detectInputPayment", "cleanInputMemo", "inferInputCategory", "quickAmountCount", "explicitDateIntent", "cancelEndAskV229167"];
 const WEB_WIRING = "{amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore}";
-const WEB_REFUND = "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
+const WEB_REFUND = "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 수입·지출을 정하지 못했어요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
 await run("자산·웹 빠른 입력", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   check(() => eq([MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET, AB_CATEGORY_RULES_ASSET_PATH],
-    ["/assets/mobile-home-shell-v229181.js", "/assets/mobile-home-v229181.js", "/assets/accountbook-budget-preview-v229168.js", "/assets/ab-category-rules-v229167.js"],
-    "자산 주소: 홈 셸·홈 스크립트는 V22.9.181 에서 다시 올렸고(날짜·금액 읽기), 예산 저장 띠는 v229168, 분류 규칙 자산은 그대로"), "자산");
+    ["/assets/mobile-home-shell-v229185.js", "/assets/mobile-home-v229185.js", "/assets/accountbook-budget-preview-v229185.js", "/assets/ab-category-rules-v229167.js"],
+    "자산 주소: 홈 셸·홈 스크립트는 V22.9.181 과 V22.9.185, 예산 저장 띠는 V22.9.185 에서 다시 올렸고(날짜·금액 읽기), 분류 규칙 자산은 그대로"), "자산");
   const fresh = {};
   for (const path of [MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET]) {
     fresh[path] = await assetText(path);

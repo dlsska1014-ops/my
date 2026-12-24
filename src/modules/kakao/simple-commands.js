@@ -49,7 +49,7 @@ function parseKakaoMemberPolicyCommand(text = "") {
 // 아래의 짧은 도움말 명령은 그대로 받는다.
 function isHelpCommand(text) {
   if (detectKakaoNaturalIntent(text).intent === "HELP" && !extractAmount(text)) return true;
-  return /^(도움말|help|사용법|사용 방법|사용방법|사용법 알려줘|사용 방법 알려줘|어떻게 써|어떻게써|어떻게 사용해|어떻게사용해|명령어|명령어 알려줘|가이드|설명|처음|시작|시작하기|메뉴|웰컴|안내|무엇을|무엇을 할 수 있어|뭐해|뭐 할 수 있어|뭐할수있어|기능 알려줘|기능알려줘)$/i.test(normalizeText(text));
+  return /^(도움말|도움|도와줘|도와주세요|헬프|help|사용법|사용 방법|사용방법|사용법 알려줘|사용 방법 알려줘|어떻게 써|어떻게써|어떻게 사용해|어떻게사용해|명령어|명령어 알려줘|가이드|설명|처음|시작|시작하기|메뉴|웰컴|안내|무엇을|무엇을 할 수 있어|뭐해|뭐 할 수 있어|뭐할수있어|기능 알려줘|기능알려줘)$/i.test(normalizeText(text));
 }
 
 function isInviteCommand(text) {
@@ -586,7 +586,7 @@ function isRecentCommand(text) {
 function isUndoCommand(text) {
   const t = normalizeText(text);
   // V22.9.93 Q-25: ‘방금 거 취소’·‘방금 입력 취소’·‘잘못 입력했어’ 가 ‘무슨 뜻인지 이해하지 못했어요’ 였다. ‘취소’ 와 같은 안내를 받는다(지우지는 않는다).
-  return /^(취소|방금취소|방금 취소|삭제|방금삭제|방금 삭제|마지막삭제|마지막 삭제|입력취소|입력 취소|잘못입력|잘못 입력|되돌리기|방금 거 삭제)$/i.test(t)
+  return /^(취소|방금취소|방금 취소|삭제|방금삭제|방금 삭제|마지막삭제|마지막 삭제|입력취소|입력 취소|잘못입력|잘못 입력|되돌리기|실행\s?취소|방금 거 삭제)$/i.test(t)
     || /^취소(?:요|\s*해\s*(?:줘요?|주세요)|\s*할게요?)$/.test(t)
     || /^(?:방금|아까|마지막)\s*(?:거|것|건|꺼|기록|입력)?\s*취소(?:요|\s*해\s*(?:줘요?|주세요)?|\s*할게요?)?$/.test(t)
     || /^잘못\s*(?:입력|기록|적|썼|쓴|저장)(?:했어요?|했어|했네|했다|었어요?|어요?)?$/.test(t);
@@ -632,14 +632,14 @@ function parseGroupBindCommand(text = "") {
 }
 // @build:exports-start
 export {
-  KAKAO_SETTLEMENT_DEFAULT_NAME_V229134, KAKAO_SETTLEMENT_JOIN_WORD_V229176,
-  KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand, isBudgetCommand, isDataPolicyCommand,
-  isEditGuideSimpleCommand, isGroupLinkInfoCommand, isHelpCommand, isInputExampleCommand,
-  isInviteCommand, isJoinCancelCommand, isKakaoBudgetLeftAskV229159, isKeywordGuideCommand,
-  isLinkCommand, isOpenBuilderGuideCommand, isRecentCommand, isReserveGuideCommand,
-  isSettlementCommand, isSummaryCommand, isUndoCommand, kakaoBulkUndoWordV229173,
-  kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178, kakaoRangeMdV229178,
-  kakaoRangeSettleOnV229178, kakaoRangeTextV229178, kakaoRangeUndoWordV229178,
+  KAKAO_CATEGORY_ASK_PHRASE_WORDS_V229162, KAKAO_SETTLEMENT_DEFAULT_NAME_V229134,
+  KAKAO_SETTLEMENT_JOIN_WORD_V229176, KAKAO_SETTLEMENT_TIME_WORD_V229164, isBrandGuideCommand,
+  isBudgetCommand, isDataPolicyCommand, isEditGuideSimpleCommand, isGroupLinkInfoCommand,
+  isHelpCommand, isInputExampleCommand, isInviteCommand, isJoinCancelCommand,
+  isKakaoBudgetLeftAskV229159, isKeywordGuideCommand, isLinkCommand, isOpenBuilderGuideCommand,
+  isRecentCommand, isReserveGuideCommand, isSettlementCommand, isSummaryCommand, isUndoCommand,
+  kakaoBulkUndoWordV229173, kakaoRangeFromKeyV229178, kakaoRangeGuideTextV229178,
+  kakaoRangeMdV229178, kakaoRangeSettleOnV229178, kakaoRangeTextV229178, kakaoRangeUndoWordV229178,
   kakaoSettlementMonthGuideTextV229164, kakaoSettlementMonthLabelV229164, kakaoSettlementParts,
   parseGroupBindCommand, parseJoinCode, parseKakaoCategoryAskV229162, parseKakaoMemberPolicyCommand,
   parseKakaoSettleRangeV229178, parseKakaoSettlementMonthV229164, readKakaoSettlementMonthV229173,

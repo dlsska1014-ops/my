@@ -57,7 +57,7 @@ import {
 } from "../auth/room-reauth.js";
 import { formatMessage, formatMessageText } from "../kakao/reply-texts.js";
 import { isDefiniteStorageFailure, isUncertainStorageWrite } from "../kakao/response-builders.js";
-import { postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
+import { kakaoEditUndoItemsV4, postgrestQuotedValueV22979 } from "../kakao/edit-session-v4.js";
 import {
   clearKakaoSelectedHousehold, findExistingKakaoHouseholdByNameV2254, getKakaoSelectedHouseholdId,
   parseBareInviteCode, sanitizeWebHouseholdNameInput,
@@ -502,10 +502,40 @@ function householdScreenRowsLogicV229154(hid = "") {
     // V22.9.184: 월급날 기준 보기 줄(payday-view:v1:<가계부>:<사용자> — my/payday-view-v229184.js)도 같다.
     ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1", "payday-view:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
+    // V22.9.185 L1: 이 가계부의 기록을 고치던 카카오 수정 창(kakao_edit_v4:<대화>:<사람> — 값에 기록 내용·금액과 가계부 번호)도 지운다. 지운 기록의 되살리기 자료는 다른 가계부의
+    // 몫이 함께 들어 있을 수 있어 아래 sweepDeletedHouseholdRowsV229154 가 이 가계부 몫만 뺀다.
+    `and(key.like.${encodeURIComponent(postgrestQuotedValueV22979("kakao_edit_v4:%"))},value.like.${encodeURIComponent(postgrestQuotedValueV22979(`%"householdId":"${hid}"%`))})`,
     // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
     // V22.9.183 매달 같은 예산의 두 줄도 같은 방식이다(남으면 예약 실행이 ‘지운 가계부’ 로 보고 치운다).
     ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid), ...Object.values(monthlyBudgetKeysV229183(hid))].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
   ].filter(Boolean).join(",");
+}
+
+// V22.9.185 L1: 카카오 되살리기 자료(kakao_edit_undo_v4: — 지운 기록 최대 10건의 내용·금액)에서 지운 가계부의 몫을 뺀 값. 그 가계부 몫이 없으면 null(고치지 않는다), 남는 몫이
+// 없으면 빈 값이다. 예전에는 가계부를 영구 삭제해도 그 사람이 다음에 카톡에서 기록을 지울 때까지 남았다(처리방침 = 가계부 데이터는 영구 삭제할 때까지).
+function kakaoUndoWithoutHouseholdV229185(value = "", hid = "") {
+  let saved = null;
+  try { saved = JSON.parse(String(value || "")); } catch (_) { return null; }
+  const items = kakaoEditUndoItemsV4(saved), left = items.filter((item) => String(item?.row?.household_id || "") !== hid);
+  if (left.length === items.length) return null;
+  return left.length ? JSON.stringify({ mark: crypto.randomUUID().slice(0, 8), items: left, expires_at: saved.expires_at }) : "";
+}
+
+// 되살리기 자료 한 줄에서 지운 가계부의 몫을 뺀다. 읽은 그 목록(mark — 쓰기마다 다르다)이 그대로일 때만 바꾸고, 그사이 그 사람이 다른 가계부의 기록을 지워 목록이 바뀌었으면 다시 읽어 뺀다
+// (V22.9.185 Codex ⑧: 읽은 값으로 덮어쓰면 방금 지운 기록의 되살리기 자료가 사라졌다). 남은 몫이 없으면 빈 값이다. 세 번 어긋나도 마지막에 읽은 값에 이 가계부 몫이 없으면 끝난 것이다(재검토 P2-08).
+async function dropHouseholdFromUndoV229185(env, row = {}, hid = "") {
+  let value = row.value;
+  for (let tries = 0; ; tries += 1) {
+    const next = kakaoUndoWithoutHouseholdV229185(value, hid);
+    if (next === null) return;
+    if (tries >= 3) throw new Error("kakao_undo_cleanup_busy");
+    const mark = String(JSON.parse(value).mark || "");
+    const params = new URLSearchParams({ key: `eq.${row.key}`, value: /^[0-9a-f-]{1,40}$/.test(mark) ? `like.{"mark":"${mark}",*` : `eq.${value}` });
+    const changed = await supabase(env, `/rest/v1/accountbook_settings?${params}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: next }) });
+    if (Array.isArray(changed) && changed.length) return;
+    value = (await supabase(env, `/rest/v1/accountbook_settings?key=eq.${encodeURIComponent(row.key)}&select=value`))?.[0]?.value;
+    if (!value) return;
+  }
 }
 
 // V22.9.154 재검토 #6·#8: 지운 가계부를 가리키는 줄의 정리(가계부 잠금 밖) — 삭제 직후(purgeHouseholdData)와 관리 화면 ‘남은 줄 정리’
@@ -541,15 +571,23 @@ async function sweepDeletedHouseholdRowsV229154(env, hid = "", pending = new Set
   }
   // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
   // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
+  // V22.9.185 L1: 같은 조회로 카카오 되살리기 자료도 찾아 이 가계부 몫을 뺀다(그런 자료가 있을 때만 줄마다 조건부 쓰기 한 번 — 위 dropHouseholdFromUndoV229185).
+  // LIKE 의 밑줄은 아무 글자 하나와도 맞지만, 이 두 접두와 한 글자만 다른 키는 코드 어디에도 없다(kakao-edit-undo-rmw: 는 뒤가 다르다).
   try {
-    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
+    const quoted = (text) => encodeURIComponent(postgrestQuotedValueV22979(text));
+    const found = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?or=(and(key.like.${quoted("kakao_selected_household_v2251:%")},value.eq.${quoted(hid)}),and(key.like.${quoted("kakao_edit_undo_v4:%")},value.like.${quoted(`%${hid}%`)}))&select=key,value&order=key.asc`, { maxRows: 1000 });
+    const undoRows = found.filter((row) => String(row.key || "").startsWith("kakao_edit_undo_v4:"));
+    const selections = found.filter((row) => !undoRows.includes(row)).map((row) => ({ key: String(row.key || ""), value: "" }));
     if (selections.length) {
       await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
+        body: JSON.stringify(selections),
       });
     }
+    let failed = null; // 한 줄이 어긋나도 다른 사람의 줄은 마저 정리하고, 남은 것이 있으면 끝에 알린다.
+    for (const row of undoRows) await dropHouseholdFromUndoV229185(env, row, hid).catch((error) => { failed = error; });
+    if (failed) throw failed;
   } catch (err) {
     pending.add("kakao_selection");
     rememberOpsEvent({ kind: "household_selection_cleanup_failed", severity: "warn", path, method: "POST", detail: "deleted household selection cleanup pending" });

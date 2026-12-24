@@ -333,14 +333,22 @@ await scene(async (fx) => {
     ["이번 달 정산", "같은 이름 사용자 분류 ‘정산’ 이 있어도 이번 달 정산"],
     ["이번 달 얼마 썼어", "이번 달 얼마 썼어 = 요약(그대로)"],
     ["얼마나 썼어", "얼마나 썼어 = 요약(그대로)"],
-    ["커피 얼마 나갔어", "분류 이름이 아닌 ‘커피’ = 요약(그대로)"],
+    ["커피 얼마 나갔어", "분류 이름이 아닌 ‘커피’ = 그 말이 든 지출(V22.9.185 — 같은 이름 분류를 넣어도 같은 답)"],
   ]) {
     const reply = await say(fx, utterance);
     const ref = refs.get(utterance);
     check(() => ok(!reply.text.startsWith("📊 이번 달 요약\n") || ref.text.startsWith("📊 이번 달 요약\n"), `② ${label} — 기준 답 꼴 (${head(ref.text)})`), `② keep ${utterance}`);
     check(() => eq(reply.text, ref.text, `② ${label} (${head(reply.text)} ≠ 기준 ${head(ref.text)})`), `② keep ${utterance}`);
   }
-  for (const utterance of ["부업 얼마 썼어", "급여 얼마 썼어", "식 얼마 썼어", "식비들 얼마 썼어", "식비랑 외식 얼마 썼어", "반려 얼마 썼어", "식비 5000원 얼마 썼어", "식비 외식 얼마 썼어", "반려동물 사료 얼마 썼어", "다음달 식비 얼마 썼어"]) {
+  // V22.9.185: 분류 이름이 아닌 대상은 그 말이 든 지출만 센다(예전에는 이번 달 전체 요약). 이름을 ‘’ 로 싸서 분류 한 장과 다르고, 끝 줄에 전체 지출이 있다.
+  for (const [utterance, first] of [
+    ["부업 얼마 썼어", "📊 이번 달 ‘부업’ 0원 · 0건"], ["급여 얼마 썼어", "📊 이번 달 ‘급여’ 0원 · 0건"], ["식 얼마 썼어", "📊 이번 달 ‘식’ 0원 · 0건"], ["식비들 얼마 썼어", "📊 이번 달 ‘식비들’ 0원 · 0건"],
+    ["식비랑 외식 얼마 썼어", "📊 이번 달 ‘식비 외식’ 12,000원 · 1건"], ["반려 얼마 썼어", "📊 이번 달 ‘반려’ 18,000원 · 1건"], ["반려동물 사료 얼마 썼어", "📊 이번 달 ‘반려동물 사료’ 18,000원 · 1건"],
+  ]) {
+    const reply = await say(fx, utterance);
+    check(() => ok(reply.text.startsWith(`${first}\n`) && /\n이번 달 전체 지출: [\d,]+원 · \d+건$/.test(reply.text) && reply.result === "ok", `② 분류 이름이 아닌 대상 ‘${utterance}’ (${head(reply.text)})`), `② target ${utterance}`);
+  }
+  for (const utterance of ["식비 5000원 얼마 썼어", "다음달 식비 얼마 썼어"]) {
     const reply = await say(fx, utterance);
     check(() => ok(!/^(?:📊|⚠️|🚨) (?:이번 달|지난달) .+ [\d,]+원 · \d+건\n/.test(reply.text), `② 분류 물음 아님 ‘${utterance}’ (${head(reply.text)})`), `② not ${utterance}`);
   }
@@ -1505,12 +1513,12 @@ for (const [label, room, pressText] of [["단톡방", true, "10번 모모 분류
     check(() => ok(rowById(fx, rows[1]).memo === "점심" && !next.text.includes("02번 내용을"), `N1 ${label} 남긴 동작 — 단추 뒤 ‘저녁’ 은 02번 내용이 아님 (${head(next.text)})`), "R2 N1");
   });
 }
-// 비교(예전 그대로): 열린 창에 직접 쓴 다른 번호의 수정(단추 꼴 아님)은 창이 받지 않고 ‘지금은 02번 기록을 고치고 있어요’ 라고 한다.
+// V22.9.185 N5: 번호·칸·값을 모두 적은 수정 말(‘수정 10번 분류 외식’)은 열린 창의 값이 아니라 그 번호의 기록을 고치는 말이다(앞 판은 ‘지금은 02번 기록을 고치고 있어요’ 로 막았다). 02번은 그대로다.
 await scene(async (fx) => {
   const rows = tenRows(fx);
   await say(fx, "수정 02번 내용");
   const typed = await say(fx, "수정 10번 분류 외식");
-  check(() => ok(typed.text.startsWith("⚠️ 지금은 02번 기록을 고치고 있어요.") && rowById(fx, rows[9]).category === "기타지출" && rowById(fx, rows[1]).memo === "점심", `N1 비교 — 직접 쓴 다른 번호 수정은 창이 막음 (${head(typed.text)})`), "R2 N1");
+  check(() => ok(typed.text.startsWith("✅ 10번 분류를 '외식'으로 변경했어요.") && rowById(fx, rows[9]).category === "외식" && rowById(fx, rows[1]).memo === "점심", `N1 비교 — 번호·칸·값을 다 적은 다른 번호 수정은 그 기록을 고친다 (${head(typed.text)})`), "R2 N1");
 });
 
 // N2(P1): 사용자 분류 자체 키워드에서 빼기와 목표 분류 키워드 표에 넣기를 한 요청(같은 설정 표 두 줄 upsert)으로 쓴다 — 그 요청이 실패하면 두 줄 다 그대로다(낱말이
@@ -1931,11 +1939,11 @@ await scene(async (fx) => {
     check(() => eq(reply.text, expected, `N9 등록된 띄어 쓴 이름 ‘${ask}’ (${head(reply.text)})`), "R2 N9");
     check(() => eq(reply.result, "ok", `N9 ‘${ask}’ 결과 머리 ok`), "R2 N9");
   }
-  // 등록되지 않은 여러 덩어리 → 예전 길(같은 답). 분류 목록 읽기만 는다(분류 표 + 설정 줄 — 2번 이하).
+  // 등록되지 않은 여러 덩어리 → V22.9.185: 그 기간에서 그 말이 든 지출만(예전에는 오늘 요약). DB 는 그 기간 요약보다 분류 목록 읽기만 는다(분류 표 + 설정 줄 — 2번 이하).
   const asked = await say(fx, "오늘 점심 얼마 썼어");
   const direct = await say(fx, "오늘 요약");
-  check(() => ok(asked.text.startsWith("📊 오늘 요약") && asked.text === direct.text, `N9 등록되지 않은 ‘오늘 점심 얼마 썼어’ → 예전처럼 오늘 요약 (${head(asked.text)})`), "R2 N9");
-  check(() => ok(asked.calls - direct.calls <= 2 && asked.calls - direct.calls >= 0, `N9 등록되지 않은 이름의 DB 호출 늘어남 ${asked.calls - direct.calls}(≤2)`), "R2 N9");
+  check(() => ok(asked.text === "📊 오늘 ‘점심’ 0원 · 0건\n내용·분류·결제수단에 그 말이 든 지출이 없어요.\n오늘 전체 지출: 0원 · 0건" && direct.text.startsWith("📊 오늘 요약"), `N9 등록되지 않은 ‘오늘 점심 얼마 썼어’ → 오늘 점심만 (${head(asked.text)})`), "R2 N9");
+  check(() => ok(asked.calls - direct.calls <= 2, `N9 등록되지 않은 이름의 DB 호출 늘어남 ${asked.calls - direct.calls}(≤2)`), "R2 N9");
   const amount = await say(fx, "주말 외식 30000원");
   check(() => ok(amount.text.includes("30,000원") && amount.text.includes("저장"), `N9 금액이 든 말은 기록(예전 길 먼저) (${head(amount.text)})`), "R2 N9");
   const summary = await say(fx, "이번 달 얼마 썼어");

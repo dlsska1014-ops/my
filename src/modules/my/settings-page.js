@@ -322,7 +322,7 @@ async function handleMyRecurringSave(request, env) {
     // V22.9.169 R-1(Codex 재검토 P2): 지출자를 고치라는 안내는 그 사람을 고를 수 있음을 확인했을 때만이다 — 참여자를 읽지 못하면 고치라고 하지 않는 안내다
     // (예전에는 읽기가 실패하면 조회 전용인 사람을 지출자로 고치라고 했다). 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남으므로
     // 하나를 지워 달라는 안내다(recurring_saved_other_recorded_applied). 참여자 읽기는 이 안내가 필요할 때만 한 번이다(이 옛 길은 만들 때 참여자를 읽지 않는다).
-    let savedMsgV229169 = "recurring_saved";
+    let savedMsgV229169 = applied.recordedThisMonthV229185 ? "recurring_saved_month_recorded" : "recurring_saved";
     if (applied.otherMemberRecorded) {
       savedMsgV229169 = "recurring_saved_other_recorded_keep";
       if (monthEndV229169 === "applied" || monthEndV229169 === "deduplicated") savedMsgV229169 = "recurring_saved_other_recorded_applied";
@@ -395,7 +395,12 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
     info.otherMemberRecorded = !recorded && strict.length > 0;
     info.otherMemberIds = info.otherMemberRecorded ? [...new Set(strict.map((item) => String(item.user_id || "")).filter(Boolean))] : [];
   }
-  if (recorded) row.last_applied_month = thisMonth;
+  // V22.9.185: 이번 달 몫을 넣지 않는다는 것을 저장 안내가 알린다(recurring_saved_month_recorded). 예전에는 말이 없어, 이름·금액이 같은 다른 지출(카드가 다른 두 보험료
+  // 등)을 새로 등록한 사람은 첫 달이 빠진 줄 몰랐다 — 화면은 ‘모두 기록했어요’ 라고 했다. 판정은 그대로다(같은 지출이 두 번 들어가지 않는 쪽).
+  if (recorded) {
+    row.last_applied_month = thisMonth;
+    if (info && typeof info === "object") info.recordedThisMonthV229185 = true;
+  }
   return recorded;
 }
 

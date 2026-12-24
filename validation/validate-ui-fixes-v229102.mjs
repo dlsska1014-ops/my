@@ -247,7 +247,8 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   const otherRow = db.accountbook_recurring.find((row) => row.memo === "주말 장보기");
   ok(otherRow && otherRow.user_id === "user-bin" && String(otherRow.last_applied_month || "") !== "2026-07", "그 규칙은 이번 달 ‘반영됨’으로 적지 않아 이번 달 자동 반영이 된다");
   const mine = await rule("7월 월급", 3200000, "income", 1);
-  ok(mine.status === 303 && /msg=recurring_saved(?!_)/.test(mine.location), "내가 적은 같은 기록이면 예전처럼 저장만 알린다");
+  // V22.9.185: 이번 달 몫을 넣지 않는다는 것을 저장 안내가 알린다(예전에는 저장만 알려 첫 달이 빠진 줄 몰랐다).
+  ok(mine.status === 303 && /msg=recurring_saved_month_recorded(?!_)/.test(mine.location), "내가 적은 같은 기록이면 이번 달 몫은 넣지 않는다고 알린다");
   const mineRow = db.accountbook_recurring.find((row) => row.memo === "7월 월급");
   ok(mineRow && mineRow.last_applied_month === "2026-07", "내 기록이 있으면 이번 달은 반영된 것으로 적는다(중복 방지)");
   // V22.9.151 계획·리포트 개편: 옛 설정 주소의 안내 값(msg)은 예산 화면으로 그대로 넘어가고(303), 넘겨 간 화면이 그 안내를 사람 말로 보인다.

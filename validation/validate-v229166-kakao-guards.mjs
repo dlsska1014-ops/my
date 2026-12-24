@@ -751,7 +751,7 @@ checkAt(() => {
   eq(GUARDS.kakaoRecordGuardV229120(won, wonRows, TODAY)?.text, askText("5,000", "5,000"), "K1 안전망: 원화 기호 맨 금액의 답(가리킨 글은 금액 자리·고정 예문)");
   eq(PARSER.parseMultipleTransactions("5,000커피 4,500", {}).map((r) => `${r.amount}:${r.memo}`).join(","), "4500:5,000커피", "K1 해석기: 기호를 뺀 금액 자리를 붙인 글은 한 건으로 읽힌다(그래도 예문으로 쓰지 않는다 — 돈이라고 적은 글이다)");
   // 저장한 답으로 읽히는 예문: 받은 글로 만든 예문에 저장했다는 말이 들어가면 고정 예문이다(답 전체가 반복 방지의 판정에 걸리지 않는다). 첫 예문·이름 뒤 수의 예문 둘 다.
-  eq(PARSER.parseMultipleTransactions("5000헬스장 등록했어요 30000", {}).map((r) => `${r.amount}:${r.memo}`).join(","), "30000:5000헬스장 등록했어요", "K1 해석기: ‘5000헬스장 등록했어요 30000’ 은 한 건으로 읽힌다(저장했다는 말만 아니면 예문이 됐을 글)");
+  eq(PARSER.parseMultipleTransactions("5000헬스장 등록했어요 30000", {}).map((r) => `${r.amount}:${r.memo}`).join(","), "30000:5000헬스장 등록" /* V22.9.185: 공손한 말끝도 메모에서 뗀다 */, "K1 해석기: ‘5000헬스장 등록했어요 30000’ 은 한 건으로 읽힌다(저장했다는 말만 아니면 예문이 됐을 글)");
   eq(exampleOf("5000 헬스장 등록했어요 30000", PARSER.parseMultipleTransactions("5000 헬스장 등록했어요 30000", {})), `예: ${FIXED_EXAMPLE}`, "K1 안전망: 저장했다는 말이 든 첫 예문은 쓰지 않는다");
   eq(PARSER.parseMultipleTransactions("헬스장 등록했어요500 30000", {}).map((r) => `${r.amount}:${r.memo}`).join(","), "30000:헬스장 등록했어요500", "K1 해석기: ‘헬스장 등록했어요500 30000’ 도 한 건으로 읽힌다");
   eq(exampleOf("헬스장 등록했어요 500 30000", PARSER.parseMultipleTransactions("헬스장 등록했어요 500 30000", {})), `예: ${FIXED_EXAMPLE}`, "K1 안전망: 저장했다는 말이 든 이름 뒤 수의 예문도 쓰지 않는다");

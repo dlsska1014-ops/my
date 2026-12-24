@@ -44,6 +44,7 @@ import {
 import { bindKakaoGroupByInviteCode, kakaoRoomBindDoneText } from "./group-links-first-record.js";
 import { supabase } from "../data/supabase-client.js";
 import { KAKAO_SETTLEMENT_DEFAULT_NAME_V229134 } from "./simple-commands.js";
+import { isKakaoNoTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import {
   addDays, currentMonthKst, formatDate, nowKstDate, validMonth,
@@ -641,7 +642,8 @@ function isKakaoCreateConfirmYes(text = "") {
 
 function isKakaoCreateConfirmNo(text = "") {
   const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
-  return /^(아니|아니요|아냐|안돼|안 돼|다시|바꿀래|이름 바꿀래|다른 이름|이름 다시 입력|이름 바꾸기|이름 수정)$/i.test(t);
+  // V22.9.185 N25: ‘아니야’·‘싫어’·‘ㄴㄴ’ 도 거절이다 — 이름 확인에서 ‘가계부 이름을 ‘아니야’로 바꿔서 만들까요?’ 라고 물었다.
+  return /^(아니|아니요|아냐|안돼|안 돼|다시|바꿀래|이름 바꿀래|다른 이름|이름 다시 입력|이름 바꾸기|이름 수정)$/i.test(t) || isKakaoNoTalkV229185(t);
 }
 
 function isKakaoReservedCreateFlowReply(text = "") {
@@ -1070,8 +1072,17 @@ function isKakaoPeriodRecordAskV229159(text = "") {
   return KAKAO_PERIOD_RECORD_ASK_V229159.test(t) || KAKAO_WEEKLY_ASK_V229159.test(t);
 }
 
+// V22.9.185: 연도 말이 붙은 달(‘작년 12월 요약’·‘내년 1월 1일 요약’)은 그 해로 읽는다 — 예전에는 연도 말을 버려 ‘작년 12월 요약’ 에 올해 12월을 답했다. ‘12/20’ 은 12월 20일이다
+// (예전에는 ‘12/20 얼마 썼어’ 에 이번 달 전체를 답했다). 물음의 기간만 고른다 — 기록의 날짜 읽기와는 따로다.
+function kakaoPeriodWordsV229185(text = "") {
+  const shift = { "재작년": -2, "작년": -1, "지난해": -1, "올해": 0, "금년": 0, "내년": 1 }, year = nowKstDate().getFullYear();
+  return String(text || "")
+    .replace(/(^|\s)(\d{1,2})\s*\/\s*(\d{1,2})일?(?=\s|$|에)/, (whole, head, m, d) => Number(m) >= 1 && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31 ? `${head}${Number(m)}월 ${Number(d)}일` : whole)
+    .replace(/(^|\s)(재작년|작년|지난해|올해|금년|내년)\s*(?=\d{1,2}\s*월)/, (whole, head, word) => `${head}${year + shift[word]}년 `);
+}
+
 function parseKakaoSummaryRange(text = "") {
-  let t = normalizeText(text);
+  let t = kakaoPeriodWordsV229185(normalizeText(text));
   // V22.9.76 감사 A-13: ‘저번달’·‘전달’·‘저번주’는 지난달·지난주와 같은 말이다. 예전에는 기간을 못 읽어 이번 달로 답했다.
   t = t.replace(/^(?:저번\s*달|전달|전월)(?=\s|$|요약|수입|얼마)/, "지난달").replace(/^저번\s*주(?=\s|$|요약|수입|얼마)/, "지난주");
   // V22.9.159(제보 점검 2026-12-05 — K1): 주·달을 가리킨 기록 목록 말(‘이번 주 기록’·‘지난달 내역 보여줘’)과 ‘주간 기록’·‘주간 요약’ 은 그 기간의 요약으로
@@ -1230,6 +1241,7 @@ async function kakaoDateSummaryText(env, household = {}, user = {}, range = null
 //   예전 지난주 읽기, 6,000행 상한도 지난주에만). 지지난주를 끝까지 읽지 못했으면 대비 줄을 뺀다. 환불 차감은 예전과 같은 범위(지난주)만 읽는다 — 연결한 환불
 //   읽기는 거래 날짜 차례가 아니라 날짜로 멈출 수 없으므로 범위를 넓히면 GET 이 늘 수 있다. 그래서 환불 연결을 켜고 환불 표를 읽은 곳(지지난주 차감을 모름)은 대비
 //   줄을 뺀다. Codex 재검토 R2-5: 켰어도 환불 표가 없으면(404 — 읽기 결과 ‘쓸 수 없음’) 두 주 모두 차감이 없으므로 대비 줄을 둔다(아래 refund.available 조건).
+const KAKAO_SUMMARY_TOO_MANY_TEXT_V229185 = "이 기간에는 기록이 너무 많아 합계를 정확히 계산하지 못했어요. 기간을 줄여(예: 이번주, 9월) 다시 물어봐 주세요.";
 async function kakaoDateSummaryParts(env, household = {}, user = {}, range = null, origin = "") {
   const weekCard = range?.label === "지난 주" && range.focus !== "income";
   const priorStart = weekCard ? kakaoShiftYmdV229163(range.start, -7) : "";
@@ -1240,7 +1252,7 @@ async function kakaoDateSummaryParts(env, household = {}, user = {}, range = nul
   } catch (err) {
     if (!isRowLimitExceededError(err)) throw err;
     // 일부 기록만으로 합계를 말하지 않는다(QA B05).
-    return { empty: false, text: "이 기간에는 기록이 너무 많아 합계를 정확히 계산하지 못했어요. 기간을 줄여(예: 이번주, 9월) 다시 물어봐 주세요." };
+    return { empty: false, text: KAKAO_SUMMARY_TOO_MANY_TEXT_V229185 };
   }
   // V22.9.119 N-5: ‘이번 주’ 요약(‘이번 주 얼마 썼어’ 포함)은 웹 주간 숫자(종합 리포트 주간 리포트·홈)처럼 월요일~오늘만 더한다. 오늘 뒤 날짜로 미리 적은 기록은 빼고
   //   한 줄로 알린다(예전에는 일요일까지 더해 웹 46,000원 ↔ 카카오 166,000원). ‘이번 달’(이번 달을 가리키는 ‘N월 요약’ 포함)은 홈과 같은 등록액 그대로 두고
@@ -1408,7 +1420,8 @@ async function kakaoMemberPolicyReply(env, { household = {}, user = {}, role = "
 export {
   KAKAO_BUDGET_PIECE_END_V229180, KAKAO_JOIN_PICK_BUSY_V229162,
   KAKAO_RETIRED_ROOM_RESTART_LINES_V229132, KAKAO_RETIRED_ROOM_RESTART_REPLIES_V229132,
-  KAKAO_ROOM_RESTART_COMMAND_V229133, beginKakaoHouseholdChoice, classifyKakaoBudgetV229181,
+  KAKAO_ROOM_RESTART_COMMAND_V229133, KAKAO_SUMMARY_TOO_MANY_TEXT_V229185,
+  beginKakaoHouseholdChoice, classifyKakaoBudgetV229181,
   clearKakaoAutoSelectionsForHouseholdV229162, clearKakaoSelectedHousehold,
   confirmKakaoSelectionWriteV229162, copyKakaoBudgetsFromPreviousMonth,
   findExistingKakaoHouseholdByNameV2254, getHouseholdById, getKakaoSelectedHouseholdId,
@@ -1422,13 +1435,13 @@ export {
   kakaoCategoryAliasV229167, kakaoCreateKindPromptText, kakaoDateSummaryParts,
   kakaoHouseholdChoiceQuickReplies, kakaoHouseholdLabelParts, kakaoHouseholdListLines,
   kakaoHouseholdReplyName, kakaoInviteManagementText, kakaoInviteNotAllowedText,
-  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText,
-  kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText, kakaoUnlinkedRoomStateLine, maybeKakaoCta,
-  parseBareInviteCode, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoCreateKind, parseKakaoHouseholdChoice,
-  parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput, saveKakaoBudget,
-  setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162, suggestedHouseholdName,
-  writeKakaoSelectionIfUnchangedV229162,
+  kakaoManageableHouseholds, kakaoMemberPolicyReply, kakaoPeriodWordsV229185,
+  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
+  kakaoUnlinkedRoomStateLine, maybeKakaoCta, parseBareInviteCode, parseBudgetMonthHint,
+  parseDirectBudgetSetCommand, parseInviteCodeJoinCommand, parseKakaoCreateKind,
+  parseKakaoHouseholdChoice, parseKakaoSummaryRange, plausibleHouseholdNameAtKindStep,
+  resolveBudgetCategoryName, sanitizeHouseholdNameInput, sanitizeWebHouseholdNameInput,
+  saveKakaoBudget, setKakaoSelectedHousehold, setKakaoSelectedHouseholdLockedV229162,
+  suggestedHouseholdName, writeKakaoSelectionIfUnchangedV229162,
 };
 // @build:exports-end

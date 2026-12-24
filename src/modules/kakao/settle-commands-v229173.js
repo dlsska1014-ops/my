@@ -31,6 +31,7 @@ import {
   kakaoSettlementParts, parseKakaoSettleRangeV229178, parseKakaoSettlementMonthV229164,
   readKakaoSettlementMonthV229173, readKakaoSettlementRangeV229178,
 } from "./simple-commands.js";
+import { isKakaoNoTalkV229185, isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
 import { extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
@@ -163,7 +164,8 @@ function parseKakaoBulkPayerV229173(text = "") {
 // P1-2: 예전에는 ‘확인’·‘응’·‘표시하기’ 도 승인이었다). 그때의 다른 승인 말은 같은 확인을 다시 보인다(again — 다시 보인 확인의 5분이 새로 시작된다).
 function kakaoBulkAnswerV229173(text = "", { flow = "", data = {} } = {}) {
   const t = kakaoBulkTextV229173(text);
-  if (KAKAO_BULK_NO_V229173.test(t)) return "no";
+  // V22.9.185 N25: 취소하는 말 한 벌과 ‘표시하지 마세요’·‘바꾸지 마’ 도 그만두라는 말이다. 예전에는 못 알아들은 채 확인이 열려 있어, 이어서 보낸 ‘네’ 가 표시를 했다.
+  if (KAKAO_BULK_NO_V229173.test(t) || isKakaoStopTalkV229185(t) || isKakaoNoTalkV229185(t) || /^(?:아직\s?)?(?:정산\s?)?(?:완료\s?)?(?:(?:로|처리|표시)\s?)?(?:표시하지|하지|바꾸지|누르지)\s?(?:마|마요|마세요|말아\s?(?:줘|주세요))$/.test(t)) return "no";
   const loose = t === (flow === "settle_month" ? "표시하기" : "바꾸기") || KAKAO_BULK_YES_V229173.test(t);
   const named = data?.range !== undefined ? kakaoRangeTextV229178 : kakaoBulkNamedTextV229173;
   const pressed = !!data?.word && named(text) === named(data.word);
@@ -384,15 +386,16 @@ function kakaoBulkMonthNumberV229173(month = "") {
   const short = `${Number(month.slice(5, 7))}월`;
   return kakaoBulkMonthV229173(short) === month ? short : `${month.slice(0, 4)}년${short}`;
 }
-const kakaoBulkMonthWordV229173 = (month = "") => (month === currentMonthKst() ? "이번 달" : kakaoBulkMonthNumberV229173(month));
 // 단톡방 단추는 이름(14자 이하)을 그대로 보낸다. 그보다 긴 말은 단추로 내지 않는다.
 function kakaoBulkButtonsV229173(words = []) {
   return words.filter((word) => word && word.length <= 14).map((word) => [word, word]);
 }
-const kakaoSettleDoneWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month)} 정산 완료`;
-const kakaoUnsettledWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month)} 미정산 내역`;
+// V22.9.185 L8: 단추는 이번 달도 ‘12월 정산 완료’ 처럼 달 이름으로 보낸다. 예전의 [이번 달 정산 완료] 는 12월 31일 답에 남은 것을 1월 1일에 누르면 1월을 완료로 물었다(표시한 뒤 1월
+// 지출이 다음 정산에서 빠졌다). 사람이 ‘이번 달 정산 완료’ 라고 치는 길은 그대로다.
+const kakaoSettleDoneWordV229173 = (month) => `${kakaoBulkMonthNumberV229173(month)} 정산 완료`;
+const kakaoUnsettledWordV229173 = (month) => `${kakaoBulkMonthNumberV229173(month)} 미정산 내역`;
 // 그 달 정산을 다시 보는 말(‘정산’·‘11월 정산’). 지난 달에 한 일 뒤에 ‘정산’ 을 권하면 이번 달이 나온다.
-const kakaoSettlementWordV229173 = (month = "") => (!month || month === currentMonthKst() ? "정산" : `${kakaoBulkMonthWordV229173(month)} 정산`);
+const kakaoSettlementWordV229173 = (month = "") => (!month || month === currentMonthKst() ? "정산" : `${kakaoBulkMonthNumberV229173(month)} 정산`);
 const kakaoBulkButtonMonthV229173 = (text = "") => kakaoBulkMonthV229173(kakaoBulkNamedTextV229173(text).match(/^(?:\d{4}년)?\d{1,2}월/)?.[0] || "");
 
 // 승인 단추의 이름(14자까지). 정산 완료는 달과 건수, 지출자 바꾸기는 달과 누구→누구를 넣는다: 대화에 남은 앞 카드의 단추가 지금 확인을 승인하지 않게. 긴 이름은 앞 두 글자만 쓴다.
@@ -431,7 +434,7 @@ const kakaoBulkStaleReplyV229173 = (note, month = "", word = kakaoSettlementWord
 
 // 정산 답(정산 명령과 ‘지난달 정산 완료했어?’). 소유자·관리자에게는 그 달을 정산 완료로 표시하는 단추를 단다.
 // V22.9.176(단톡방만 — 1:1 답은 그대로):
-//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [이번 달 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
+//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [12월 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
 //    그 기록이 빠진다(‘이번 달 정산 완료’ 라고 치는 길은 그대로다).
 //  · 둘 이상이 나누는 방의 정산 답에는 맨 아래에 [다른 방에서도 쓰기] 를 단다(물은 사람이 누구든). 운영 변수로 끌 수 있다(response-builders.js kakaoInviteButtonOnV229176).
 // V22.9.178: range(기간 정산 — simple-commands.js parseKakaoSettleRangeV229178)를 받으면 그 기간 정산 답이다. 완료 단추는 그 기간의 완료 말이고(14자에 들 때만 — 아니면 답 글이

@@ -459,7 +459,8 @@ const AB_DATE_PHRASES = [
   "(?:지지난\\s*주|저저번\\s*주|지난\\s*주|저번\\s*주|전주|이번\\s*주|금주|다음\\s*주|내주|지지난번|지지난|저저번|지난번|지난|저번|이번|다음|(?:돌아|다가)?오는)?\\s*[월화수목금토일]요일",
 ];
 // 달 없이 쓴 ‘25일’은 머리 날짜로만 본다. 뒤 조각의 ‘숙박 2일’·‘주차 3일’은 기간이기도 해서 조각의 제 날짜로 보면 머리 날짜를 잃는다(예전 그대로 머리 날짜).
-const AB_DATE_DAY_ONLY = "\\d{1,2}일(?=\\s|$)";
+// V22.9.185 N38: ‘3일 전에’ 의 ‘3일’ 은 날이 아니다(‘3일 전에 커피 4500 빵 3000’ 의 빵이 12월 3일이 됐다).
+const AB_DATE_DAY_ONLY = "\\d{1,2}일(?=\\s|$)(?!\\s*[전후](?:에는|에도|엔|에)?(?:\\s|$))";
 // 머리 날짜: 하루 말 바로 뒤에 때 말이 아닌 글자가 붙으면("오늘의집", "내일배움카드") 날짜가 아니다(예전 규칙 그대로, ‘모레’ 포함).
 const AB_LEADING_DATE_GUARD = new RegExp(`^(?:${AB_DATE_DAY_WORDS})(?!(?:${AB_DATE_DAY_PARTS})(?:\\s|$))[가-힣A-Za-z]`);
 const AB_LEADING_DATE_HINT = new RegExp(`^((?:${AB_DATE_DAY_WORDS}|${AB_DATE_PHRASES.join("|")}|${AB_DATE_DAY_ONLY})\\s*)`);
@@ -470,6 +471,16 @@ const AB_PIECE_DATE_HINT = new RegExp([
   "(오늘|금일|지금|방금|어제|전날|그제|그저께|엊그저께|어젯밤|엊저녁|엊그제|그끄저께|그끄제|내일|지난\\s*달|저번\\s*달|이번\\s*달|이달|다음\\s*달|담달|(?<![주연])말일(?!정(?![산기])|당(?!일))|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\\s*[전후](?=\\s|$)|(?:^|\\s)(?:\\d{1,2}|한|두|세|네|일|이|삼|사)\\s*(?:일|주일|주|달|개월)\\s*[전후](?=\\s|$)|20\\d{2}[.\\-/년\\s]+\\d{1,2}|\\d{1,2}\\s*월\\s*\\d{1,2}|[월화수목금토일]요일)",
   `(?:^|\\s)(?:(?:${AB_DATE_DAY_WORDS})(?=(?:${AB_DATE_DAY_PARTS})?(?:\\s|$))|${AB_DATE_PHRASES.join("|")})`,
 ].join("|"));
+
+// V22.9.185 N38: 조사가 붙은 머리 날짜로 시작해 한 줄에 여러 건을 이어 쓴 글(‘20일에 병원 12000 약국 6800’·‘어제는 커피 4500 빵 3000’·‘이틀 전에 …’)은 뒤 건이 오늘로 저장됐다(쉼표나 줄로 나눈 글은 글 접기가 조사를 떼어
+// 이어 준다). 첫 건만 떼어 보면 글 접기가 이미 그 날로 읽는 정확한 꼴(날 말 + 낱말 하나 + 금액 — foldInputWidth 의 Q-106·Q-114)일 때만 그 날짜를 돌려준다. ‘어제도 마셨는데 오늘 또 커피 4000’·‘어제는 운동하고 물 1500’
+// 처럼 그 꼴이 아니면 예전 그대로다. ‘지난 20일 커피 4500 빵 3000’ 은 ‘지난’ 을 뗀 날짜다(‘지난 20일 동안’ 은 기간이라 보지 않는다).
+function headDateWithParticleV229185(piece) {
+  // ‘어제랑 똑같이 커피 4000’ 의 ‘어제’ 처럼 금액 없는 앞 조각은 보지 않는다. 조사 없이 날짜로 시작하는 글(번호 목록의 ‘1. 어제 커피 4500⏎2. 오늘 택시 3000⏎3. 간식 2000’)은 부르는 곳이 이미 정한 그대로 둔다.
+  if (!piece || !findAmountTokenSpans(piece).length || extractLeadingDateHint(piece)) return "";
+  const last = /^지난\s*((?:[1-9]|[12]\d|3[01])일)\s+(?!동안|간|치|내내)[가-힣A-Za-z]+\s+\d[\d,]*\s*[만천]?\s*원?$/.exec(piece);
+  return last ? last[1] : extractLeadingDateHint(foldInputWidth(piece, true));
+}
 
 function hasDateHint(text) {
   // V22.9.34 감사 N6·D4·D8: 엊그제·그끄저께, 말일, "일주일/이틀/한 달 전" 도 날짜 표현이다(quickInputDate 와 같은 말).
@@ -543,6 +554,8 @@ function splitTransactionClauses(text) {
     return joined;
   });
   let datePrefix = extractLeadingDateHint(raw);
+  const headed = datePrefix || !firstPass.length || sourceLines.length > 1 ? "" : headDateWithParticleV229185(splitByAmountEnds(firstPass[0])[0]); // V22.9.185 N38 — 한 줄에 이어 쓴 글만(줄마다 적은 목록은 예전 그대로)
+  if (headed) datePrefix = headed;
   // V22.9.93 Q-56: 머리 날짜는 ‘7월 3일’ 꼴로 붙인다. ‘7.3’ 그대로 붙이면 다음 조각의 ‘만원’ 과 이어져 7.3만 = 73,000원이 됐다.
   const carryDate = (date) => date.replace(/(^|\s)(\d{1,2})[.\/-](\d{1,2})일?$/, "$1$2월 $3일");
   const clauses = [];
@@ -552,11 +565,15 @@ function splitTransactionClauses(text) {
     if ((isDateOnlyPiece(part) && !raw.includes(`${part}랑 `) && !raw.includes(`${part}하고 `)) || dayHeads.has(at)) datePrefix = part;
     // V22.9.93 Q-117: 줄 전체에서 한 조각이어도 그 조각만 보면 금액이 둘일 수 있다(‘커피 5000점심 9000 택시 3000’ 의 앞 조각). 다시 나누지 않으면 뒤 금액이 메모로 사라진다.
     const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds);
-    for (let piece of pieces) {
+    for (let [k, piece] of pieces.entries()) {
       const own = hasDateHint(piece) && !sharedDate.has(at);
+      // V22.9.185 Codex 재검토 P1-06: 날짜로 시작한 한 줄 글에서 뒤 조각이 다른 날로 시작하면, 그 뒤의 날짜 없는 조각은 그날을 잇는다(‘어제 커피 4500 오늘 빵 3000 우유 2000’ 의 우유가 어제로
+      // 저장됐다). 줄마다 적은 목록과 ‘3일 전’ 처럼 사이를 세는 말은 예전 그대로다.
+      const later = datePrefix && own && sourceLines.length === 1 && (at || k) ? extractLeadingDateHint(piece) || headDateWithParticleV229185(piece) : "";
       // V22.9.81 U-24: 머리 날짜로 시작하는 조각(첫 조각)에는 다시 붙이지 않는다. 달 없는 ‘25일’은 조각 날짜 판정에 없어 두 번 붙으면 메모에 ‘25일’이 남는다.
-      if (datePrefix && !hasDateHint(piece) && !`${piece} `.startsWith(`${datePrefix} `)) piece = `${carryDate(datePrefix)} ${piece}`;
+      if (datePrefix && !hasDateHint(piece) && !`${piece} `.startsWith(`${datePrefix} `) && !(headed && at === 0 && k === 0)) piece = `${carryDate(datePrefix)} ${piece}`;
       if (piece.trim()) { clauses.push(piece.trim()); ownDate.push(own); }
+      if (later && !/[전후]$/.test(later)) datePrefix = later;
     }
   }
   if (dateJoined) clauses.dateJoined = true;

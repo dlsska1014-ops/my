@@ -133,9 +133,9 @@ import {
 import { memberCodeSeenResponseV229121 } from "../my/member-code.js";
 import { handleMyBackupCsv, handleMyBackupPage, handleMyImport } from "../my/backup-import.js";
 import {
-  AUDIT_RETENTION_CALLS_V22995, SCHEDULED_RUN_LOG_CALLS, cleanupTransactionAuditRetentionV22995,
-  handleRecurringCronApply, mergeScheduledCleanupV22995, recordScheduledRun, runRecurringAutoApply,
-  scheduledRunErrorCode,
+  AUDIT_RETENTION_CALLS_V22995, SCHEDULED_RUN_LOG_CALLS, cleanupKakaoEditRowsV229185,
+  cleanupTransactionAuditRetentionV22995, handleRecurringCronApply, mergeScheduledCleanupV22995,
+  recordScheduledRun, runRecurringAutoApply, scheduledRunErrorCode,
 } from "../cron/recurring-auto-apply.js";
 import {
   handleMyBudgetBulkSave, handleMyBudgetCopyV229182, handleMyGroupsPage,
@@ -1819,6 +1819,7 @@ const ACCOUNTBOOK_WORKER = {
       const auditCleanup = await cleanupTransactionAuditRetentionV22995(env);
       run.cleanup = mergeScheduledCleanupV22995(run.cleanup, auditCleanup);
       if (auditCleanup.error) run.errors.push(`cleanup:${auditCleanup.error}`);
+      await cleanupKakaoEditRowsV229185(env); // V22.9.185 L1: 기한이 지난 카카오 되살리기 자료·수정 창(떼어 둔 몫이 남을 때만, 던지지 않는다)
       rememberOpsEvent({ kind: "scheduled", severity: "info", path: "/cron/recurring/apply", method: "SCHEDULED", detail: firstError ? "recurring auto apply + free reports + nlu retention completed with errors" : "recurring auto apply + free reports + nlu retention completed" });
       // N-18: 아래에서 던질 실행은 error, 단계 하나라도 덜 끝났거나 정리가 실패하면 partial. 기록 저장은 실패해도 던지지 않는다.
       run.status = firstError ? "error" : (run.recurring?.ok === false || run.budgets?.ok === false || run.reports?.ok === false || run.cleanup?.error) ? "partial" : "ok";

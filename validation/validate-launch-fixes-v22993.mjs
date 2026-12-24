@@ -158,7 +158,7 @@ const fromAsset = (source, name) => {
 };
 const { foldInputWidth } = await import("../src/modules/client/shared-input-nlu.js");
 const sentences = [...dayCases.map((item) => item[0]), "회비 12.000원", "월세 1.200.000원", "7.3 커피 4000", "오늘의집 30000", "금일봉 100000", "어제의커피 4500", "어제자 신문 2000", "내일배움카드 50000", "１２,０００원 점심"];
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of sentences) eq(browser(text), foldInputWidth(text), `${path} ‘${text}’ 이 서버와 같다`);
@@ -262,7 +262,7 @@ ok(!/\bgetHouseholdMemberRole\b/.test(read("src/modules/auth/kakao-oauth.js")), 
 // ── Q-4 제출 잠금이 눌린 버튼의 값을 지우지 않는다 ─────────────────────────────────
 // 실제 클릭은 제출 이벤트 → 마이크로태스크(잠금) → 보낼 값 모으기 순서로 간다. 막힌 버튼은 보낼 값에서 빠진다.
 // 스크립트의 button.click() 은 잠금이 값을 모은 뒤에 돌아 이 결함이 보이지 않았다. 아래 흉내는 실제 클릭 순서를 따른다.
-const guidedCode = fromAsset(await assetText("/assets/mobile-home-v229181.js"), "guidedUiUxClientMain");
+const guidedCode = fromAsset(await assetText("/assets/mobile-home-v229185.js"), "guidedUiUxClientMain");
 const submitLock = ({ cancelled = false, submitterOutside = false } = {}) => {
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -499,7 +499,7 @@ await withClock("2026-07-15", async () => {
   }
   for (const text of notDates) eq(rowsOf(text).length, 0, `Q-1 ‘${text}’ 는 날짜를 짐작해 저장하지 않는다`);
 });
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js"]) {
   const code = fromAsset(await assetText(path), "foldInputWidth");
   const browser = vm.runInNewContext(`(${code})`);
   for (const text of [...digitCases.map((item) => item[0]), ...notAmounts, ...dayWordCases.map((item) => item[0]), ...notDates]) {
@@ -646,7 +646,7 @@ await fixture(async (fx) => {
 // ── Q-26 웹 한 줄 입력의 금액 둘(이 폼은 한 번에 한 건만 저장한다) ─────────────────────────
 {
   const { normalizeInputText } = await import("../src/modules/client/shared-input-nlu.js");
-  const home = await assetText("/assets/mobile-home-v229181.js");
+  const home = await assetText("/assets/mobile-home-v229185.js");
   const scan = (text) => normalizeInputText(normalizeInputText(foldInputWidth(text)));
   const count = vm.runInNewContext(`${fromAsset(home, "moneyTokenSpans")}\n${fromAsset(home, "quickAmountCount")}\nquickAmountCount`);
   for (const [text, expected] of [
@@ -1274,13 +1274,13 @@ const { BUDGET_PREVIEW_JS_PATH } = await import("../src/modules/client/lucian-d-
 ok(BUDGET_PREVIEW_JS_PATH !== "/assets/accountbook-budget-preview-v22993.js" && /^\/assets\/accountbook-budget-preview-v\d+\.js$/.test(BUDGET_PREVIEW_JS_PATH), `예산 미리보기 스크립트의 지금 주소(${BUDGET_PREVIEW_JS_PATH})도 대조한다`);
 const BUDGET_PREVIEW_ASSETS = ["/assets/accountbook-budget-preview-v22993.js", BUDGET_PREVIEW_JS_PATH];
 const amountSentences = [...wordAmountCases.map((item) => item[0]), ...wordPayCases.map((item) => item[0]), ...wordRefused, ...clauseCases.map((item) => item[0]), ...dateClauseCases.map((item) => item[0])];
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js", ...BUDGET_PREVIEW_ASSETS]) {
   const code = fromAsset(await assetText(path), "moneyTokenSpans");
   const browser = vm.runInNewContext(`(${code})`);
   ok(!/\(\?<[=!]/.test(code), `${path} moneyTokenSpans 에 lookbehind 가 없다`);
   for (const text of amountSentences) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js"]) {
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const text of amountSentences) eq(dateFn(foldInputWidth(text), "2026-07-15"), quickInputDate(foldInputWidth(text), "2026-07-15"), `${path} ‘${text}’ 의 날짜가 서버와 같다`);
 }
@@ -2408,8 +2408,8 @@ const round7Cases = [
   ["어제는 어제고 치킨 2만원", "20000"],
   ["오늘 말고 내일 갈 거라 커피 4000", "4000"],
   ["1/2에 샀어 3000", "?"],
-  ["7/3에 제주 커피 4000", "?"],
-  ["7/3에 저녁 치킨 20000", "?"],
+  ["7/3에 제주 커피 4000", "4000@07-03"], // V22.9.185: 그날로 읽는다(예전에는 되물었다)
+  ["7/3에 저녁 치킨 20000", "20000@07-03"],
   ["어제만 해도 커피 5000", "5000"],
   ["오늘만은 커피 4000", "4000"],
   ["커피 4000 오늘만 특가", "4000"],
@@ -2483,11 +2483,12 @@ const parseCases = [
   ["상품권 10000원짜리 9000", [[9000, "상품권 10000원짜리", TODAY]]], ["주유 5만원어치 49000", [[49000, "주유 5만원어치", TODAY]]], ["만원짜리 상품권 9000", [[9000, "만원짜리 상품권", TODAY]]], ["1000원짜리 3개 3000원", [[3000, "1000원짜리 3개", TODAY]]],
   // Q-81 금액 뒤 끝맺음. 단위가 있거나 세 자리 이상일 때만 금액이다.
   ["커피 4000이랑 택시 8000", [[4000, "커피", TODAY], [8000, "택시", TODAY]]], ["커피 4000 이랑 택시 8000", [[4000, "커피", TODAY], [8000, "택시", TODAY]]], ["택시 3만이랑 커피 4000", [[30000, "택시", TODAY], [4000, "커피", TODAY]]], ["택시 3만이", [[30000, "택시", TODAY]]], ["택시 3만이 나왔어", [[30000, "택시 나왔어", TODAY]]], ["택시 3만이천", [[32000, "택시", TODAY]]],
-  ["택시 5000이요", []], ["택시 오천쯤", []], ["택시 만원이요", []], ["택시 5000원이요", [[5000, "택시", TODAY]]], ["택시 5000임", []], ["택시 5000 쯤", [[5000, "택시", TODAY]]], ["택시 오천이요", []],
+  ["택시 5000이요", [[5000, "택시", TODAY]]] /* V22.9.185 N39 */, ["택시 오천쯤", []], ["택시 만원이요", []], ["택시 5000원이요", [[5000, "택시", TODAY]]], ["택시 5000임", [[5000, "택시", TODAY]]] /* V22.9.185 N39 */, ["택시 5000 쯤", [[5000, "택시", TODAY]]], ["택시 오천이요", []],
   ["택시 삼만 오천쯤", []], ["택시 삼만 오천이요", []], ["택시 만 오천쯤", []],
   ["명품 백에 3만원", [[30000, "명품 백에", TODAY]]], ["커튼 천에 300원", [[300, "커튼 천에", TODAY]]], ["오랜만에 커피 4000", [[4000, "오랜만에 커피", TODAY]]], ["택시 천요", []], ["택시 만쯤", []],
   // 원 없는 금액의 끝맺음은 저장하지 않고 다시 묻는다. 번호·측정값·설명과 글로는 가릴 수 없다.
-  ["커피 4000이요 택시 8000이요", []], ["커피 4000임 택시 8000임", []], ["커피 4000에 택시 8000에", []], ["커피 4000쯤 택시 8000쯤", []], ["점심 1만2천이요 저녁 2만이요", []], ["커피 사천이요 택시 팔천이요", []], ["점심 만원이요 저녁 이만원이요", []],
+  // V22.9.185 N39: 앞에 낱말이 있고 1,000 이상이며 0 으로 끝나는 맨 숫자 뒤의 맺는 말(이요·임·쯤 …)만 띄어 쓴 꼴(‘택시 5000 이요’)과 같게 읽는다 — 아래 키·사이즈·연도·번호·범위는 그대로 되묻는다.
+  ["커피 4000이요 택시 8000이요", [[4000, "커피", TODAY], [8000, "택시", TODAY]]], ["커피 4000임 택시 8000임", [[4000, "커피", TODAY], [8000, "택시", TODAY]]], ["커피 4000에 택시 8000에", []], ["커피 4000쯤 택시 8000쯤", [[4000, "커피", TODAY], [8000, "택시", TODAY]]], ["점심 1만2천이요 저녁 2만이요", []], ["커피 사천이요 택시 팔천이요", []], ["점심 만원이요 저녁 이만원이요", []],
   ["제 키는 170입니다", []], ["비밀번호 1234요", []], ["인증번호 123456입니다", []], ["올해는 2026임", []], ["신발 사이즈 270입니다", []], ["고향 이천입니다", []], ["저는 오십이요", []], ["숙소 구천이요", []],
   ["택시 8천~9천쯤", []], ["주유 5만~6만쯤", []], ["택시 8000이나 9000쯤", []], ["주유 5만에서 6만쯤", []],
   // 숫자 앞의 부호는 뒤 말과 상관없이 줄 전체를 다시 묻는다.
@@ -2566,11 +2567,11 @@ await withClock("2026-07-15", () => {
     ok(want.split("|").includes(got), `독립 검토 7~9회차 ‘${text}’: ${got} ≠ ${want}`);
   }
 });
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js", ...BUDGET_PREVIEW_ASSETS]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js", ...BUDGET_PREVIEW_ASSETS]) {
   const browser = vm.runInNewContext(`(${fromAsset(await assetText(path), "moneyTokenSpans")})`);
   for (const [text] of [...parseCases, ...round7Cases, ...round8Cases, ...round9Cases]) eq(JSON.stringify(browser(text)), JSON.stringify(moneyTokenSpans(text)), `${path} ‘${text}’ 의 금액이 서버와 같다`);
 }
-for (const path of ["/assets/mobile-home-v229181.js", "/assets/mobile-home-shell-v229181.js"]) {
+for (const path of ["/assets/mobile-home-v229185.js", "/assets/mobile-home-shell-v229185.js"]) {
   const fold = vm.runInNewContext(`(${fromAsset(await assetText(path), "foldInputWidth")})`);
   const dateFn = vm.runInNewContext(`(${fromAsset(await assetText(path), "quickInputDate")})`);
   for (const [text] of parseCases) {
@@ -2597,14 +2598,14 @@ for (const text of ["수정 1번 커피 5000원", "수정 1번 라떼 5000원", 
 await changed("수정 1번 금액 13000원", { amount: 13000 }, "Q-79");
 await removed("수정 1번 삭제", "Q-79");
 
-// Q-80 ‘A 말고 B’ 는 고치는 말이다. 낱말이 있으면 두 기록이다.
+// Q-80 ‘A 말고 B’ 는 고치는 말이다. 덧붙이는 말(‘… 더 줌’)이면 두 기록이고, 뒤에 다른 낱말과 금액이 오면(‘커피 4500 말고 라떼 5000’) 앞의 것은 쓰지 않았다는 말이라 묻는다(V22.9.185).
 for (const text of ["4500원 말고 5000원", "4500 말고 5000", "4500말고 5000", "방금 거 4500원 말고 5000원", "4500원 아니야 5000원", "4500원 아닌데 5000원이야", "4500원 아닙니다 5000원"]) await untouched(text, "Q-80", { say: "새 기록으로 저장하지 않았어요" });
 for (const text of ["1번 4500원 말고 5000원", "수정 1번 4500원 말고 5000원"]) await untouched(text, "Q-80");
 await untouched(["수정 1번", "금액", "4500원 말고 5000원"], "Q-80");
 for (const text of ["오천원 말고 오만원", "오천 말고 육천", "커피 8000 아니 9000", "4500원 말구 5000원", "4500원 아니고요 5000원이요", "4500원 말고 5000원 맞아"]) await untouched(text, "Q-80", { say: "새 기록으로 저장하지 않았어요" });
 for (const [path, run] of bothPaths) eq((await run(["팁 5000원 말고 1000원 더 줌"])).added, 2, `Q-80 ${path} 뒤에 말이 이어지면 기록이다`);
 await untouched("5000원이 아니라 3000원으로", "Q-80", { say: "새 기록으로 저장하지 않았어요" });
-for (const [path, run] of bothPaths) eq((await run(["커피 4500 말고 라떼 5000"])).added, 1, `Q-80 ${path} 낱말이 있으면 기록이다`);
+for (const [path, run] of bothPaths) eq((await run(["커피 4500 말고 라떼 5000"])).added, 0, `Q-80 ${path} 앞뒤에 낱말과 금액이 있으면 저장하지 않고 묻는다`);
 
 // Q-83 앞 낱말이 있는 카드는 결제수단으로 짐작하지 않는다. ‘결제’ 는 칸 이름이다.
 for (const [text, payment_method] of [["1번 결제 카드로 바꿔줘", "카드"], ["방금 결제 카드로 바꿔줘", "카드"], ["1번 결제 국민카드로", "국민카드"], ["1번 결제 현금으로", "현금"], ["1번 국민 카드로", "국민 카드"], ["1번 신한 체크카드로", "신한 체크카드"], ["1번 회사 카드로 바꿔줘", "회사 카드"], ["1번 현금으로 바꿔줘", "현금"], ["1번 국민카드로", "국민카드"]]) await changed(text, { payment_method }, "Q-83");
@@ -2637,7 +2638,7 @@ for (const text of ["5000정도", "5천정도", "5000가량", "5000 정도", "50
 await changed(["수정 1번", "5000원 정도요"], { amount: 5000 }, "Q-81");
 await changed(["수정 1번", "5000정도"], { amount: 5000 }, "Q-81");
 for (const text of ["3000에 산 우산", "백일만에 먹은 치킨", "벤츠 300에 주유", "이천에 다녀옴"]) await changed(["수정 1번", "내용", text], { memo: text }, "Q-81");
-await changed(["수정 1번", "내용", "커피 4000이요 택시 8000이요"], { memo: "커피 4000이요 택시 8000이요" }, "Q-81");
+await changed(["수정 1번", "내용", "커피 사천이요 택시 팔천이요"], { memo: "커피 사천이요 택시 팔천이요" }, "Q-81"); // V22.9.185 N39: ‘커피 4000이요 택시 8000이요’ 는 이제 ‘커피 4000 택시 8000’ 처럼 새 기록 두 건으로 읽는다
 
 // Q-86 수정 날짜도 같은 입구를 지난다.
 await changed(["수정 1번", "날짜", "3일 전에"], { transaction_date: "2026-07-12" }, "Q-86");

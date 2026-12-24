@@ -141,10 +141,10 @@ await fixture(async (fx) => {
 // ── S1 복구 버퍼 엄격 읽기·잠금 ─────────────────────────────────────
 await fixture(async (fx) => {
   await say(fx, "삭제 01번");
-  await say(fx, "삭제 01번");
+  await say(fx, "01번 5000원 삭제"); // V22.9.185 N23: 방금 지운 번호를 바로 또 지우면 묻는다 — 답이 알려 준 대로 번호와 금액을 함께 적으면 지운다
   eq(undoCount(fx), 2, "S1 두 번 지우면 버퍼에 두 건이 있다");
   fx.db.__fail_settings_read_key = undoRow(fx)?.key || "";
-  const refused = await say(fx, "삭제 01번");
+  const refused = await say(fx, "01번 8000원 삭제");
   fx.db.__fail_settings_read_key = "";
   ok(refused.includes("기록을 지우지 않았어요") && tx(fx, "k3"), "S1 버퍼를 읽지 못하면 지우지 않는다");
   eq(undoCount(fx), 2, "S1 읽기 실패가 버퍼를 덮어쓰지 않는다");

@@ -74,6 +74,33 @@ async function kakaoFlowRetryOrExit(env, user, payload, state, reply, exitReply)
   return reply;
 }
 
+// V22.9.185 N3·N4: 가계부를 만들거나 초대코드를 기다리는 중에 온 기록은 저장하지 않는다 — 어느 가계부에 적을지 아직 정해지지 않았다(가계부 고르기의 V22.9.159 K3 ②와 같은 까닭).
+// 예전에는 ‘김밥 3500원’ 을 가계부 이름으로 물었고, 초대코드 단계는 까닭 없이 코드만 다시 물어 기록이 버려진 줄 몰랐다. 저장하지 않았다고 먼저 알리고 같은 물음을 다시 보인다. 두 번째에는
+// 물음을 닫고, 같은 말을 한 번 더 보내면 저장된다고 알린다. 이름을 묻는 자리에서는 금액 단위(원·만·천·억)가 있고 모으기·저축처럼 이름에 쓰는 말이 없을 때만 기록으로 본다(‘2026 제주여행’·‘100만원 모으기’ 는 이름).
+const KAKAO_NAME_GOAL_V229185 = /모으|모을|모아|모음|저축|저금|적금|통장|챌린지|도전|프로젝트|목표|만들기|갚기|펀드/;
+const KAKAO_MONEY_UNIT_V229185 = /\d[\d,.]*\s*(?:억|만|천|백)?\s*원(?![가-힣])|\d[\d,.]*\s*(?:억|만|천)(?=\s|$)|(?:^|\s)[일이삼사오육칠팔구십백천만억]+\s*원(?=\s|$)/;
+function isKakaoRecordAtFlowV229185(state = {}, utterance = "", recordLike = false) {
+  if (!recordLike) return false;
+  if (state.flow === "join_household") return !parseBareInviteCode(utterance) && !parseJoinCode(utterance);
+  const t = normalizeText(utterance).trim();
+  return state.flow === "create_household" && KAKAO_MONEY_UNIT_V229185.test(t) && !KAKAO_NAME_GOAL_V229185.test(t) && !/^(?:가계부\s*이름|이름|제목)\s/.test(t);
+}
+async function kakaoRecordAtFlowReplyV229185(env, user, payload, state, { nickname = "" } = {}) {
+  const joining = state.flow === "join_household";
+  const kind = String(state.data?.kind || "직접 입력"), name = String(state.data?.name || "").trim();
+  const head = `아직 저장하지 않았어요. 지금은 ${joining ? "초대코드를 기다리는" : "새 가계부를 만드는"} 중이에요.\n기록하려면 ‘취소’를 보낸 뒤 같은 내용을 다시 보내 주세요.`;
+  const nameHint = "가계부 이름이라면 ‘이름 우리집 생활비’처럼 앞에 ‘이름’을 붙여 주세요.";
+  const suggestion = suggestedHouseholdName(kind, nickname);
+  const ask = joining ? { text: "참여하려면 초대코드를 보내 주세요.\n예: ABC123", quickReplies: [["취소", "취소"]] }
+    : state.step === "kind" ? { text: kakaoCreateKindPromptText(), quickReplies: kakaoCreateKindQuickReplies() }
+    : state.step === "confirm_name" ? { text: `${nameHint}\n\n가계부 이름: ${name}\n이 이름으로 만들까요?`, quickReplies: [["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["취소", "취소"]] }
+    : { text: `${nameHint}\n\n가계부 이름을 정해 주세요.\n예: ${suggestion}`, quickReplies: [["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]] };
+  const text = `${head}\n\n${ask.text}`;
+  const exitText = `${joining ? "참여를" : "가계부 만들기를"} 멈췄어요. 방금 보낸 내용은 아직 저장하지 않았어요.\n같은 내용을 한 번 더 보내면 기록으로 저장돼요.`;
+  markKakaoNluOutcomeV229148(env, "flow_question", Number(state.attempts || 0) >= 1 ? exitText : text);
+  return kakaoFlowRetryOrExit(env, user, payload, state, { text, quickReplies: ask.quickReplies }, { text: exitText, quickReplies: joining ? [["초대코드참여", "초대코드참여"]] : [["가계부만들기", "가계부만들기"]] });
+}
+
 // V22.9.152: 이름 명령의 답. 저장한 뒤의 말은 실제와 같게 쓴다 — 기록에는 사람 id 만 있어 내가 전에 남긴 기록도 새 이름으로 보이고, 번호 규칙이
 // 바뀌어 다른 사람 이름은 그대로다(예전 답 ‘앞으로 내가 기록한 수입·지출은 … 집계됩니다’ 는 지난 기록이 그대로인 것처럼 읽혔다).
 // 첫 줄의 조사는 이름의 받침으로 고른다(‘서연’으로·‘민지’로 — V146:S-2, 예전에는 늘 ‘로’).
@@ -199,6 +226,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     await clearKakaoFlowState(env, user.id, payload);
     return { text: "진행 중인 설정을 취소했어요.", quickReplies: kakaoStartQuickReplies(false) };
   }
+  if (isKakaoRecordAtFlowV229185(state, utterance, recordLike)) return kakaoRecordAtFlowReplyV229185(env, user, payload, state, { nickname });
   if (state.flow === "household_choice") {
     if (state.step === "confirm_bind") {
       const t = normalizeText(utterance);
@@ -232,7 +260,9 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
             quickReplies: [["연결하기", "연결하기"], ["아니요", "아니요"]],
           }, {
             text: [
-              `연결 질문을 닫았어요. 이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요.` : "연결 전이라 저장되지 않아요."}`,
+              // V22.9.185: 질문을 닫게 한 말(기록일 수 있다)은 저장하지 않았다고 알린다 — 예전에는 ‘계속 … 저장돼요’ 만 나가 방금 보낸 것도 저장된 줄 알기 쉬웠다.
+              "연결 질문을 닫았어요. 방금 보낸 내용은 저장하지 않았어요.",
+              `이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요. 기록하려면 같은 내용을 다시 보내 주세요.` : "연결 전이라 저장되지 않아요."}`,
               `‘${targetName || "새"}’ 가계부로 ${currentName ? "바꾸려면" : "연결하려면"} ‘가계부전환’을 눌러 주세요.`,
             ].join("\n"),
             quickReplies: [["가계부전환", "가계부전환"], ["기록방법", "기록방법"]],
@@ -260,22 +290,32 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     }
     const all = await fetchUserHouseholds(env, user.id);
     const ids = safeArray(state.data?.household_ids).map(String);
-    const candidates = all.filter((h) => ids.includes(String(h.id)) && !["pending", "blocked"].includes(String(h.role || "member")));
+    // V22.9.185: 번호는 목록을 보여 줄 때의 차례(household_ids)로 푼다. 예전에는 지금 목록에서 다시 세어, 그 사이 웹에서 나갔거나 없어진 가계부가 앞에 있으면
+    // [2. 캠핑모임] 단추가 셋째 가계부를 골랐다(이후 기록이 다른 가계부에 쌓인다). 없어진 자리의 번호는 아무것도 고르지 않고 새 목록으로 다시 묻는다.
+    const activeById = new Map(all.filter((h) => !["pending", "blocked"].includes(String(h.role || "member"))).map((h) => [String(h.id), h]));
+    const slots = ids.map((id) => activeById.get(id) || null);
+    const candidates = slots.filter(Boolean);
+    // 목록을 다시 보일 때는 번호가 새로 매겨진다 — 자리가 빠졌으면 그 차례를 함께 적는다(그대로면 쓰지 않는다).
+    const listedV229185 = (patch = null) => ({ ...state, data: { ...safeObject(state.data), household_ids: candidates.map((h) => h.id), ...safeObject(patch) } });
+    const relistV229185 = async (patch = null) => {
+      if (!patch && candidates.length === ids.length) return;
+      await saveKakaoFlowState(env, user.id, payload, listedV229185(patch));
+    };
     if (!candidates.length) {
       await clearKakaoFlowState(env, user.id, payload);
       return { text: "선택하려던 가계부가 삭제되었거나 권한이 변경됐어요. ‘시작’을 입력해 현재 목록을 다시 확인해 주세요.", quickReplies: [["시작", "시작"]] };
     }
-    const chosen = parseKakaoHouseholdChoice(utterance, candidates);
+    const chosen = parseKakaoHouseholdChoice(utterance, slots);
     // V22.9.76 감사 D-6: 같은 이름의 가계부가 여럿이면 묻지 않고 첫 번째를 고르던 것을, 역할·만든 날을 붙인 목록에서 번호로 고르게 한다.
     if (chosen?.ambiguous) {
+      await relistV229185();
       return {
         text: [`‘${chosen.name}’ 이름의 가계부가 ${chosen.count}개예요. 어느 가계부인지 번호로 골라 주세요.`, "", ...kakaoHouseholdListLines(candidates)].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
     }
     if (!chosen && isInviteCommand(utterance)) {
-      const nextState = { ...state, data: { ...safeObject(state.data), action: "invite" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: "invite" });
       return {
         text: ["초대코드를 확인할 가계부를 먼저 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -285,8 +325,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.63 감사(단톡방 1): 단톡방에서 시작한 연결 선택이 "가계부 바꾸기" 같은 말에 1:1 선택으로 바뀌어, 방에서 고른 가계부가
       // 개인 대화의 선택 가계부가 되고 "이후 기록은 이 가계부 기준"이라는 틀린 안내가 나갔다. 방에서는 연결(bind)만 있다(V22.9.37 H2).
       const roomChoice = !!(state.data?.group_key || getKakaoBotGroupKey(payload));
-      const nextState = { ...state, data: { ...safeObject(state.data), action: roomChoice ? "bind" : "select" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: roomChoice ? "bind" : "select" });
       return {
         text: [roomChoice ? "이 단톡방에 연결할 가계부를 선택해 주세요." : "사용할 가계부를 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -296,17 +335,19 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
       // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
       if (recordLike) {
+        await relistV229185();
         const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);
         return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
       }
       // V22.9.159(N1): 다시 묻는 답의 결과 머리는 ‘되물음’(clarify)이다(예전에는 글에 고르는 말이 없어 ok 로 셌다).
+      // V22.9.185: 이름이 적힌 목록도 함께 보인다 — 단톡방 단추에는 번호만 있고, 가계부가 하나 빠졌으면 번호가 새로 매겨져 앞에서 본 목록의 번호를 누르면 다른 가계부가 골라진다.
       const retry = {
-        text: "가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.",
+        text: ["가계부를 찾지 못했어요. 아래에서 눌러 골라 주세요.", "", ...kakaoHouseholdListLines(candidates)].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
       markKakaoNluOutcomeV229148(env, "flow_question", retry.text);
-      return kakaoFlowRetryOrExit(env, user, payload, state, retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
+      return kakaoFlowRetryOrExit(env, user, payload, listedV229185(), retry, { text: "가계부 선택을 멈췄어요. 다시 하려면 ‘가계부전환’을 눌러 주세요.", quickReplies: [["가계부전환", "가계부전환"]] });
     }
     const storedAction = String(state.data?.action || "select");
     // 단톡방 안에서는 어떤 경로로 왔든 1:1 선택을 바꾸지 않는다. 방의 가계부는 연결로만 정해진다.
@@ -315,6 +356,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.162(Codex 처음 검토 P2): 그 가계부 잠금 안에서 고른다(setKakaoSelectedHouseholdLockedV229162 — 방 연결 정리와 겹치지 않게). 잠금을 잡지 못하면 흐름을
       // 열어 둔 채 같은 목록으로 다시 고르게 한다(되물음 — 고르기 실패로 세지 않는다).
       if (!(await setKakaoSelectedHouseholdLockedV229162(env, user.id, chosen.id))) {
+        await relistV229185();
         const text = [KAKAO_HOUSEHOLD_PICK_BUSY_V229162, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);
         return { text, quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean) };
@@ -402,7 +444,8 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       }
       const explicitKind = parseKakaoCreateKind(utterance);
       const inferredKind = explicitKind || inferKakaoCreateKind(utterance);
-      const possibleName = plausibleHouseholdNameAtKindStep(utterance);
+      // V22.9.185 N3: 연도가 든 이름(‘2026 제주여행’)은 수가 금액으로 읽혀 종류 단계가 이름으로 받지 않고 같은 물음만 되풀이했다.
+      const possibleName = plausibleHouseholdNameAtKindStep(utterance) || (/(?:^|\s)20\d{2}(?=\s|$)/.test(normalizeText(utterance)) ? sanitizeHouseholdNameInput(utterance) : "");
 
       if (explicitKind || (inferredKind && !possibleName)) {
         const kind = explicitKind || inferredKind;
@@ -418,7 +461,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
         const kind = inferredKind || "직접 입력";
         await saveKakaoFlowState(env, user.id, payload, { flow: "create_household", step: "confirm_name", data: { kind, name: possibleName }, attempts: 0 });
         return {
-          text: [`가계부 이름을 ‘${possibleName}’으로 이해했어요.`, kind !== "직접 입력" ? `용도는 ${kind}로 분류할게요.` : "일반 가계부로 만들 수 있어요.", "", "이 이름으로 만들까요?"].filter(Boolean).join("\n"),
+          text: [`가계부 이름을 ‘${possibleName}’${josa(possibleName, "으로로")} 이해했어요.`, kind !== "직접 입력" ? `용도는 ${kind}로 분류할게요.` : "일반 가계부로 만들 수 있어요.", "", "이 이름으로 만들까요?"].filter(Boolean).join("\n"),
           quickReplies: dedupeQuickReplies([["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]]),
         };
       }
@@ -445,9 +488,9 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       if (changedName) {
         const changedKind = inferKakaoCreateKind(changedName) || kind;
         await saveKakaoFlowState(env, user.id, payload, { flow: "create_household", step: "confirm_name", data: { kind: changedKind, name: changedName }, attempts: 0 });
-        return { text: `가계부 이름을 ‘${changedName}’으로 바꿔서 만들까요?`, quickReplies: dedupeQuickReplies([["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]]) };
+        return { text: `가계부 이름을 ‘${changedName}’${josa(changedName, "으로로")} 바꿔서 만들까요?`, quickReplies: dedupeQuickReplies([["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]]) };
       }
-      return { text: `‘${name}’으로 만들려면 “응” 또는 “만들어줘”라고 입력해 주세요. 이름을 바꾸려면 “아니”라고 입력해 주세요.`, quickReplies: dedupeQuickReplies([["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]]) };
+      return { text: `‘${name}’${josa(name, "으로로")} 만들려면 “응” 또는 “만들어줘”라고 입력해 주세요. 이름을 바꾸려면 “아니”라고 입력해 주세요.`, quickReplies: dedupeQuickReplies([["이 이름으로 만들기", "이 이름으로 만들기"], ["이름 다시 입력", "이름 다시 입력"], ["종류 다시 선택", "종류 다시 선택"], ["취소", "취소"]]) };
     }
 
     if (state.step === "name") {
@@ -741,12 +784,14 @@ async function handleHouseholdGuidedFlow(env, { utterance, user, payload, househ
         return { text: "예산을 설정할 카테고리 이름을 입력해 주세요.\n예: 육아/자녀", quickReplies: [["취소", "취소"]] };
       }
       const category = await resolveBudgetCategoryName(env, household.id, rawCategory);
+      if (!category && rawCategory === "정산") return clearKakaoFlowState(env, user.id, payload).then(() => null); // V22.9.185 N2: 그런 분류가 없으면 정산 명령이다.
       if (!category) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "카테고리를 찾지 못했어요. 버튼에서 골라 주세요.", quickReplies: kakaoBudgetCategoryQuickReplies() }, KAKAO_BUDGET_FLOW_EXIT);
       await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category } });
       return kakaoBudgetAmountQuestionV229148(env, category);
     }
     if (state.step === "category_custom") {
       const category = await resolveBudgetCategoryName(env, household.id, utterance);
+      if (!category && normalizeText(utterance) === "정산") return clearKakaoFlowState(env, user.id, payload).then(() => null);
       if (!category) return kakaoFlowRetryOrExit(env, user, payload, state, { text: "카테고리 이름을 다시 입력해 주세요.\n예: 외식, 육아/자녀", quickReplies: [["취소", "취소"]] }, KAKAO_BUDGET_FLOW_EXIT);
       await saveKakaoFlowState(env, user.id, payload, { flow: "budget_setup", step: "amount", data: { household_id: household.id, month, category } });
       return kakaoBudgetAmountQuestionV229148(env, category);

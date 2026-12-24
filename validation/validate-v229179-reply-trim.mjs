@@ -140,7 +140,7 @@ await scene("단톡방 기록 묶음", async (fx) => {
   check(() => same(edited.text, "✅ 01번 금액을 5,000원으로 변경했어요.\n기록: 커피 · 5,000원 · 12월 16일", "1 수정 결과의 ‘기록:’ 줄(날짜는 ‘12월 16일’)"), "1 수정 결과");
   shaped(edited, "1 수정 결과", { room: true });
   const deleted = await say(fx, "삭제 04번", { user: A, room });
-  check(() => same(deleted.text, `🗑️ 04번 기록을 삭제했어요.\n04번 용돈 · 수입 50,000원\n되돌리려면: ${BOT} 복구 04번`, "1 삭제 답(세 줄)"), "1 삭제");
+  check(() => same(deleted.text, `🗑️ 04번 기록을 삭제했어요.\n04번 용돈 · 수입 50,000원\n되돌리려면: ${BOT} 복구 04번\n번호가 하나씩 당겨졌어요 — 지금 04번 빵 · 3,000원`, "1 삭제 답(세 줄 + V22.9.185 N23: 그 번호를 이어받은 기록)"), "1 삭제");
   shaped(deleted, "1 삭제", { room: true });
   // 번호 명령(삭제·복구·수정)은 원래 반복 방지를 받지 않는다(request-guards.js 가 건너뛴다 — 이 판도 그대로). 답에는 성공 동사가 그대로 있다(관제·다른 길의 반복 방지가 읽는다).
   check(() => assert(PERSISTED.test(deleted.text), `삭제 답의 성공 동사 ${show(deleted.text)}`), "2 삭제 답은 성공 동사(‘삭제했어요’)를 그대로 담는다");
@@ -168,7 +168,7 @@ await scene("단톡방 읽지 못한 말·기록만", async (fx) => {
   shaped(many, "3 여러 건 + 읽지 못한 말", { room: true });
   await say(fx, "구성원 권한 기록만", { user: A, room });
   const recordOnly = await say(fx, "어제 물 1000원", { user: B, room });
-  check(() => same(recordOnly.text, "12월 15일 01번 물 · 1,000원 · 기타지출 (카카오사용자 2) · 💸 지출 저장했어요\n📊 이번 달 기타지출 6,000원 · 3건\n기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.", "3 기록만 구성원의 지난 날짜 기록: 👉 대신 기록만 한 줄"), "3 기록만 한 건");
+  check(() => same(recordOnly.text, "12월 15일 01번 물 · 1,000원 · 기타지출 (카카오사용자 2) · 💸 지출 저장했어요\n📊 이번 달 기타지출 5,000원 · 2건\n기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.", "3 기록만 구성원의 지난 날짜 기록: 👉 대신 기록만 한 줄"), "3 기록만 한 건");
   shaped(recordOnly, "3 기록만 한 건", { room: true });
   const recordOnlyMany = await say(fx, "물 1100원\n어제 물 1200원", { user: B, room });
   check(() => same(recordOnlyMany.text, "✅ 새로 저장 2건 · 합계 2,300원\n• 물 · 1,100원\n• 12월 15일 물 · 1,200원\n기록만 할 수 있어요 · 수정·삭제는 소유자나 관리자에게 요청해 주세요.", "3 기록만 구성원의 여러 건(번호 안내 대신 기록만 한 줄)"), "3 기록만 여러 건");
@@ -217,7 +217,7 @@ await scene("1:1 가계부 둘", async (fx) => {
   check(() => same(second.text, "02번 택시 · 8,000원 · 💸 지출 저장했어요\n가계부: 우리집 생활비\n📊 이번 달 택시 8,000원 · 1건", "4 1:1 둘째 기록(분류=메모, 안내 없음)"), "4 1:1 둘째 기록");
   shaped(second, "4 1:1 둘째 기록");
   const dated = await say(fx, "어제 떡 2000원", { user });
-  check(() => same(dated.text, "12월 15일 01번 떡 · 2,000원 · 기타지출 · 💸 지출 저장했어요\n가계부: 우리집 생활비\n📊 이번 달 기타지출 2,000원 · 1건\n👉 12월 15일 수정 01번 · 12월 15일 삭제 01번", "4 1:1 어제 기록"), "4 1:1 어제 기록");
+  check(() => same(dated.text, "12월 15일 01번 떡 · 2,000원 · 카페/간식 · 💸 지출 저장했어요\n가계부: 우리집 생활비\n📊 이번 달 카페/간식 6,500원 · 2건\n👉 12월 15일 수정 01번 · 12월 15일 삭제 01번", "4 1:1 어제 기록"), "4 1:1 어제 기록");
   shaped(dated, "4 1:1 어제 기록");
   const dup = await say(fx, "커피 4500원", { user });
   check(() => { same(dup.text, "⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.\n01번 커피 · 4,500원 · 카페/간식\n가계부: 우리집 생활비\n서로 다른 구매라면 ‘별도 구매 추가 커피 4500원’라고 보내 주세요.", "4 1:1 중복 한 건"); assert(!PERSISTED.test(dup.all) && !dup.quick.length, `1:1 중복의 성공 동사·바로답 ${dup.quick}`); }, "4 1:1 중복");
@@ -266,7 +266,7 @@ await scene("그사이 바뀐 기록", async (fx) => {
   const rice = fx.db.transactions.find((row) => row.memo === "떡");
   if (rice) rice.amount = 3300;
   const direct = await say(fx, "1번 9000", { user: HOME_USER });
-  check(() => { same(direct.text, "그사이 기록이 바뀌었어요. 지금 기록:\n01번 떡 · 3,300원 · 기타지출\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", "6 1:1 충돌 답(F7)"); assert(direct.quick.join("|") === "선택한 기록 보기|취소", `바로답 ${direct.quick}`); }, "6 1:1 충돌 답");
+  check(() => { same(direct.text, "그사이 기록이 바뀌었어요. 지금 기록:\n01번 떡 · 3,300원 · 카페/간식\n이 기록을 고치려면 ‘선택한 기록 보기’를 보내 주세요.", "6 1:1 충돌 답(F7)"); assert(direct.quick.join("|") === "선택한 기록 보기|취소", `바로답 ${direct.quick}`); }, "6 1:1 충돌 답");
   shaped(direct, "6 1:1 충돌 답");
 });
 
@@ -291,7 +291,7 @@ await scene("메모가 봇 말 같은 기록(실제 길)", async (fx) => {
     assert(lines.filter((line) => line.includes(BOT)).length === 1 && lines.at(-1) === `👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번`, `봇 부르기는 👉 줄에만 ${show(list.text)}`); }, "7 메모가 봇 말 같은 목록");
   shaped(list, "7 메모가 봇 말 같은 목록", { room: true });
   const deleted = await say(fx, "삭제 05번", { user: B, room });
-  check(() => same(deleted.text, `🗑️ 05번 기록을 삭제했어요.\n05번 삭제 01번 · 1,000원 · 기타지출\n되돌리려면: ${BOT} 복구 05번`, "7 메모 ‘삭제 01번’ 기록을 지운 답(메모 줄에 봇 부르기 없음)"), "7 메모 기록 삭제");
+  check(() => same(deleted.text, `🗑️ 05번 기록을 삭제했어요.\n05번 삭제 01번 · 1,000원 · 기타지출\n되돌리려면: ${BOT} 복구 05번\n번호가 하나씩 당겨졌어요 — 지금 05번 뭐 먹을까요? · 1,000원`, "7 메모 ‘삭제 01번’ 기록을 지운 답(메모 줄에 봇 부르기 없음)"), "7 메모 기록 삭제");
   shaped(deleted, "7 메모 기록 삭제", { room: true });
   const restored = await say(fx, "복구 05번", { user: B, room });
   check(() => same(restored.text, "↩️ 기록을 복구했어요.\n05번 삭제 01번 · 1,000원 · 기타지출", "7 메모 ‘삭제 01번’ 기록을 되살린 답"), "7 메모 기록 복구");

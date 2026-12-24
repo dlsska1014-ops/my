@@ -5,7 +5,7 @@ import { fetchReservePlans } from "../settings/reserve-plans.js";
 import {
   attachSpenderNames, fetchAdminRowsRange, fetchHouseholdMembers,
 } from "../data/households-members-rows.js";
-import { getSettingValue } from "../admin/settings-audit-pages.js";
+import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
 import { safeArray } from "../admin/backup-compare.js";
 import { renderUnifiedNav } from "../web/unified-nav.js";
 import { loadRefundDeductions } from "../features/settlement-refund-links.js";
@@ -67,7 +67,7 @@ async function handleMyAnalysisPage(request, env, url) {
   const [prevRows, historyRaw, challengeValue] = await Promise.all([
     householdId ? fetchObservationMonthRows(env, householdId, addMonthsYm(month, -1)) : [],
     householdId ? fetchAdminRowsRange(env, { householdId, start: `${addMonthsYm(month, -11)}-01`, end: nextMonthStart(month), limit: 9001, complete: false }) : [],
-    householdId ? getSettingValue(env, reportChallengeSettingsKey(householdId)) : "",
+    householdId ? getSettingValueStrict(env, reportChallengeSettingsKey(householdId)).catch(() => null) : "",
   ]);
   const truncated = historyRaw.length > 9000;
   const historyRows = historyRaw.slice(0, 9000);
@@ -80,7 +80,7 @@ async function handleMyAnalysisPage(request, env, url) {
   const recurringCandidates = registeredRecurring ? detectRecurringCandidates(historyRows, month, registeredRecurring) : null;
   const anomalies = findAnomalousExpenses(ctx.rows, historyRows, month);
   const weeklyReport = buildWeeklyReport(historyRows, month);
-  const challenge = await buildReportChallengeForHousehold(env, { householdId, month, rows: ctx.rows, value: challengeValue, startedOn: householdStartYmd(ctx.selected, ctx.rows) });
+  const challenge = challengeValue === null ? { unread: true } : await buildReportChallengeForHousehold(env, { householdId, month, rows: ctx.rows, value: challengeValue, startedOn: householdStartYmd(ctx.selected, ctx.rows) });
   return htmlResponse(renderMyAnalysisHtml({ env, url, ...ctx, extended, recurringCandidates, anomalies, weeklyReport, challenge, truncated, msg: url.searchParams.get("msg") || "", err: analysisFlashCode(url.searchParams.get("err")) }));
 }
 
@@ -99,7 +99,7 @@ async function readInsightSettingsV229184(env, { householdId, userId, plan, url 
   const payday = paydayViewStateV229184({ value: settings.get(paydayKey), failed, plan, url });
   const range = paydayAheadRangeV229184(payday, plan);
   const ahead = range ? await fetchAdminRowsRange(env, { householdId, ...range, limit: 9001, complete: false, analysisReceipt: true }) : null;
-  return { challengeValue: settings.get(challengeKey) || "", payday, ahead };
+  return { challengeValue: settings.get(challengeKey) || "", challengeUnread: failed, payday, ahead };
 }
 
 // 이어 읽은 날(ahead)과 그 달까지의 기록(main)을 하나로. 이어 읽은 날은 모두 그 달 뒤라 앞에 붙이면 날짜 내림차순 그대로다. 받은 정보는 둘 다 온전할 때만 온전하다.
@@ -137,7 +137,7 @@ async function handleMyInsightPage(request, env, url) {
   // V22.9.80 V76 M-7: 이번 달 환불 차감(위 요약·예산 속도·월말 예상에만 반영, 아래 분석 그래프는 기록 그대로)도 같은 단계에서 읽는다.
   // V22.9.126 FC-5: 예산 읽기가 잠깐 실패한 달을 ‘월 예산 미설정’ 으로 그리지 않도록 엄격하게 읽고, 실패는 표시만 해 둔다(빈 목록으로 계산한다).
   let budgetReadFailed = false;
-  const [members, budgets, history, { challengeValue, payday, ahead }, recurring, reservePlans, refund] = await Promise.all([
+  const [members, budgets, history, { challengeValue, challengeUnread, payday, ahead }, recurring, reservePlans, refund] = await Promise.all([
     fetchHouseholdMembers(env, selected.id),
     fetchBudgets(env, selected.id, month, { strict: true }).catch(() => { budgetReadFailed = true; return []; }),
     fetchAdminRowsRange(env, { householdId: selected.id, start: dataStart, end: plan.monthNext, limit: 9001, complete: false, analysisReceipt: true }),
@@ -156,7 +156,7 @@ async function handleMyInsightPage(request, env, url) {
   const currentEnd = nextMonthStart(month);
   const currentRows = rows.filter((r) => String(r.transaction_date || "").slice(0, 10) >= currentStart && String(r.transaction_date || "").slice(0, 10) < currentEnd);
   const budget = budgetSummary(currentRows, budgets, { refundDeductions });
-  const challenge = await buildReportChallengeForHousehold(env, { householdId: selected.id, month, rows: currentRows, value: challengeValue, startedOn: householdStartYmd(selected, currentRows) });
+  const challenge = challengeUnread ? { unread: true } : await buildReportChallengeForHousehold(env, { householdId: selected.id, month, rows: currentRows, value: challengeValue, startedOn: householdStartYmd(selected, currentRows) });
   const outlook = monthSpendingOutlook({ month, rows: currentRows, receipt, recurring, plans: reservePlans, refundDeductions, members });
   const dashboard = { ...buildReportDashboardSummary(currentRows, budget, month, { outlook, refundDeductions, refundFailed: !!refund.failed }), householdId: selected.id };
   const html = renderMyInsightHtml({ env, month, selected, rows, currentRows, budget, dashboard, challenge, dataStart, dataEnd: ahead ? payday.period.next : plan.monthNext, truncated, receipt, payday, refundEnabled: !!refund.enabled });

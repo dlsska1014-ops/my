@@ -37,7 +37,9 @@ deq(counts([deep, life], [row("신한")]), { deep: 0, life: 0 }, "발급사 일�
 deq(counts([deep, life], [row("국민카드 5000")]), { deep: 0, life: 0 }, "다른 발급사는 어디에도 안 맞는다");
 deq(counts([deep, life], [row("신한카드 Mr.Life", 5000, "income")]), { deep: 0, life: 0 }, "수입 행은 세지 않는다");
 deq(counts([deep, life], [row("", 5000)]), { deep: 0, life: 0 }, "결제수단이 비면 세지 않는다");
-deq(counts([deep, savings], [row("신한카드 적금")]), { deep: 1 }, "카드가 아닌 자산(예금·적금)은 표에 없고 카드 쪽 발급사 일치로 간다");
+// V22.9.185: 예전에는 이 결제수단이 발급사 일치로 카드값에 들어갔다. 카드가 아닌 자산과 이름이 똑같은 결제수단은 그 자산이지 카드가 아니다.
+deq(counts([deep, savings], [row("신한카드 적금")]), { deep: 0 }, "카드가 아닌 자산(예금·적금)과 이름이 똑같은 결제수단은 어느 카드에도 세지 않는다");
+deq(counts([deep, savings], [row("신한카드 적금 자동이체")]), { deep: 1 }, "이름이 똑같지 않으면 예전처럼 카드 쪽 발급사 일치로 간다");
 deq(counts([deep, life], [row("신한카드 MR.LIFE")]), { deep: 1, life: 0 }, "대소문자가 다르면 이름 일치가 아니다(normalizeText 는 소문자화하지 않음, 기존 동작) → 발급사 동률이라 목록 앞 카드");
 deq(counts([deep, life], [row("신한카드 Mr.Life"), row("신한카드 Deep Dream"), row("신한카드")]), { deep: 2, life: 1 }, "한 달 기록이 섞여 있어도 카드마다 제 몫으로 간다");
 deq(computeCardUsageMap([deep, life], [row("신한카드 Mr.Life", 3000), row("신한카드 Mr.Life", 4000), row("신한카드", 1000)]), { deep: { count: 1, amount: 1000 }, life: { count: 2, amount: 7000 } }, "건수·금액이 카드별로 모인다");

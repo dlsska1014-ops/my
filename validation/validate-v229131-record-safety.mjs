@@ -75,9 +75,9 @@ async function say(fx, utterance, { user = OWNER, room = "", clear = true, advan
   // V22.9.134 M-1: 단톡방 답에는 안내에 봇 부르기(@말해가계부)·끝 한 줄이 붙는다. 이 검사는 답의 내용을 1:1 과 같은 글로 견주므로 그 말을 떼고 본다.
   return { status: response.status, body, text: body ? (room ? withoutRoomMention(textOf(body)) : textOf(body)) : raw };
 }
-async function kakaoScene(task, env = {}) {
+async function kakaoScene(task, env = {}, today = TODAY) {
   const previous = globalThis.__AB_QA_FIXED_NOW_MS;
-  globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${TODAY}T12:00:00+09:00`);
+  globalThis.__AB_QA_FIXED_NOW_MS = Date.parse(`${today}T12:00:00+09:00`);
   try {
     return await fixture(async (fx) => {
       clearGuards();
@@ -593,7 +593,7 @@ await section("R-4 띄어 쓴 분수가 날짜로 읽힌 기록", async () => {
   // V22.9.141: 한 줄 글의 되묻는 답에는 1:1 바로가기 단추 둘이 붙는다 — 단추는 고친 문장을 새 글로 보낸다(대화 상태를 두지 않는다 — Codex 초안의 ‘이어서 기록’
   // 흐름은 이 판에 넣지 않았다). 여러 줄 글은 고친 줄만 글로 보여 준다(단추 없음). 단톡방 단추는 이름을 보내므로 보낼 글이 14자를 넘으면 빼고 ‘기록하기’ 를 단다.
   const command = (reply, label) => reply.body?.template?.quickReplies?.find((button) => button.label === label)?.messageText;
-  for (const [label, corrected, date] of [["분량으로 기록", "케이크 8분의 1 조각 6000원", TODAY], ["날짜로 기록", "케이크 1월 8일 조각 6000원", "2026-01-08"]]) {
+  for (const [label, corrected, date] of [["분량으로 기록", "케이크 8분의 1 조각 6000원", TODAY], ["날짜로 기록", "케이크 올해 1월 8일 조각 6000원" /* V22.9.185 N8: 곧 다시 올 날이라 해를 적어 준다 — 다시 묻지 않는다 */, "2026-01-08"]]) {
     await kakaoScene(async (fx) => {
       const initial = await say(fx, "케이크 1/8 조각 6000원");
       eq(command(initial, label), corrected, `R-4 ‘${label}’ 단추는 고친 문장을 그대로 보낸다 (${JSON.stringify(initial.body?.template?.quickReplies)})`);
@@ -615,11 +615,11 @@ await section("R-4 띄어 쓴 분수가 날짜로 읽힌 기록", async () => {
     const ask = await say(fx, "케이크 1/8 조각 6000원", { user, room });
     const buttons = (ask.body?.template?.outputs || []).flatMap((output) => output.textCard?.buttons || []);
     ok(buttons.length > 0 && buttons.every((button) => button.label === button.messageText || button.action !== "message") && !buttons.some((button) => /^(분량으로|날짜로) 기록$/.test(button.label)), `R-4 단톡방: 이름만 나가는 ‘분량으로/날짜로 기록’ 단추는 없다 (${JSON.stringify(buttons)})`);
-    ok(ask.text.includes("‘케이크 8분의 1 조각 6000원’") && ask.text.includes("‘케이크 1월 8일 조각 6000원’"), "R-4 단톡방: 고친 문장 둘은 글로 보인다");
+    ok(ask.text.includes("‘케이크 8분의 1 조각 6000원’") && ask.text.includes("‘케이크 올해 1월 8일 조각 6000원’"), "R-4 단톡방: 고친 문장 둘은 글로 보인다");
   });
   // 독립 검토 2 — 7번: 다른 줄에서 나온 기록의 날짜는 보지 않는다(2차 수정은 첫 줄의 진짜 1월 2일 때문에 ‘어제’ 를 적은 둘째 줄을 되물었다).
   await kakaoScene(async (fx) => {
-    const reply = await say(fx, "1/2 택시 5000원\n어제 피자 1/2 판 9000원");
+    const reply = await say(fx, "올해 1/2 택시 5000원\n어제 피자 1/2 판 9000원"); // V22.9.185 N8: 해를 적지 않으면 11월에 내년 1월인지 묻는다(아래 네 글도 같다)
     const rows = fx.db.transactions.filter((row) => row.household_id === HOME && row.source_user_key === OWNER && String(row.transaction_date || "") >= "2026-01-01").map((row) => `${row.transaction_date} ${Number(row.amount)}`).sort();
     ok(/저장/.test(reply.text) && rows.length === 2, `R-4 두 줄(진짜 날짜 + ‘어제’ 를 적은 분수): 둘 다 저장 (${reply.text.split("\n")[0]})`);
     eq(rows.join(" / "), `2026-01-02 5000 / ${YESTERDAY} 9000`, "R-4 두 줄(진짜 날짜 + ‘어제’ 를 적은 분수): 날짜와 금액");
@@ -634,7 +634,7 @@ await section("R-4 띄어 쓴 분수가 날짜로 읽힌 기록", async () => {
   }
   // 독립 검토 3 — 7번: 기록의 원문에서 기호가 빠진 줄(‘케이크(초코) 1/8 조각’)도 그 줄의 기록만 본다(3차 수정은 첫 줄의 진짜 1월 8일 때문에 둘째 줄을 되물었다).
   await kakaoScene(async (fx) => {
-    const reply = await say(fx, "1/8 택시 5000원\n12/25 케이크(초코) 1/8 조각 6000원");
+    const reply = await say(fx, "올해 1/8 택시 5000원\n12/25 케이크(초코) 1/8 조각 6000원");
     const rows = fx.db.transactions.filter((row) => row.household_id === HOME && row.source_user_key === OWNER && String(row.transaction_date || "") >= "2026-01-01").map((row) => `${row.transaction_date} ${Number(row.amount)}`).sort();
     ok(/저장/.test(reply.text) && rows.length === 2, `R-4 두 줄(진짜 1월 8일 + 날짜를 적은 기호 든 줄): 둘 다 저장 (${reply.text.split("\n")[0]})`);
     eq(rows.join(" / "), "2026-01-08 5000 / 2026-12-25 6000", "R-4 두 줄(진짜 1월 8일 + 날짜를 적은 기호 든 줄): 날짜와 금액");
@@ -642,9 +642,9 @@ await section("R-4 띄어 쓴 분수가 날짜로 읽힌 기록", async () => {
   // 독립 검토 4 — 5번: 기록은 줄에 맞춘다. 같은 분수 조각이 다른 줄에도 있거나(‘… 계란 1/2 판’) 다른 줄의 낱말 머리와 겹쳐도(‘1/2 병원’) 그 줄의 기록만 본다
   // (4차 수정은 다른 줄의 진짜 1월 2일 때문에 ‘어제’ 를 적은 줄을 되물었다).
   for (const [text, expected] of [
-    ["어제 피자 1/2 판 9000원\n1월 2일 계란 1/2 판 4000원", `2026-01-02 4000 / ${YESTERDAY} 9000`],
-    ["어제 소주 1/2 병 2000원\n1/2 병원 15000원", `2026-01-02 15000 / ${YESTERDAY} 2000`],
-    ["치킨 1/2 마리랑 콜라 12000원\n1/2 택시 5000원", `2026-01-02 5000 / ${TODAY} 12000`],
+    ["어제 피자 1/2 판 9000원\n올해 1월 2일 계란 1/2 판 4000원", `2026-01-02 4000 / ${YESTERDAY} 9000`],
+    ["어제 소주 1/2 병 2000원\n올해 1/2 병원 15000원", `2026-01-02 15000 / ${YESTERDAY} 2000`],
+    ["치킨 1/2 마리랑 콜라 12000원\n올해 1/2 택시 5000원", `2026-01-02 5000 / ${TODAY} 12000`],
   ]) {
     await kakaoScene(async (fx) => {
       const reply = await say(fx, text);
@@ -672,7 +672,7 @@ await section("R-4 띄어 쓴 분수가 날짜로 읽힌 기록", async () => {
       ok(/저장했어요/.test(reply.text) && rows.length === 1, `R-4 예전 그대로 ‘${sentence}’ 저장 (${reply.text.split("\n")[0]})`);
       eq(rows[0]?.transaction_date, date, `R-4 예전 그대로 ‘${sentence}’ 의 날짜`);
       eq(Number(rows[0]?.amount), amount, `R-4 예전 그대로 ‘${sentence}’ 의 금액`);
-    });
+    }, {}, /^2026-0[12]-/.test(date) ? "2026-03-10" : TODAY); // V22.9.185 N8: 1~2월 날짜는 3월에 보낸 말로 본다(11월에는 내년인지 묻는다)
   }
 });
 

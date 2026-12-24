@@ -369,6 +369,19 @@ async function addPaymentAsset(env, householdId = "", data = {}) {
   });
 }
 
+// V22.9.185 L3: ‘상세 정보 수정’ 폼이 그려질 때의 값(숨은 칸 was). 저장할 때 이 값과 같은 칸은 사용자가 고친 것이 아니라서 보내지 않은 것으로 본다 — 두 창을 열어 두고 한 창에서 잔액을 고친 뒤
+// 다른 창에서 메모만 저장하면 잔액·이름이 옛값으로 되돌아갔다(순자산도). 칸이 없거나 깨졌으면 예전처럼 온 칸을 모두 쓴다.
+function paymentAssetFormWasV229185(asset = {}) {
+  return JSON.stringify({ name: String(asset.name || ""), kind: String(asset.kind || ""), issuer: String(asset.issuer || ""), memo: String(asset.memo || ""), balance: normalizePaymentAssetAmount(asset.balance), include: asset.include_in_asset !== false });
+}
+function paymentAssetChangedV229185(patch = {}, raw = null) {
+  let was = null;
+  try { was = JSON.parse(String(raw || "")); } catch (_) {}
+  if (!was || typeof was !== "object" || Array.isArray(was)) return patch;
+  const same = (field, value) => (field === "balance" ? Number(was.balance) === Number(value) : field === "include_in_asset" ? was.include === value : typeof was[field] === "string" && was[field] === String(value));
+  return Object.fromEntries(Object.entries(patch).filter(([field, value]) => !same(field, value)));
+}
+
 async function updatePaymentAsset(env, householdId = "", id = "", patch = {}) {
   return withPaymentAssetWriteLease(env, householdId, async () => {
     const current = await fetchPaymentAssets(env, householdId, { strict: true });
@@ -783,7 +796,7 @@ async function handlePaymentAssetUpdate(request, env) {
     patch.include_in_asset = form.getAll("include_in_asset").includes("on");
   }
   try {
-    const result = await updatePaymentAsset(env, householdId, id, patch);
+    const result = await updatePaymentAsset(env, householdId, id, mode === "balance" ? patch : paymentAssetChangedV229185(patch, form.get("was")));
     if (!result.ok) return redirectResponse(paymentMethodsLocation(month, householdId, { err: result.error || "payment_asset_update_failed" }));
     const successMessage = mode === "balance" ? "payment_asset_balance_updated" : "payment_asset_updated";
     return redirectResponse(paymentMethodsLocation(month, householdId, { msg: result.snapshotOk ? successMessage : `${successMessage}_snapshot_deferred` }));
@@ -819,7 +832,7 @@ export {
   assetHistoryKey, computePaymentAssetTotals, fetchAssetHistory, fetchPaymentAssets,
   handlePaymentAssetCreate, handlePaymentAssetDelete, handlePaymentAssetUpdate,
   isValidPaymentAssetKind, normalizePaymentAssetAmount, normalizePaymentAssetList,
-  paymentAssetGroupMeta, paymentAssetKindMeta, paymentAssetsKey, paymentMethodsLocation,
-  resolveManualInputClassification, revertedIncomeNounRowV229166,
+  paymentAssetFormWasV229185, paymentAssetGroupMeta, paymentAssetKindMeta, paymentAssetsKey,
+  paymentMethodsLocation, resolveManualInputClassification, revertedIncomeNounRowV229166,
 };
 // @build:exports-end

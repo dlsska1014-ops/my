@@ -3,6 +3,8 @@ import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_JOSA_VERB_V4, KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
+import { kakaoEditCommandHeadV229185 } from "./edit-session-v4.js";
+import { isKakaoNoTalkV229185, isKakaoUndoTalkV229185 } from "./plain-talk-v229185.js";
 import { findAmountTokenSpans } from "../nlu/transaction-parser.js";
 import { amountTextCutV229181, extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
@@ -379,7 +381,8 @@ const KAKAO_EDIT_TWO_AMOUNTS = /\d\s*원?\s+\d|\d\s*원?\s*[.,]\s+\d|\d,(?!\d{3}
 
 function normalizeKakaoEditAmountValue(textRaw = "") {
   // V22.9.93 Q-21: ‘01번 금액 12.000원’ 이 12원으로 바뀌었다. 거래 문장과 같은 입구로 점 자릿수를 읽는다.
-  const text = normalizeText(foldInputWidth(textRaw));
+  // V22.9.185 N39: ‘수정 01번 금액 5000이요’·‘금액 5000원이에요’ 의 끝말을 뗀다(값만 묻는 자리의 ‘5000이요’ 는 예전부터 받았다).
+  const text = normalizeText(foldInputWidth(textRaw)).replace(/([\d원])\s?(?:이?요|이?에요|예요|입니다|임)$/, "$1");
   // V22.9.181 R5: 이어 쓴 금액의 한쪽만 읽히는 값(‘2천만3천원’ → 3,000원)으로 바꾸지 않는다.
   if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1 || amountTextCutV229181(text)) return null;
   const plain = text.replace(/[원,\s]/g, "");
@@ -584,7 +587,7 @@ function expiredReply(session) {
     action: "cancel",
     reply:
       `⏰ 수정 시간이 지나 ${session.entryNo}번 수정을 종료했어요.\n` +
-      `다시 하려면 한 줄로 보내주세요:\n👉 수정 ${session.entryNo}번 ${payerWord(session)} 엄마`,
+      `다시 하려면 한 줄로 보내주세요:\n👉 ${kakaoEditCommandHeadV229185(session)} ${payerWord(session)} 엄마`,
     nextSession: null,
   };
 }
@@ -607,6 +610,71 @@ function kakaoEditSmallAmountReaskV229126(session, now, userText, small) {
   });
 }
 
+// V22.9.185 N30: 한 줄에 칸을 둘 이상 적은 고치기(‘분류 외식 금액 13000’·‘내용 점심, 결제수단 현금’·‘2번 외식 금액 13000’)를 칸마다 나눈다. 예전에는 첫 칸이 뒤를 모두 값으로 받아 분류가
+// ‘외식 금액 13000’, 메모가 ‘점심 금액 13000’ 이 됐고, ‘날짜 어제 금액 5000’ 은 날짜만 바꾸고 금액을 말없이 버렸다. 뒤에 온 칸 이름은 그 뒤의 말이 정말 그 칸의 값으로 읽힐 때만 칸으로 본다 —
+// ‘내용 금액 확인 필요’·‘메모 결제수단 바꾸기’·‘내용 재활용 분류 봉투’ 는 예전처럼 내용 하나다. 칸이 하나면 null.
+const KAKAO_EDIT_PART_FIELD_V229185 = Object.freeze({
+  금액: "amount", 가격: "amount", 분류: "category", 카테고리: "category", 결제수단: "method", 결재수단: "method", 내용: "content", 메모: "content",
+  날짜: "date", 지출자: "payer", 결제자: "payer", 수입자: "payer", 구분: "type",
+});
+const KAKAO_EDIT_PART_JOIN_V229185 = new RegExp(String.raw`\s*[/,·]\s*(?=(?:${Object.keys(KAKAO_EDIT_PART_FIELD_V229185).join("|")})(?:을|를|은|는|이|가)?\s)`, "g");
+const KAKAO_EDIT_PART_DATE_V229185 = /^(?:오늘|어제|그제|그저께|엊그제|내일|모레|(?:(?:지지난|지난|저번|이번|다음)\s?주\s?)?[월화수목금토일]요일|(?:\d{1,2}월\s?)?\d{1,2}일|\d{1,2}[/.-]\d{1,2})$/;
+const KAKAO_EDIT_PART_PEOPLE_V229185 = ["엄마", "아빠", "아들", "딸", "남편", "아내", "나", "저"];
+
+function kakaoEditPartValueV229185(field, valueRaw, config = {}) {
+  const words = normalize(valueRaw).replace(/\s*[/,·]+$/, "").split(" ").filter((word) => word && !FILLER_TOKENS.has(word));
+  if (/^(?:그리고|하고|이랑|랑|및)$/.test(words[words.length - 1] || "")) words.pop();
+  const value = stripKakaoEditDirection(field, words.join(" "), { ...config, directed: true });
+  return field === "amount" ? normalizeKakaoEditAmountValue(value) || value : value;
+}
+
+function kakaoEditPartReadsV229185(field, value, config = {}) {
+  if (!value) return false;
+  const c = compact(value), same = (name) => compact(name) === c;
+  if (field === "amount") return /^\d+$/.test(value) && Number(value) > 0;
+  if (field === "category") return [...KAKAO_EDIT_DEFAULT_CATEGORIES.expense, ...KAKAO_EDIT_DEFAULT_CATEGORIES.income, ...(config.categories || []), ...(config.extraCategoriesV229165 || [])].some(same);
+  if (field === "method") return inferFieldFromValue(value, config)?.field === "method";
+  if (field === "date") return KAKAO_EDIT_PART_DATE_V229185.test(value);
+  if (field === "payer") return [...KAKAO_EDIT_PART_PEOPLE_V229185, ...(config.members || [])].some(same);
+  return field === "type" ? !!kakaoEditTypeValue(value) : true; // 내용은 어떤 말이든 값이다
+}
+
+function kakaoEditFieldPartsV229185(textRaw = "", config = {}) {
+  const words = normalize(normalize(textRaw).replace(KAKAO_EDIT_PART_JOIN_V229185, " ")).split(" ");
+  const fieldOf = (word = "") => KAKAO_EDIT_PART_FIELD_V229185[word] || KAKAO_EDIT_PART_FIELD_V229185[word.replace(/(?:을|를|은|는|이|가)$/, "")] || "";
+  const first = fieldOf(words[0]) || (/^[1-68]번?$/.test(words[0]) ? FIELD_BY_NUMBER[Number(words[0].replace("번", ""))] : "");
+  if (!first || words.length < 4) return null;
+  const parts = [], seen = new Set([first]);
+  let end = words.length;
+  for (let at = words.length - 2; at > 0; at -= 1) {
+    const field = fieldOf(words[at]);
+    if (!field || seen.has(field)) continue;
+    const value = kakaoEditPartValueV229185(field, words.slice(at + 1, end).join(" "), config);
+    if (!kakaoEditPartReadsV229185(field, value, config)) continue;
+    parts.unshift({ field, value });
+    seen.add(field);
+    end = at;
+  }
+  if (!parts.length) return null;
+  const head = kakaoEditPartValueV229185(first, words.slice(1, end).join(" "), config);
+  return [...(head ? [{ field: first, value: head }] : []), ...parts];
+}
+
+// 날짜는 맨 뒤에 적는다 — 날짜를 먼저 바꾸면 그 기록이 그날 목록에서 빠져, 같은 번호로 보낸 다음 줄이 다른 기록을 가리킨다.
+// 열려 있던 창은 그대로 둔다(keepOpen — edit-flow-v4 가 저장된 창일 때만 쓴다). 한 줄 명령은 창을 새로 열지 않는다.
+function kakaoEditPartsResultV229185(session, parts, now) {
+  const head = kakaoEditCommandHeadV229185(session);
+  const lines = [...parts].sort((a, b) => (a.field === "date" ? 1 : 0) - (b.field === "date" ? 1 : 0))
+    .map(({ field, value }) => ({ label: fieldLabel(field, session), said: value.length <= 40 ? `${fieldLabel(field, session)} ${value}` : fieldLabel(field, session) }));
+  // 날짜는 단추로 내지 않는다: 날짜 단추를 먼저 누르면 그 기록이 다른 날로 옮겨 가, 이어서 누른 금액 단추가 같은 번호의 다른 기록을 고쳤다(Codex ⑦).
+  const dated = parts.some(({ field }) => field === "date");
+  return {
+    action: "cancel", nlu: "hint", nextSession: null, keepOpen: { ...session, updatedAt: now },
+    reply: `한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요.\n${dated ? "이 차례로 나눠 보내 주세요(날짜를 먼저 바꾸면 번호가 달라져요)." : "이렇게 나눠 보내 주세요."}\n${lines.map(({ said }) => `👉 ${head} ${said}`).join("\n")}`,
+    replies: lines.filter((_, index) => !dated || index < lines.length - 1).map(({ label, said }) => [`${label} 바꾸기`, `${head} ${said}`]),
+  };
+}
+
 function handleEditMessage(session, textRaw, config = {}) {
   const now = config.now || Date.now();
   if (isSessionExpired(session, now)) return expiredReply(session);
@@ -621,8 +689,8 @@ function handleEditMessage(session, textRaw, config = {}) {
       reply:
         `😅 대화가 길어져 ${session.entryNo}번 수정을 종료했어요.\n` +
         `한 줄로 다시 보내주시면 바로 돼요:\n` +
-        `👉 수정 ${session.entryNo}번 ${payerWord(session)} 엄마\n` +
-        `👉 수정 ${session.entryNo}번 금액 13000`,
+        `👉 ${kakaoEditCommandHeadV229185(session)} ${payerWord(session)} 엄마\n` +
+        `👉 ${kakaoEditCommandHeadV229185(session)} 금액 13000`,
       nextSession: null,
     };
   }
@@ -636,7 +704,8 @@ function handleEditMessage(session, textRaw, config = {}) {
   const editConfig = { ...config, directed };
 
   // ---- [L4] 탈출 키워드: 어느 단계든 최우선 ----
-  if (CANCEL_WORDS.has(c) || KAKAO_EDIT_CANCEL_TALK.test(c)) {
+  // V22.9.185 N45: 무엇을·얼마로 바꿀지 묻는 자리의 ‘아니야’·‘아니’ 는 그만하겠다는 말이다(예전에는 못 알아들었다며 창을 열어 두어, 이어 보낸 새 기록이 저장되지 않았다). 확인 물음의 ‘아니’ 는 아래에서 받는다.
+  if (CANCEL_WORDS.has(c) || KAKAO_EDIT_CANCEL_TALK.test(c) || (session.step !== "awaiting_confirm" && isKakaoNoTalkV229185(text))) {
     return {
       action: "cancel",
       // V22.9.126 FC-19(3차 검토): 사용자가 끝내 달라고 한 취소다. 세션을 닫지 못하면 이 답만 오류로 바꾼다(edit-flow-v4 sendKakaoEditReplyV4).
@@ -660,7 +729,7 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (YES_WORDS.has(c)) {
       return applyResult(session, session.pendingField, session.pendingValue);
     }
-    if (NO_WORDS.has(c)) {
+    if (NO_WORDS.has(c) || isKakaoNoTalkV229185(text)) {
       return finish(session, {
         action: "reprompt",
         // 여기서 탈출 안내를 빼면, 수정 세션인 줄 모르고 새 지출을 보낸 사람이
@@ -673,6 +742,8 @@ function handleEditMessage(session, textRaw, config = {}) {
     session = { ...session, step: "awaiting_field", pendingField: null, pendingValue: null };
   }
 
+  // V22.9.185 N7: 되돌리라는 말은 이 창의 값이 아니다(아직 바꾼 것이 없다).
+  if (isKakaoUndoTalkV229185(text)) return fail(session, now, text, "아직 아무것도 바꾸지 않았어요.\n고치기를 그만하려면 ‘취소’, 지운 기록을 되살리려면 ‘복구’를 보내 주세요.");
   // ---- awaiting_value: 이번 입력 전체가 값 [V4: 숫자 옵션 우선] ----
   if (session.step === "awaiting_value") {
     const spoken = stripKakaoEditFieldWord(session.field, answer, directed);
@@ -712,7 +783,7 @@ function handleEditMessage(session, textRaw, config = {}) {
       }
     }
     // V22.9.93 Q-32·Q-37: 묻는 말과 다른 기록의 번호는 값이 아니다(‘뭐였지’·‘02번 점심’ 이 메모가 됐다).
-    if (isKakaoEditNotValue(value)) return fail(session, now, text, `바꿀 값을 알아듣지 못했어요. 기록은 그대로예요.\n예: ${exampleFor(session.field, session)}\n(그만하려면: 취소)`);
+    if (isKakaoEditNotValue(value) || isKakaoNoTalkV229185(text)) return fail(session, now, text, `바꿀 값을 알아듣지 못했어요. 기록은 그대로예요.\n예: ${exampleFor(session.field, session)}\n(그만하려면: 취소)`);
     // V22.9.93 Q-73: 내용 칸의 ‘7번 버스’·‘2번 출구’ 는 값이다. ‘02번’ 은 기록 번호이고, 번호만 있거나 뒤가 숫자·칸 이름이면 값이 아니다.
     const numbered = value.match(/^(\d{1,2})\s*번(?:\s+(.+))?$/);
     if (numbered && (session.field !== "content" || numbered[1].startsWith("0") || !numbered[2] || /\d/.test(numbered[2]) || tokenToField(numbered[2].split(" ")[0]))) return fail(session, now, text, `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 값만 보내 주세요.\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`);
@@ -731,6 +802,10 @@ function handleEditMessage(session, textRaw, config = {}) {
   // ---- awaiting_field: 필드(+값) 파싱 [L1][L2] ----
   // V22.9.93 Q-42: 메뉴 번호(1~8)와 달리 ‘02번’ 은 기록 번호다. 예전에는 ‘수정 01번’ 뒤의 ‘02번 12000원으로 바꿔줘’ 가 01번의 금액을 바꿨다.
   const otherRecord = `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 칸과 값을 보내 주세요. 예: 금액 13000\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`;
+  // V22.9.185 N6: 고치고 있는 바로 그 번호를 다시 적은 말(‘01번 금액 7000’·‘01번 현금으로’)은 번호를 떼고 읽는다. 칸 이름을 온전히 적었거나 한 낱말로 뜻이 분명한 값일 때만이다 —
+  // 단추를 고쳐 쓴 말(‘01번 메모장 13000 원 분류 외식’)과 다른 번호는 예전처럼 막는다(V22.9.163).
+  const ownSeq = answer.match(/^(0\d|[1-9]\d)\s*번(?:을|를|은|는)?\s+(\D.*|\d[\d,]*\s?원?(?:으로|로)?)$/);
+  if (ownSeq && Number(ownSeq[1]) === Number(session.entryNo) && (isExactKakaoEditFieldStart(ownSeq[2]) || !/\s/.test(ownSeq[2]))) answer = ownSeq[2];
   if (/^0\d\s*번(?:\s|$)/.test(answer)) return fail(session, now, text, otherRecord);
   // V22.9.93 Q-60: ‘1번 13000’·‘6번 엄마’ 는 메뉴 번호와 값이지만, ‘2번 금액 5000’·‘3번 5000’·‘1번 5000원으로’ 는 다른 기록을 고치려는 말이다(분류가 ‘금액 5000’, 결제수단이 ‘5000’ 이 됐다).
   const seqAnswer = answer.match(/^(\d{1,2})\s*번\s+(.+)$/);
@@ -745,12 +820,14 @@ function handleEditMessage(session, textRaw, config = {}) {
   }
   // V22.9.93 Q-62: 메뉴에 온 ‘25로’ 는 메뉴 번호도 금액도 아니다(25원이 됐다).
   if (/^\d{1,2}$/.test(answer) && answer !== text && !/^[1-8]$/.test(answer)) return fail(session, now, text);
+  const parts = kakaoEditFieldPartsV229185(answer, editConfig); // V22.9.185 N30
+  if (parts) return kakaoEditPartsResultV229185(session, parts, now);
   const namedAmount = kakaoEditNamedAmount(answer);
   const parsed = parseEditInput(namedAmount ? `금액 ${namedAmount}` : answer, { ...editConfig, rowType: config.rowType || session.rowType });
 
   if (!parsed) return fail(session, now, text);
   // 물은 것이 없을 때의 ‘네’ 는 값이 아니다(‘방금 거 수정’ 뒤의 ‘네’ 를 내용으로 되물었다).
-  if (parsed.via === "infer" && parsed.confidence === "low" && /^(?:네|넵|예|응|아니요|아니오|아니)$/.test(answer)) return fail(session, now, text);
+  if (parsed.via === "infer" && parsed.confidence === "low" && (/^(?:네|넵|예|응|아니요|아니오|아니)$/.test(answer) || isKakaoNoTalkV229185(answer))) return fail(session, now, text);
 
   // 지우는 말이 든 답은 저신뢰 확인으로 넘기지 않는다(‘아니 삭제하지 마’ 를 내용으로 묻게 된다).
   const deleteTalk = parsed.field === "delete" || (parsed.via === "infer" && parsed.confidence === "low" && /삭제|지우|지워/.test(text));
@@ -839,9 +916,9 @@ function fail(session, now, userText, customMsg) {
       reply:
         `😅 계속 이해하지 못해서 ${session.entryNo}번 수정을 취소했어요.\n` +
         `아래 예시를 그대로 복사해서 한 줄로 보내면 바로 돼요:\n` +
-        `👉 수정 ${session.entryNo}번 ${payerWord(session)} 엄마\n` +
-        `👉 수정 ${session.entryNo}번 금액 13000\n` +
-        `👉 수정 ${session.entryNo}번 날짜 어제`,
+        `👉 ${kakaoEditCommandHeadV229185(session)} ${payerWord(session)} 엄마\n` +
+        `👉 ${kakaoEditCommandHeadV229185(session)} 금액 13000\n` +
+        `👉 ${kakaoEditCommandHeadV229185(session)} 날짜 어제`,
       nextSession: null,
     };
   }

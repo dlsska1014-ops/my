@@ -4,6 +4,7 @@ import { detectKakaoNaturalIntent, normalizeKakaoIntentText } from "./intent-nlu
 import {
   kakaoCutAmountGuardV229181, kakaoManCommaAmountV229182, stripKakaoBotMention,
 } from "./request-guards.js";
+import { isKakaoWipeTalkV229185, kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { RECORD_EDIT_CONFLICT_MESSAGE_V229104, escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -74,6 +75,8 @@ function formatMessageText(msg) {
     recurring_saved_other_recorded_keep: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어요. 이 항목의 이번 달 자동 반영은 그대로 진행되니, 같은 거래이면 자동 반영된 뒤 두 기록 가운데 하나를 지워 주세요.",
     // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어간 때 — 지출자를 고쳐도 두 기록이 남는다.
     recurring_saved_other_recorded_applied: "정기 항목을 저장했어요. 이번 달 몫은 바로 반영됐는데, 같은 금액·내용의 기록이 다른 참여자 이름으로도 있어요. 같은 거래이면 두 기록 가운데 하나를 지워 주세요.",
+    // V22.9.185: 이름·금액이 같은 이번 달 기록이 있어 새 항목의 이번 달 몫을 넣지 않을 때.
+    recurring_saved_month_recorded: "정기 항목을 저장했어요. 이번 달에는 이름과 금액이 같은 기록이 이미 있어 이번 달 몫은 넣지 않아요. 다른 거래이면 이번 달 것만 직접 기록해 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
     // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
     // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
@@ -110,7 +113,8 @@ function formatMessageText(msg) {
     foreign_amount_required: "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요. 입력 내용은 저장되지 않았습니다.",
     loan_interest_type_required: "대출 이자는 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     // V22.9.167 W2: 웹 거래 추가 서버가 화면 빠른 입력과 같은 판정으로 막은 ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — admin/transactions-households.js).
-    refund_type_required: "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
+    refund_type_required: "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
+    mixed_type_required: "수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.", // V22.9.185: ‘수입 과일 9000’·‘월급 받고 치킨 20000’
     // V22.9.167 검토 R1-32: 웹 거래 추가 서버의 취소 막음(결제·승인 취소·‘취소’ 로 끝나는 지출 글 — admin/transactions-households.js). 예전에는 자유 문장이라 일반 안내가 보였다.
     cancel_type_required: "취소 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
@@ -264,7 +268,7 @@ const KAKAO_HELP_TOPIC_MATCH_V229167 = Object.freeze([
 function kakaoHelpTopicV229167(utterance = "", origin = "") {
   const t = normalizeText(stripKakaoBotMention(String(utterance || ""))).replace(/\s*[?？!.~]+$/, "").trim();
   if (!t || t.length > 40) return null;
-  const hit = KAKAO_HELP_TOPIC_MATCH_V229167.find(([, pattern]) => pattern.test(t));
+  const hit = KAKAO_HELP_TOPIC_MATCH_V229167.find(([, pattern]) => pattern.test(t)) || (isKakaoWipeTalkV229185(t) ? ["reset"] : null);
   if (!hit) return null;
   const { lines, link } = KAKAO_HELP_TOPIC_TEXTS_V229167[hit[0]];
   const base = String(origin || "").replace(/\/+$/, "");
@@ -427,7 +431,8 @@ function kakaoNoMatchGuide(utterance = "", origin = "") {
     return { text, quickReplies: [["초대코드", "초대코드"], ["코드로 참여", "초대코드로 참여"]], kind };
   }
   // V22.9.182: ‘보험 12만3,400원’ 처럼 읽지 못하는 꼴의 금액이 있으면 아래 안내들의 글(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 왜 저장하지 않았는지 말한다. 이름 바꾸기 안내(hint)는 그대로다.
-  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin);
+  // V22.9.185 N12·N18: 이음표(‘커피 - 4500’)·곱하기(‘입장료 15000*2’)로 적은 금액도 왜 저장하지 않았는지 말한다.
+  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin) || kakaoPlainAmountHintV229185(utterance);
   if (["BUDGET_SETUP","BUDGET_STATUS"].includes(nlu.intent) || /예산/.test(nlu.normalized)) {
     return { text: cut || "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
   }
@@ -489,7 +494,7 @@ function kakaoEditSimpleGuideText(origin = "") {
   return [
     "✏️ 수정가이드",
     "",
-    "먼저 ‘오늘기록’를 입력해 번호를 확인해 주세요.",
+    "먼저 ‘오늘기록’을 입력해 번호를 확인해 주세요.",
     "",
     "예시",
     "• 수정 01번  ← 메뉴로 하나씩 선택",

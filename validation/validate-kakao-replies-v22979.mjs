@@ -637,7 +637,7 @@ await scenario("P2 최근 기록 창", async (fx) => {
     ok(fx.db.transactions.find((row) => row.id === "p2-b3")?.amount === 7000 && fx.db.transactions.find((row) => row.id === "p2-w59")?.amount === 1100, `P2 ‘방금 금액 7000’은 남이 60건 더 저장한 뒤에도 내 가장 최근 기록(내커피3)만 고친다 (${edit.text.slice(0, 160)})`);
     trace.length = 0;
     const deleted = await say(fx, "방금 삭제");
-    eq(trace.filter((entry) => !entry.date && !entry.id)[0]?.limit, "1", "P2 ‘방금 삭제’는 limit 1 을 내 기록에 건다(예전: 가계부 전체 20건)");
+    eq(trace.filter((entry) => !entry.date && !entry.id)[0]?.limit, "10", "P2 ‘방금 삭제’는 limit 10 을 내 기록에 건다(예전: 가계부 전체 20건 — V22.9.185 N24: 여러 날을 한 번에 적은 기록을 알아보려고 같은 읽기에서 열 건)");
     ok(deleted.text.includes("삭제했어요") && deleted.text.includes("내커피3") && !fx.db.transactions.some((row) => row.id === "p2-b3") && fx.db.transactions.filter((row) => row.id.startsWith("p2-w") && row.id !== "p2-web").length === 60, `P2 ‘방금 삭제’는 내 가장 최근 기록을 지운다 (${deleted.text.slice(0, 160)})`);
     const restored = await say(fx, "복구");
     ok(restored.text.includes("복구했어요") && fx.db.transactions.some((row) => row.id === "p2-b3"), "P2 지운 기록은 복구된다");

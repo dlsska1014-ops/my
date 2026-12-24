@@ -1114,7 +1114,7 @@ async function handleMobileV8Page(request, env, url) {
   // Lucian E #088: only an empty month with no previous-month rows needs the
   // user-authorized, household-scoped existence read. An error is unknown, not zero.
   const [reportChallenge, formerSpenders, ledgerHasRecords] = await Promise.all([
-    buildReportChallengeForHousehold(env, { householdId, month, rows, value: homeSettings.challengeValue, startedOn: householdStartYmd(selectedHousehold, rows) }),
+    homeSettings.extraUnavailable ? null : buildReportChallengeForHousehold(env, { householdId, month, rows, value: homeSettings.challengeValue, startedOn: householdStartYmd(selectedHousehold, rows) }),
     fetchFormerSpenderMembers(env, rawMonthlyRows, members),
     rawMonthlyRows.length || prevAmountRows.length ? true
       : householdId && url.searchParams.get("tab") !== "transactions"

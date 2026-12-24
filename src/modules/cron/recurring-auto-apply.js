@@ -425,6 +425,12 @@ function recurringCronBudgetStop(err) {
   return String(err?.code || "") === "supabase_subrequest_budget_before_dispatch" || /supabase_subrequest_budget_before_dispatch/.test(safeError(err));
 }
 
+// V22.9.185: 저장소가 이 요청만이 아니라 모두를 거절하는 상태다(인증 401·403, 전송량·요금 한도 402, 너무 잦은 요청 429). 그 규칙의 값이 틀려 거절된 것(400·409·422)과
+// 다르다 — 예전에는 이것도 ‘확실히 거절된 규칙’ 으로 처리해 끝난 것으로 쳤다. 말일 규칙은 다음 날 실행이 지난달 몫을 다시 보지 않아 그 달 지출이 말없이 빠졌다.
+function recurringStorageRefusedAllV229185(err) {
+  return /^Supabase (?:401|402|403|429)\b/.test(safeError(err) || "");
+}
+
 function recurringCronInList(values = []) {
   return `(${values.map((value) => `"${String(value).split("\"").join("")}"`).join(",")})`;
 }
@@ -670,6 +676,8 @@ async function runRecurringAutoApplyUnlocked(env, opts = {}) {
               if (recurringCronBudgetStop(rowError)) { halted = "budget"; break; }
               if (isUncertainStorageWrite(rowError)) { stats.failed++; report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`); halted = "error"; break; }
               if (isUniqueConstraintError(rowError)) { stats.deduplicated++; confirmed.push(item.rule); continue; }
+              // V22.9.185: 저장소가 모두를 거절하면 여기서 멈추고 남긴다(결과를 모르는 저장과 같다 — 다음 실행이 지난달 몫까지 이어서 넣는다).
+              if (recurringStorageRefusedAllV229185(rowError)) { stats.failed++; report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`); halted = "error"; break; }
               stats.failed++; done.add(String(item.rule.id));
               report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`);
             }
@@ -1210,6 +1218,24 @@ async function cleanupTransactionAuditRetentionV22995(env = {}) {
   }
 }
 
+// V22.9.185 L1: 카카오에서 지운 기록의 되살리기 자료(24시간)와 수정 창(몇 분)은 그 사람이 다시 지우거나 고칠 때만 바뀌어, 다시 쓰지 않는 사람의 지운 기록 내용이 설정 표에 기한 없이 남았다.
+// 마지막으로 쓴 지 사흘이 지난 줄(둘 다 이미 기한이 지난 것)을 매일 예약 실행의 정리 단계에서 한 번에 지운다. 감사 정리의 떼어 둔 몫에서 한 번이 남을 때만 하고(모자라면 다음 날),
+// 실패는 운영 이벤트(warn)만 남긴다 — 실행 전체를 일부 처리로 올리지 않는다. LIKE 의 밑줄은 아무 글자 하나와도 맞지만, 이 두 접두와 한 글자만 다른 설정 키는 코드 어디에도 없다.
+const KAKAO_EDIT_ROWS_KEEP_DAYS_V229185 = 3;
+async function cleanupKakaoEditRowsV229185(env = {}) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
+  const budget = env.__AB_DB_BUDGET;
+  if (budget && Number(budget.used || 0) + 1 > Number(budget.limit || 0)) return false;
+  const quoted = (text) => encodeURIComponent(`"${text}"`), cutoff = new Date(qaFixedNowMs() - KAKAO_EDIT_ROWS_KEEP_DAYS_V229185 * 86400000).toISOString();
+  try {
+    await supabase(env, `/rest/v1/accountbook_settings?or=(key.like.${quoted("kakao_edit_undo_v4:%")},key.like.${quoted("kakao_edit_v4:%")})&updated_at=lt.${encodeURIComponent(cutoff)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    return true;
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_edit_rows_cleanup_failed", severity: "warn", path: "/cron/kakao-edit-rows", method: "SCHEDULED", detail: scheduledRunErrorCode(err) });
+    return false;
+  }
+}
+
 // V22.9.95 R-12: 정리 단계 결과를 하나로 합친다(NLU 진단 표 정리 + 감사 기록 정리). 하나라도 실패하면 ok:false 와 먼저 실패한 쪽 코드이고,
 // 감사 정리 건수는 그래도 남긴다.
 function mergeScheduledCleanupV22995(nlu, audit) {
@@ -1222,10 +1248,11 @@ function mergeScheduledCleanupV22995(nlu, audit) {
 // @build:exports-start
 export {
   AUDIT_RETENTION_CALLS_V22995, SCHEDULED_RUN_LOG_CALLS, applyRecurringRulesForMonthBatched,
-  auditRetentionDaysV22995, cleanupTransactionAuditRetentionV22995, eligibleRecurringSpenders,
-  handleRecurringCronApply, mergeScheduledCleanupV22995, readScheduledRunLog, recordScheduledRun,
-  recurringDateForMonth, recurringPreviousMonthPassedV229169, recurringSpenderEligible,
-  refreshRecurringReports, runRecurringAutoApply, scheduledRunErrorCode, settleRecurringBeforeEdit,
+  auditRetentionDaysV22995, cleanupKakaoEditRowsV229185, cleanupTransactionAuditRetentionV22995,
+  eligibleRecurringSpenders, handleRecurringCronApply, mergeScheduledCleanupV22995,
+  readScheduledRunLog, recordScheduledRun, recurringDateForMonth,
+  recurringPreviousMonthPassedV229169, recurringSpenderEligible, refreshRecurringReports,
+  runRecurringAutoApply, scheduledRunErrorCode, settleRecurringBeforeEdit,
   settleRecurringMonthEndAfterSave,
 };
 // @build:exports-end
