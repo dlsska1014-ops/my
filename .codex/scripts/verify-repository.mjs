@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_184.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_185.sha256",
 );
 const validationScripts = [
   ["V22.9.185 카톡 문장 표(평소 말 그대로 적은 기록 — 돈의 방향, 번호를 읽은 금액, 외화, 결제수단 이름, 메모 끝말, 분류, 새해 날짜, 몇째 주 요일, 쉼표 섞은 만, 전각 글자, 고치려는 말, 앞뒤 두 건, 요약 물음, 명령으로 알아듣는 짧은 말을 1:1·단톡방에서 저장된 줄이나 답 첫 줄까지 글자 그대로 견줌)", "validation/validate-v229185-plain-sentences.mjs"],
@@ -576,7 +576,8 @@ function run(command, args, label) {
 // 2026-12-23: GitHub 배포 작업 검사(validate-deploy-from-github-v229182)가 더해졌다(판 번호·앱 코드·번들은 그대로). 하한 = 하네스 두 모드 170,707 / 170,700 중 작은 값.
 // V22.9.183: 매달 같은 예산 검사 둘(validate-v229183-*)과 추적표 V183 항목이 더해지고, 저장을 거절하는 목록을 보는 검사 넷에 새 저장 주소 셋을 더하고, 예약 실행 표·실행 기록의 칸·예약 실행의 몫·복사 알림을 보는 검사 넷을 새 단계에 맞췄다. 하한 = 하네스 두 모드 171,534 / 171,526 중 작은 값.
 // V22.9.184: 월급날 기준 보기 검사 둘(validate-v229184-*)과 추적표 V184 항목이 더해지고, 첫 화면·글 목록·글 둘의 수정일을 보는 검사를 고친 날로 맞추고, 소비 분석 화면을 보는 검사 셋을 전환 줄에 맞췄다. 하한 = 하네스 두 모드 172,147 / 172,139 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 172139;
+// V22.9.185: 평소 말·대화 흐름·웹 고침 검사 셋(validate-v229185-*)과 추적표 V185 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 51개의 기대값을 고쳤다. 하한 = 하네스 두 모드 182,769 / 182,761 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 182761;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

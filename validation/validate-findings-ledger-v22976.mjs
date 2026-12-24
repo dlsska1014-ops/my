@@ -12,6 +12,8 @@ const ok = (condition, message) => { checks += 1; if (!condition) failures.push(
 
 // 출처 문서마다 항목 ID 를 뽑는 규칙. 새 감사 문서를 쓰면 여기에 한 줄을 더한다.
 const SOURCES = [
+  // V22.9.185: 평소 말의 잘못된 저장, 번호로 지우고 고치기, 웹 화면과 예약 실행(전체 점검 2026-12-24 에서 재현한 것, 만들면서와 검토에서 찾아 고친 것, 남긴 것).
+  { key: "V185", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_185.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 83 },
   // V22.9.184: 소비 분석 월급날 기준 보기 — 웹 화면 하나(운영자 결정 2026-12-22·23, 설계하며 모형으로 찾은 것, 만들면서와 검토에서 찾아 고친 것, 남긴 것).
   { key: "V184", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_184.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 29 },
   // V22.9.183: 매달 같은 예산 — 웹 예산 화면의 카드와 예약 실행(고객 문의 2026-12-22 에서 이어진 운영자 결정, 설계하며 모형으로 찾은 것, 만들면서와 검토에서 찾아 고친 것, 남긴 것).
@@ -198,7 +200,7 @@ const ledger = read("docs/codex/FINDINGS_LEDGER.md");
 const harness = read(".codex/scripts/verify-repository.mjs");
 const rows = [];
 for (const line of ledger.split("\n")) {
-  const match = /^[|] *((V44|V76|V77|V78|V79|V80|V81|V85|V86|V87|V88|V89|V90|V91|V93|V94|V95|V97|V99|V100|V101|V102|V104|V105|V107|V108|V116|V117|V118|V120|V121|V122|V124|V125|V126|V127|V128|V129|V130|V131|V132|V133|V134|V135|V136|V137|V138|V139|V140|V141|V142|V143|V144|V145|V146|V147|V148|V149|V150|V151|V152|V153|V154|V155|V156|V157|V158|V159|V160|V161|V162|V163|V164|V165|V166|V167|V168|V169|V171|V173|V174|V175|V176|V177|V178|V179|V180|V181|V182|V183|V184):[A-Z]-[0-9]+[a-z]?) *[|]/.exec(line);
+  const match = /^[|] *((V44|V76|V77|V78|V79|V80|V81|V85|V86|V87|V88|V89|V90|V91|V93|V94|V95|V97|V99|V100|V101|V102|V104|V105|V107|V108|V116|V117|V118|V120|V121|V122|V124|V125|V126|V127|V128|V129|V130|V131|V132|V133|V134|V135|V136|V137|V138|V139|V140|V141|V142|V143|V144|V145|V146|V147|V148|V149|V150|V151|V152|V153|V154|V155|V156|V157|V158|V159|V160|V161|V162|V163|V164|V165|V166|V167|V168|V169|V171|V173|V174|V175|V176|V177|V178|V179|V180|V181|V182|V183|V184|V185):[A-Z]-[0-9]+[a-z]?) *[|]/.exec(line);
   if (!match) continue;
   const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
   const [id, severity, title, status, fixedIn, check, note] = cells;
