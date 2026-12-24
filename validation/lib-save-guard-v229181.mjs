@@ -145,6 +145,14 @@ export async function run(steps, { room = false, seed = SEED, env = {}, prepare 
 }
 // 모의 DB 는 만든 시각을 실제 시계로 적는다. ‘방금’(24시간 안)을 보는 장면은 앱이 보는 시험 시계로 맞춘다 — 어느 날 돌려도 같은 답이다(run 의 prepare).
 export const savedJustNow = (fx) => { for (const row of fx.db.transactions) row.created_at = new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString(); };
+// 모의 저장소(qa-fixture)는 만든 시각을 실제 시계로 적는다. 부르면 그 뒤로는 시험 시계(withClock)를 따라 적고, 읽을 때마다 1ms 씩 흘러 차례가 남는다
+// — 실제 날짜가 시험 날짜보다 앞이어도 ‘방금’·‘마지막 기록’ 이 같은 뜻이 된다. 시험 시계가 없는 자리는 실제 시계 그대로다. 돌려주는 함수를 부르면 원래 시계로 돌아간다(V22.9.185 의 검사가 쓴다).
+export function followTestClock() {
+  const Real = globalThis.Date; let ticks = 0;
+  const now = () => { const fixed = Number(globalThis.__AB_QA_FIXED_NOW_MS); return fixed > 0 ? fixed + (ticks += 1) : Real.now(); };
+  globalThis.Date = class extends Real { constructor(...args) { if (args.length) super(...args); else super(now()); } static now() { return now(); } };
+  return () => { globalThis.Date = Real; };
+}
 
 // 그 장면의 가계부(먼저 보낸 기록이 든 가계부)에 사용자 분류를 하나 둔다.
 export function addCategory(fx, name) {

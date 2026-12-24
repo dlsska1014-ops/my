@@ -3,8 +3,9 @@
 // 고치려는 말(N20), 담주·차주·요번·N일자·요일 괄호·새해 날짜·몇째 주(N8·N19·N21), 흔한 가게·지출 이름의 분류(N17), 이음말·끝말을 붙인 금액(N39·N40), 총액과 내역(N42).
 // 표의 줄: ‘글 ⇒ [날짜(12-24 가 아닐 때)] 구분 금액 분류 ‘내용’ 결제수단’ 또는 ‘글 ⇒ 물음: 답의 첫 줄’. 글 속의 \n 은 줄바꿈이다. 오프라인(픽스처 + app.fetch).
 import { fixture, withClock } from "./lib-audit-v22934.mjs";
-import { resetIsolate, say, SEED, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+import { followTestClock, resetIsolate, say, SEED, suite, WAYS } from "./lib-save-guard-v229181.mjs";
 import { parseMultipleTransactions } from "../src/index.js";
+followTestClock();
 
 const { check, assert, finish } = suite("V22.9.185 문장 표(두 채널) 검사 통과");
 const DAY = "2026-12-24";

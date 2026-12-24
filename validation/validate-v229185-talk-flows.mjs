@@ -5,7 +5,8 @@
 //  {단추 n = 말}·{안내 n = 말}·{따옴표 n = 말} 은 바로 앞 답의 n번째 단추·보낼 말 줄·따옴표 속 말을 그대로 보내는 걸음이다 — 답이 알려 준 말이 정말 그 기록을 바꾸는지 본다.
 // 단톡방의 단추는 이름이 그대로 보내지므로(카카오), 모든 걸음에서 이름과 보낼 말이 같은지도 본다. 오프라인(픽스처 + app.fetch).
 import { fixture, withClock } from "./lib-audit-v22934.mjs";
-import { resetIsolate, run, say, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+import { followTestClock, resetIsolate, run, say, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+followTestClock();
 
 const { check, assert, show, finish } = suite("V22.9.185 카톡 대화 흐름 검사 통과");
 const DAY = "2026-12-24";

@@ -4,7 +4,7 @@
 // L11 백업의 ‘일시불 (카드)’ / L14 가계부 고르기의 옛 번호 / L16 연결 질문을 닫는 글 / N16 웹 빠른 입력의 수입·지출 / F-27 정해 둔 챌린지를 읽지 못한 화면.
 import { app, BASE, ctx, failure, fixture, formFields, intercept, page, post, putSetting, settingValue } from "./lib-audit-v22934.mjs";
 import { at, clock, code, HH, ops, strip, TRIP } from "./lib-monthly-budget-v229183.mjs";
-import { resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
+import { followTestClock, resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
 import { assetText, quickPage, webAdd } from "./lib-save-guard-web-v229181.mjs";
 
 const { check, assert, show, fail, finish } = suite("V22.9.185 웹·예약 실행 고침 검사 통과");
@@ -36,6 +36,9 @@ const forms = (html, action) => [...String(html).matchAll(/<form\b[^>]*action="(
 const row = (fields) => ({ household_id: HH, user_id: BIN, transaction_date: "2026-12-10", type: "expense", category: "식비", payment_method: "", source: "web_user", raw_text: "", created_at: "2026-12-10T03:00:00.000Z", updated_at: "2026-12-10T03:00:00.000Z", ...fields });
 const kept = (fx, prefix) => fx.db.accountbook_settings.filter((item) => item.key.startsWith(prefix) && item.value);
 
+// 카카오로 적고 ‘방금 삭제’ 로 지우는 장면은 만든 시각도 시험 시계를 따른다(달을 옮기는 장면은 로그인 유효 시간이 지나 쓰지 않는다).
+const sceneOnTestClock = (label, when, task) => { const back = followTestClock(); return scene(label, when, task).finally(back); };
+
 // ── L1 가계부를 영구 삭제하면 카카오 되살리기 자료·수정 창의 그 가계부 몫도 없어진다. 다른 가계부의 몫은 남는다.
 const pairs = (headers) => headers.getSetCookie().map((value) => value.split(";")[0]);
 const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
@@ -50,7 +53,7 @@ async function reauth(fx, hid) {
     return pairs(done.headers).find((value) => value.startsWith("ab_household_delete_reauth=")) || "";
   } finally { stop(); }
 }
-await scene("L1 가계부 삭제", "2026-12-24 12:00", async (fx) => {
+await sceneOnTestClock("L1 가계부 삭제", "2026-12-24 12:00", async (fx) => {
   choose(fx);
   for (const words of ["산책 커피 4500원", "주차비 2400원", "삭제 01번", "수정 01번"]) await talk(fx, words);
   await talk(fx, "방 연결 HOME2265", { room: true });
@@ -76,7 +79,7 @@ await scene("L1 가계부 삭제", "2026-12-24 12:00", async (fx) => {
 
 // 가계부를 지우는 동안 그 사람이 다른 가계부의 기록을 또 지워도(되살리기 자료가 읽은 뒤에 바뀜) 방금 지운 기록의 몫은 남는다. 끝내 바꾸지 못하면 덮어쓰지 않고 ‘남은 줄’ 로 남긴다(Codex ⑧).
 const isUndoPatch = (request) => request.method === "PATCH" && decodeURIComponent(request.url.search).includes("kakao_edit_undo_v4:");
-for (const busy of [1, 9]) await scene(`L1 겹친 삭제 ${busy}`, "2026-12-24 12:00", async (fx) => {
+for (const busy of [1, 9]) await sceneOnTestClock(`L1 겹친 삭제 ${busy}`, "2026-12-24 12:00", async (fx) => {
   choose(fx);
   for (const words of ["산책 커피 4500원", "방금 삭제"]) await talk(fx, words);
   choose(fx, TRIP);
@@ -100,7 +103,7 @@ for (const busy of [1, 9]) await scene(`L1 겹친 삭제 ${busy}`, "2026-12-24 1
 });
 
 // 세 번째에도 어긋났지만 그사이 지운 가계부의 몫이 이미 빠졌으면 끝난 것이다. 한 사람의 줄이 끝내 어긋나도 다른 사람의 줄은 마저 정리한다(재검토 P2-08).
-for (const way of ["마지막에 이미 빠짐", "한 사람만 어긋남"]) await scene(`L1 ${way}`, "2026-12-24 12:00", async (fx) => {
+for (const way of ["마지막에 이미 빠짐", "한 사람만 어긋남"]) await sceneOnTestClock(`L1 ${way}`, "2026-12-24 12:00", async (fx) => {
   choose(fx);
   for (const words of ["산책 커피 4500원", "방금 삭제"]) await talk(fx, words);
   choose(fx, TRIP);
