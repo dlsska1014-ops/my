@@ -14,7 +14,9 @@ import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_JOSA_VERB_V4, KAKAO_EDIT_ORDER_VERB_V4,
   KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
-import { kakaoShiftedTargetV229185, stripKakaoNowNumberV229185 } from "./shifted-number-v229185.js";
+import {
+  kakaoNumberAmountDeleteV229185, kakaoShiftedTargetV229185, stripKakaoNowNumberV229185,
+} from "./shifted-number-v229185.js";
 import {
   KAKAO_EDIT_RO_WORD, KAKAO_EDIT_TWO_AMOUNTS, SESSION_TTL_MS, compact, isExactKakaoEditFieldStart,
   isKakaoClearAmount, isSessionExpired, startsWithKakaoEditField,
@@ -659,7 +661,8 @@ function splitKakaoEditDatePrefixV4(text = "") {
   return { body, prefix, date, dateError: !!prefix && !date };
 }
 
-// V22.9.185 N23: 번호 앞에 ‘지금’ 이 붙은 말(‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’)은 지금 번호를 보고 보낸 말이다 — 뜻은 같고, 당겨진 번호인지 묻지 않는다(nowNumberV229185).
+// V22.9.185 N23: 번호 앞에 ‘지금’ 이 붙은 말(‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’)의 ‘지금’ 은 떼고 읽는다. 고치는 말은 지금 번호를 보고 보낸 말이라 당겨진 번호인지 묻지 않는다(nowNumberV229185).
+// 지우는 말은 되풀이하면 다른 기록이 지워지므로 ‘지금’ 이 있어도 묻는다 — 물음의 단추는 번호와 금액을 적은 ‘02번 9000원 삭제’(amountV229185)다.
 function parseKakaoDeleteCommandV4(text = "") {
   const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said);
   if (!raw) return null;
@@ -667,7 +670,9 @@ function parseKakaoDeleteCommandV4(text = "") {
   const date = dateError ? "" : (explicitDate || formatDate(nowKstDate()));
   // V22.9.93 Q-25: 안내의 ‘삭제 01번’ 에서 ‘번’ 을 뺀 ‘삭제 01’ 이 ‘금액이 1원으로 읽혀’ 라는 답을 받았다.
   const m = body.match(/^(?:삭제|지워|지우기)\s*(\d{1,2})\s*번?$/) || body.match(KAKAO_SEQ_DELETE_V4);
-  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError, ...(raw === said ? {} : { nowNumberV229185: true }) };
+  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError };
+  const priced = kakaoNumberAmountDeleteV229185(body); // ‘02번 9000원 삭제’ — 번호 물음의 단추(shifted-number-v229185.js)
+  if (priced) return { seq: priced.seq, latest: false, date, prefix, dateError, amountV229185: priced.amount };
   // V22.9.93 Q-25: ‘방금 거 지워줘’·‘방금꺼 삭제’·‘마지막 거 삭제해줘’·‘아까 거 삭제’·‘최근 기록 삭제’ 도 ‘방금 삭제’ 다(지운 기록은 ‘복구’ 로 되돌린다). ‘취소’ 는 지우지 않고 안내한다(isUndoCommand).
   if (KAKAO_LATEST_DELETE_V4.test(body)) {
     return { seq: 0, latest: true, latestWord: kakaoLatestWordV229167(body), date, prefix, dateError };

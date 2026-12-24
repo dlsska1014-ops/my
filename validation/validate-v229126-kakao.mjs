@@ -131,7 +131,7 @@ const CHANGE_CASES = [
   // 2차 검토: ‘방금’ 은 마지막으로 저장한 기록(다른 날일 수 있다)이라 그 기록을 고르는 ‘최근기록’ 에서 확인하게 한다.
   { command: "방금 삭제", list: "최근기록", after: { today: ["커피 4500", "택시 8000"], yesterday: [] }, again: { today: ["커피 4500"], yesterday: [] } },
   { command: "방금 삭제", note: "마지막 기록이 어제", extra: ["어제 우유 3000"], list: "최근기록", after: { today: SEED, yesterday: [] }, again: { today: ["커피 4500", "택시 8000"], yesterday: [] } },
-  { command: "복구", prep: ["삭제 01번", "지금 01번 삭제" /* V22.9.185 N23 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
+  { command: "복구", prep: ["삭제 01번", "01번 8000원 삭제" /* V22.9.185 N23: 번호와 금액을 함께 적는다 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
   { command: "수정 01번 날짜 어제", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: ["커피 4500"] }, again: { today: ["점심 12000"], yesterday: ["커피 4500", "택시 8000"] } },
   // 14자가 넘는 명령(예전에는 ‘같은 내용을 다시 보내 주세요’ 만 했다)과 그날 목록 단추.
   { command: "2026년 11월 9일 삭제 01번", extra: ["어제 우유 3000", "어제 빵 5000"], list: `${YESTERDAY} 기록`,
@@ -140,7 +140,7 @@ const CHANGE_CASES = [
   // 2차 검토: 본 처리(commandText)처럼 전각 숫자·끝의 ‘ㅠ·ㅋ·.’·앞 그림 문자를 다듬어 읽는다(예전에는 같은 명령 단추를 받았다).
   { command: "삭제 ０１번", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["점심 12000"], yesterday: [] } },
   { command: "방금 삭제ㅠ", list: "최근기록", after: { today: ["커피 4500", "택시 8000"], yesterday: [] }, again: { today: ["커피 4500"], yesterday: [] } },
-  { command: "복구.", prep: ["삭제 01번", "지금 01번 삭제" /* V22.9.185 N23 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
+  { command: "복구.", prep: ["삭제 01번", "01번 8000원 삭제" /* V22.9.185 N23 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
   { command: "🗑️ 삭제 01번", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["점심 12000"], yesterday: [] } },
   { command: "어제 삭제 01번ㅠㅠ", extra: ["어제 우유 3000", "어제 빵 5000"], list: `${YESTERDAY} 기록`, after: { today: SEED, yesterday: ["빵 5000"] }, again: { today: SEED, yesterday: [] } },
   { command: "7/10 01번 삭제", extra: ["7월 10일 우유 3000", "7월 10일 빵 5000"], extraDay: JULY_10, list: `${JULY_10} 기록`,
@@ -628,10 +628,16 @@ const STALE_CASES = [
     next: "5000", after: { today: ["택시 8000", "점심 12000", "기타지출 5000"], yesterday: [] } },
   // 호출 예산이 바닥나면 세션 읽기·쓰기가 보내기 전에 모두 실패한다 — 읽기도 실패하는 꼴로 본다. 4차 검토: 그때는 정리 전에 본 메모리 힌트로 정한다
   // (창이 있었으면 번호 없는 줄, 없었으면 줄 없음). 읽기 훅이 실제 세션 읽기에 한 번 맞았는지 센다.
-  { name: "03번 메뉴 위 한 줄 삭제, 세션 읽기도 실패", prep: ["수정 03번"], send: "삭제 01번", fails: 2, reads: 1, head: "🗑️ 01번 기록을 삭제했어요.", line: CLOSE_LINE,
+  // V22.9.185 N32: 번호만 적은 삭제(‘삭제 01번’)는 지우기 전에 다른 날 기록의 창이 열려 있는지 세션을 읽고, 정리는 그 읽은 값을 쓴다 — 그 읽기가 실패하면 어느 날의 번호인지 몰라 지우지 않는다
+  // (아래 ‘지우기 전 세션 읽기 실패’ 두 장면). 날짜를 적은 삭제는 예전처럼 정리 때 읽는다.
+  { name: "03번 메뉴 위 한 줄 삭제, 세션 읽기도 실패", prep: ["수정 03번"], send: "오늘 삭제 01번", fails: 2, reads: 1, head: "🗑️ 01번 기록을 삭제했어요.", line: CLOSE_LINE,
     next: "5000", after: { today: ["택시 8000", "점심 5000"], yesterday: [] } },
-  { name: "세션 없이 한 줄 삭제, 세션 읽기도 실패", prep: [], send: "삭제 01번", fails: 2, reads: 1, head: "🗑️ 01번 기록을 삭제했어요.", line: "",
+  { name: "세션 없이 한 줄 삭제, 세션 읽기도 실패", prep: [], send: "오늘 삭제 01번", fails: 2, reads: 1, head: "🗑️ 01번 기록을 삭제했어요.", line: "",
     next: "5000", after: { today: ["택시 8000", "점심 12000", "기타지출 5000"], yesterday: [] } },
+  { name: "세션 없이 한 줄 삭제, 지우기 전 세션 읽기 실패", prep: [], send: "삭제 01번", fails: 0, reads: 1, head: "번호가 바뀌었는지 확인하지 못해 아무것도 바꾸지 않았어요.", line: "",
+    next: "5000", after: { today: [...SEED, "기타지출 5000"], yesterday: [] } },
+  { name: "03번 메뉴 위 한 줄 삭제, 지우기 전 세션 읽기 실패", prep: ["수정 03번"], send: "삭제 01번", fails: 0, reads: 1, head: "번호가 바뀌었는지 확인하지 못해 아무것도 바꾸지 않았어요.", line: "",
+    next: "5000", after: { today: ["커피 4500", "택시 8000", "점심 5000"], yesterday: [] } },
   // 3차 검토: 기록이 그대로라는 답(세 번째 실패의 끝·찾지 못함·같은 문장)은 오류로 바꾸지 않는다. 남은 세션은 다음 말로 그 기록을 바꿀 수 있다.
   { name: "FC-12 세 번째 실패의 끝, 두 번 실패", prep: ["수정 02번", "5", "25일", "25일"], send: "25일", fails: 2, head: "😅 02번 수정을 끝냈어요. 기록은 그대로예요.", line: CLOSE_LINE,
     next: "어제", after: { today: ["커피 4500", "점심 12000"], yesterday: ["택시 8000"] } },

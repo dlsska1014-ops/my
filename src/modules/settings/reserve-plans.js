@@ -543,8 +543,12 @@ function recurringAsRecordedV229185(rule, recorded, lastDay) {
   return { ...rule, amount: recorded.amount, type: recorded.type, category: recorded.category || rule.category, payment_method: recorded.payment_method, day_of_month: sameDay ? rule.day_of_month : recorded.day, current: rule };
 }
 // 줄 아래 한마디: 지난달이면 지금 규칙, 이번 달·다음 달이면 다르게 기록된 몫. 같으면 빈 글이다.
-function recurringRecordedNoteV229185(rule, recorded, { month = "", thisMonth = "", lastDay = 31 } = {}) {
+// ‘기록됨’ 인데 이 항목으로 넣은 기록이 없으면(이미 적은 같은 금액 기록으로 본 것·넣은 뒤 지운 것) 그렇다고 적고, 그달 기록을 읽지 못했으면(unread) 지금 값이라고 적는다 — 예전에는 둘 다
+// 말이 없어, 기록 한 건을 두 항목이 함께 ‘기록됨’ 으로 보이거나 고친 뒤의 날짜·금액을 지난달에 기록한 값처럼 보였다(Codex ⑳·㉑).
+function recurringRecordedNoteV229185(rule, recorded, { month = "", thisMonth = "", lastDay = 31, applied = false, unread = false } = {}) {
   const now = rule.current || rule;
+  if (!recorded && applied && unread) return month < thisMonth ? "그달 기록을 읽지 못해 지금 항목의 값으로 보여 드려요" : "";
+  if (!recorded && applied && month <= thisMonth) return "이 항목으로 넣은 기록은 없어요(이미 적은 같은 금액의 기록으로 봤거나, 지운 기록이에요)";
   if (!recorded) return "";
   const nowType = now.type === "income" ? "income" : "expense", nowAmount = Math.round(Number(now.amount) || 0);
   const otherType = nowType !== recorded.type, otherAmount = nowAmount !== recorded.amount || otherType, otherDay = recurringDueDayV229149(now, lastDay) !== recorded.day;
@@ -756,7 +760,7 @@ function renderRecurringFoundV229149({ asked = false, failed = false, candidates
   }).join("")}</ul>`);
 }
 
-function renderRecurringListV229149({ rules = [], unavailable = false, canManage = false, month = "", householdId = "", spenders = [], paymentNames = [], stateOf, addedId = "", appliedCount = 0, thisMonth = "", lastDay = 31, spenderOk = (rule) => recurringSpenderEligible(spenders, rule.user_id), recorded = new Map() } = {}) {
+function renderRecurringListV229149({ rules = [], unavailable = false, canManage = false, month = "", householdId = "", spenders = [], paymentNames = [], stateOf, addedId = "", appliedCount = 0, thisMonth = "", lastDay = 31, spenderOk = (rule) => recurringSpenderEligible(spenders, rule.user_id), recorded = new Map(), recordedUnread = false } = {}) {
   const monthNo = Number(month.slice(5, 7));
   // 휴대폰에서는 새 항목 칸이 목록 아래에 있다 — 목록 머리의 ‘+ 추가’가 그 칸으로 데려가 이름 칸에 초점을 둔다(PC 는 칸이 옆에 보여 숨긴다).
   const jump = canManage && !unavailable ? `<a class="rp2AddJump" href="#add-recurring" data-rp2-addjump><span aria-hidden="true">+</span> 추가</a>` : "";
@@ -775,7 +779,7 @@ function renderRecurringListV229149({ rules = [], unavailable = false, canManage
     const warn = spenderOk(rule) ? "" : `<small class="rp2Warn">${word} 확인 필요 · ${word}가 활성 참여자(소유자·관리자·구성원)가 아니어서 자동·수동 반영에서 건너뜁니다. 수정에서 ${word}를 다시 고르세요.</small>`;
     // 방금 추가한 줄(서버가 확인한 added — 저장 결과이고 10분 안에 만든 규칙)에는 글자로 ‘방금 추가’ 를 단다(읽는 프로그램도 듣는다).
     const isNew = addedId && String(rule.id) === String(addedId);
-    const note = recurringRecordedNoteV229185(rule, recorded.get(String(rule.id)), { month, thisMonth, lastDay });
+    const note = recurringRecordedNoteV229185(rule, recorded.get(String(rule.id)), { month, thisMonth, lastDay, applied: state.key === "done", unread: recordedUnread });
     const now = rule.current || rule; // 지난달 줄은 기록된 값이고, 고치기 칸·‘같은 이름’ 알림은 지금 규칙이다(V22.9.185 L7)
     const inner = `<span class="rp2Day${income ? " is-in" : ""}">${dayBadge}</span><span class="rp2Main"><b>${escapeHtml(name)}${isNew ? `<span class="rp2NewTag">방금 추가</span>` : ""}</b><small>${income ? "수입" : "지출"} · ${escapeHtml(rule.category || (income ? "기타수입" : "기타"))}${rule.payment_method ? ` · ${escapeHtml(rule.payment_method)}` : ""}</small>${note ? `<small>${escapeHtml(note)}</small>` : ""}${warn}</span><span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(rule.amount)}원</strong><em class="rp2State is-${state.key}">${escapeHtml(state.text)}</em></span>`;
     // 새 항목 칸이 같은 이름을 알아보는 값(빈칸 없이 소문자) — 같은 이름을 또 넣으면 둘 다 매달 기록되니 넣기 전에 알린다(화면 스크립트).
@@ -942,7 +946,7 @@ async function handleReservePlansPage(request, env, url) {
   const recurring = safeArray(recurringRows);
   const recurringExpense = recurring.filter((r) => r.type !== "income").reduce((a, r) => a + Number(r.amount || 0), 0);
   const recurringIncome = recurring.filter((r) => r.type === "income").reduce((a, r) => a + Number(r.amount || 0), 0);
-  const markerRows = safeArray(await markerRowsPromise);
+  const markerRowsRead = await markerRowsPromise, markerRows = safeArray(markerRowsRead);
   const appliedMarkers = recurringMarkerSet(markerRows);
   const recorded = recurringRecordedMapV229185(markerRows, month);
   const appliedThisMonth = (rule) => recurringRuleAppliedInMonth(rule, month, appliedMarkers);
@@ -1033,7 +1037,7 @@ async function handleReservePlansPage(request, env, url) {
   const heroHtml = renderRecurringHeroV229149({ month, householdId, thisMonth, unavailable: recurringUnavailable, rulesOn: railRules, rulesOut: heroOutRules, outTotal: heroOutTotal, inTotal: heroInTotal, appliedOf: appliedThisMonth, stateOf, lastDay, todayDay, added: addedRule && railRules.includes(addedRule) ? addedRule : null, offCount, laterCount });
   const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month, tries: Number(url.searchParams.get("retry")) || 0, capped: Array.isArray(candidateRows) && candidateRows.length >= 6000 }) : "";
   const addHtml = canManage ? `<section class="rp2Card rp2Add rp2Lit" id="add-recurring" aria-labelledby="rp2AddTitle"><h2 id="rp2AddTitle">새 정기 항목</h2><p class="rp2Lead">이름·금액·날짜 세 가지면 됩니다. ${recurringUnavailable ? "목록을 불러오지 못했으니 새로고침해 이미 있는 항목인지 먼저 확인해 주세요." : "그날이 되면 그달 기록에 한 번 들어갑니다."}</p>${renderRecurringItemFormV229149({ householdId, month, spenders: recurringMembers, defaultSpender, paymentNames, todayDay: month === thisMonth ? todayDay : 1 })}<datalist id="rp2IncomeCategoryList">${RECURRING_INCOME_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</datalist></section>` : "";
-  const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk, recorded });
+  const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk, recorded, recordedUnread: markerRowsRead === null });
   const gridHtml = foundHtml || addHtml ? `<div class="rp2Grid">${foundHtml}${listHtml}${addHtml}</div>` : listHtml;
   // V22.9.151: 일정 칸의 요약 세 값은 한 줄 띠로(값은 예전과 같다), 목록은 ‘매달 자동 기록’ 과 같은 줄 문법으로, 추가·고치기는 같은 칸 모양의 폼으로.
   const scheduleSumHtml = `<dl class="rs2Sum"><div><dt>이번 달 납부 일정</dt><dd><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small class="is-in">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small>${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0, 2).map((st) => st.plan?.name || "").filter(Boolean).join(", "))}${monthDueOut.length > 2 ? " 외" : ""}</small>` : `<small>이번 달 나갈 항목 없음</small>`}</dd></div><div><dt>월 준비 권장액</dt><dd><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small class="is-in">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</dd></div><div><dt>준비 알림</dt><dd><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small class="is-in">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</dd></div></dl>`;

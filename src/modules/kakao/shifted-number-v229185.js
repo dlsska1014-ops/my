@@ -7,7 +7,8 @@ import { KAKAO_DELETE_WORD_V4 } from "./edit-vocabulary.js";
 //  ① 지운 답에 그 번호를 이어받은 기록을 한 줄로 알리고(edit-session-v4.js kakaoShiftLineV229185),
 //  ② 지운 지 10분 안에 같은 사람이 같은 대화에서 그날 번호로 다시 지우거나 고치면, 지우기 전 번호로 셌을 때의 기록이 지금 번호의 기록과 다를 때만 바꾸지 않고 어느 기록인지 묻는다.
 //     지우기 전 번호 = 복구 목록(지운 행·지운 때)을 지금 그날 목록에 저장 순서로 다시 끼운 것이다 — 새 칸·새 쓰기가 없다.
-//  ③ ‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’ 처럼 ‘지금’ 이 붙으면 지금 번호로 바로 한다(물음의 단추가 보내는 글).
+//  ③ 물음의 단추는 지금 번호로 바로 하는 글을 보낸다: 지우기 = ‘02번 9000원 삭제’(번호와 금액 — 그 번호의 기록 금액이 같을 때만 지운다. 같은 단추를 다시 눌러도 다음 기록이 지워지지 않는다),
+//     고치기 = ‘지금 수정 02번 금액 5000’(다시 보내도 같은 값이다).
 // 이 모듈은 판정만 한다(DB·답 글 없음). 다른 사람이나 웹에서 지워 당겨진 번호는 알 수 없다(복구 목록은 지운 사람·대화마다 따로다).
 const KAKAO_SHIFT_WINDOW_MS_V229185 = 10 * 60 * 1000;
 // 지운 번호를 다시 지우는 말은 앞 답이 그 번호의 새 기록을 알려 주었으므로 묻지 않는다. 지운 지 20초 안이면 같은 말을 두 번 보낸 것일 수 있어 묻는다.
@@ -20,21 +21,34 @@ function stripKakaoNowNumberV229185(text = "") {
   return found ? `${found[1]}${found[2]}` : String(text || "");
 }
 
+// 번호와 금액으로 지우는 말(‘02번 9000원 삭제’·‘2번 4500 지워줘’ — 날짜 머리는 부르는 곳이 뗀다). { seq, amount } 또는 null.
+const KAKAO_NUMBER_AMOUNT_DELETE_V229185 = new RegExp(String.raw`^(\d{1,2})\s*번\s+(\d{1,3}(?:,\d{3})+|\d{2,9})\s*원?\s*(?:거|것|꺼|건|기록)?(?:을|를)?\s+${KAKAO_DELETE_WORD_V4}$`);
+function kakaoNumberAmountDeleteV229185(body = "") {
+  const m = String(body || "").match(KAKAO_NUMBER_AMOUNT_DELETE_V229185);
+  return m ? { seq: Number(m[1]), amount: Number(m[2].replace(/,/g, "")) } : null;
+}
+
 const kakaoShiftOrderV229185 = (a = {}, b = {}) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id));
 const kakaoShiftSameV229185 = (a, b) => String(a?.id || "") === String(b?.id || "");
 
 // rows = 지금 그날 목록(번호 순), items = 복구 목록({row, expires_at} — 지운 때 = expires_at − ttlMs), seq = 받은 번호, seenAt = 이 대화에서 그날 목록을 마지막으로 보인 때.
 // 돌려주는 값: null = 묻지 않아도 된다. { current, was: [{ row, seq }], repeated } = 지금 그 번호의 기록(없으면 null), 지우기 전 그 번호였던 기록(지금 번호와 함께 둘까지), 방금 지운 번호인가.
-function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", date = "", seq = 0, seenAt = 0, now = 0, ttlMs = 0, repeat = false } = {}) {
+// userId = 묻는 사람. again = 번호와 금액을 적은 삭제의 그 금액 — 같은 번호의 같은 금액을 방금 지웠을 때만(같은 단추를 잇달아 누른 것) repeated 다.
+function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", userId = "", date = "", seq = 0, seenAt = 0, now = 0, ttlMs = 0, repeat = false, again = 0 } = {}) {
   if (!(Number(seq) >= 1)) return null;
+  if (again) {
+    const twice = items.some((item) => Number(item?.seq) === Number(seq) && Number(item?.row?.amount) === Number(again) && String(item?.row?.household_id || "") === String(householdId)
+      && String(item?.row?.transaction_date || "") === String(date) && now - (Number(item?.expires_at || 0) - ttlMs) < KAKAO_SHIFT_REPEAT_MS_V229185);
+    return twice && rows[seq - 1] ? { current: rows[seq - 1], was: [], repeated: true } : null;
+  }
   const gone = items.map((item) => ({ row: item?.row, at: Number(item?.expires_at || 0) - ttlMs }))
     .filter(({ row, at }) => row?.id && String(row.household_id || "") === String(householdId) && String(row.transaction_date || "") === String(date)
       && at > seenAt && now - at < KAKAO_SHIFT_WINDOW_MS_V229185 && !rows.some((other) => kakaoShiftSameV229185(other, row)))
     .sort((a, b) => b.at - a.at);
   if (!gone.length) return null;
   const current = rows[seq - 1] || null;
-  // 지운 뒤에 저장한 기록의 번호는 지운 뒤의 답에서만 볼 수 있다 — 지금 번호를 보고 보낸 말이다.
-  if (current && Date.parse(String(current.created_at || "")) > gone[0].at) return null;
+  // 지운 뒤에 내가 저장한 기록의 번호는 지운 뒤의 답에서만 볼 수 있다 — 지금 번호를 보고 보낸 말이다. 그사이 다른 사람이 적은 기록이면 옛 목록의 번호일 수 있어 아래에서 견준다.
+  if (current && Date.parse(String(current.created_at || "")) > gone[0].at && (!userId || String(current.user_id || "") === String(userId))) return null;
   const was = [];
   let list = rows.slice(), repeated = false;
   // 가장 나중에 지운 것부터 하나씩 되살려 본다(지운 사이에 목록을 봤을 수도 있다).
@@ -64,7 +78,7 @@ function kakaoDayListSeenAtV229185(scope = "", householdId = "", date = "") {
 }
 // @build:exports-start
 export {
-  kakaoDayListSeenAtV229185, kakaoShiftedTargetV229185, rememberKakaoDayListSeenV229185,
-  stripKakaoNowNumberV229185,
+  kakaoDayListSeenAtV229185, kakaoNumberAmountDeleteV229185, kakaoShiftedTargetV229185,
+  rememberKakaoDayListSeenV229185, stripKakaoNowNumberV229185,
 };
 // @build:exports-end

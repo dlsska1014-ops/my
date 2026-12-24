@@ -314,7 +314,9 @@ function budgetSummary(rows = [], budgets = [], { refundDeductions = [] } = {}) 
     const key = budgetNameKeyV229185(name), same = scope.groups.filter((group) => group.categories.some((own) => budgetNameKeyV229185(own) === key));
     if (!same.length) continue;
     covered.add(name);
-    for (const group of same) group.categories.push(name);
+    // 이름이 이렇게 같은 예산 줄이 둘이면(‘생활용품’·‘생활 용품’) 첫 줄에만 넣는다 — 한 지출이 두 줄에서 함께 빠지지 않게. 윗분류 예산 줄은 예전처럼 함께 센다(겹침 규칙 그대로).
+    const twins = same.filter((group) => budgetNameKeyV229185(group.budget.category) === key).slice(1);
+    for (const group of same) if (!twins.includes(group)) group.categories.push(name);
   }
   // V22.9.80 V76 M-7: 연결한 환불(refundDeductions, 플래그가 켜진 화면만 넘긴다)을 원지출 분류의 사용액에서 뺀다.
   // 분류 사용액은 0 아래로 내리지 않고, 지출 합계는 refundDeductionApplied 규칙(지출보다 큰 환불은 남는 몫을 수입으로)이다.

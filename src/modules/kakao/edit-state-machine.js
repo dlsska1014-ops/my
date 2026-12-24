@@ -381,7 +381,8 @@ const KAKAO_EDIT_TWO_AMOUNTS = /\d\s*원?\s+\d|\d\s*원?\s*[.,]\s+\d|\d,(?!\d{3}
 
 function normalizeKakaoEditAmountValue(textRaw = "") {
   // V22.9.93 Q-21: ‘01번 금액 12.000원’ 이 12원으로 바뀌었다. 거래 문장과 같은 입구로 점 자릿수를 읽는다.
-  const text = normalizeText(foldInputWidth(textRaw));
+  // V22.9.185 N39: ‘수정 01번 금액 5000이요’·‘금액 5000원이에요’ 의 끝말을 뗀다(값만 묻는 자리의 ‘5000이요’ 는 예전부터 받았다).
+  const text = normalizeText(foldInputWidth(textRaw)).replace(/([\d원])\s?(?:이?요|이?에요|예요|입니다|임)$/, "$1");
   // V22.9.181 R5: 이어 쓴 금액의 한쪽만 읽히는 값(‘2천만3천원’ → 3,000원)으로 바꾸지 않는다.
   if (!text || KAKAO_EDIT_TWO_AMOUNTS.test(text) || findAmountTokenSpans(text).length > 1 || amountTextCutV229181(text)) return null;
   const plain = text.replace(/[원,\s]/g, "");
@@ -665,10 +666,12 @@ function kakaoEditPartsResultV229185(session, parts, now) {
   const head = kakaoEditCommandHeadV229185(session);
   const lines = [...parts].sort((a, b) => (a.field === "date" ? 1 : 0) - (b.field === "date" ? 1 : 0))
     .map(({ field, value }) => ({ label: fieldLabel(field, session), said: value.length <= 40 ? `${fieldLabel(field, session)} ${value}` : fieldLabel(field, session) }));
+  // 날짜는 단추로 내지 않는다: 날짜 단추를 먼저 누르면 그 기록이 다른 날로 옮겨 가, 이어서 누른 금액 단추가 같은 번호의 다른 기록을 고쳤다(Codex ⑦).
+  const dated = parts.some(({ field }) => field === "date");
   return {
     action: "cancel", nlu: "hint", nextSession: null, keepOpen: { ...session, updatedAt: now },
-    reply: `한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요.\n이렇게 나눠 보내 주세요.\n${lines.map(({ said }) => `👉 ${head} ${said}`).join("\n")}`,
-    replies: lines.map(({ label, said }) => [`${label} 바꾸기`, `${head} ${said}`]),
+    reply: `한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요.\n${dated ? "이 차례로 나눠 보내 주세요(날짜를 먼저 바꾸면 번호가 달라져요)." : "이렇게 나눠 보내 주세요."}\n${lines.map(({ said }) => `👉 ${head} ${said}`).join("\n")}`,
+    replies: lines.filter((_, index) => !dated || index < lines.length - 1).map(({ label, said }) => [`${label} 바꾸기`, `${head} ${said}`]),
   };
 }
 
@@ -701,7 +704,8 @@ function handleEditMessage(session, textRaw, config = {}) {
   const editConfig = { ...config, directed };
 
   // ---- [L4] 탈출 키워드: 어느 단계든 최우선 ----
-  if (CANCEL_WORDS.has(c) || KAKAO_EDIT_CANCEL_TALK.test(c)) {
+  // V22.9.185 N45: 무엇을·얼마로 바꿀지 묻는 자리의 ‘아니야’·‘아니’ 는 그만하겠다는 말이다(예전에는 못 알아들었다며 창을 열어 두어, 이어 보낸 새 기록이 저장되지 않았다). 확인 물음의 ‘아니’ 는 아래에서 받는다.
+  if (CANCEL_WORDS.has(c) || KAKAO_EDIT_CANCEL_TALK.test(c) || (session.step !== "awaiting_confirm" && isKakaoNoTalkV229185(text))) {
     return {
       action: "cancel",
       // V22.9.126 FC-19(3차 검토): 사용자가 끝내 달라고 한 취소다. 세션을 닫지 못하면 이 답만 오류로 바꾼다(edit-flow-v4 sendKakaoEditReplyV4).

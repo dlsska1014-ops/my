@@ -134,7 +134,7 @@ try {
   const memosBefore = todayRows(fixture, 0).map((row) => row.memo).sort().join(",");
 
   ok((await say(fixture, "삭제 01번")).includes("복구 01번"), "첫 삭제가 복구 번호를 안내한다");
-  ok((await say(fixture, "지금 01번 삭제")).includes("복구 01번"), "둘째 삭제도 복구 번호를 안내한다"); // V22.9.185 N23: 방금 지운 번호를 바로 또 지우면 묻는다 — ‘지금’ 을 붙이면 바로 지운다
+  ok((await say(fixture, "01번 12000원 삭제")).includes("복구 01번"), "둘째 삭제도 복구 번호를 안내한다"); // V22.9.185 N23: 방금 지운 번호를 바로 또 지우면 묻는다 — 답이 알려 준 대로 번호와 금액을 함께 적으면 지운다
   eq(fixture.db.transactions.length, beforeDelete - 2, "두 건이 삭제된다");
 
   ok((await say(fixture, "복구 01번")).includes("복구했어요"), "첫 복구가 성공한다");

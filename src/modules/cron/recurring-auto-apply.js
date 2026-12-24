@@ -1220,7 +1220,7 @@ async function cleanupTransactionAuditRetentionV22995(env = {}) {
 
 // V22.9.185 L1: 카카오에서 지운 기록의 되살리기 자료(24시간)와 수정 창(몇 분)은 그 사람이 다시 지우거나 고칠 때만 바뀌어, 다시 쓰지 않는 사람의 지운 기록 내용이 설정 표에 기한 없이 남았다.
 // 마지막으로 쓴 지 사흘이 지난 줄(둘 다 이미 기한이 지난 것)을 매일 예약 실행의 정리 단계에서 한 번에 지운다. 감사 정리의 떼어 둔 몫에서 한 번이 남을 때만 하고(모자라면 다음 날),
-// 실패는 운영 이벤트(warn)만 남긴다 — 실행 전체를 일부 처리로 올리지 않는다.
+// 실패는 운영 이벤트(warn)만 남긴다 — 실행 전체를 일부 처리로 올리지 않는다. LIKE 의 밑줄은 아무 글자 하나와도 맞지만, 이 두 접두와 한 글자만 다른 설정 키는 코드 어디에도 없다.
 const KAKAO_EDIT_ROWS_KEEP_DAYS_V229185 = 3;
 async function cleanupKakaoEditRowsV229185(env = {}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;

@@ -55,9 +55,9 @@ import {
   kakaoRoomBareAmountAskV229181, parseKakaoBudgetButtonV229181,
 } from "./budget-buttons-v229181.js";
 import {
-  kakaoCommaAfterManV229185, kakaoEulReulV229185, kakaoFarDayV229185, kakaoFixLikeV229185,
-  kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoMoneyBackV229185, kakaoNthWeekV229185,
-  kakaoNumberReadV229185,
+  kakaoCommaAfterManV229185, kakaoDoubleCountV229185, kakaoEulReulV229185, kakaoFarDayV229185,
+  kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoLostAmountV229185,
+  kakaoMoneyBackV229185, kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoOtherDayV229185,
 } from "./plain-talk-v229185.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
@@ -72,6 +72,7 @@ import {
   extractDate, formatDate, kstReplyTodayV229153, nowKstDate, resolveWeekdayPhrase,
 } from "../nlu/date-payment.js";
 import { cleanMemo, inferCategoryFromMemoV229162 } from "../nlu/category-rules.js";
+import { numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
 function stripKakaoBotMention(text = "") {
@@ -607,6 +608,7 @@ const KAKAO_DATE_IN_MEMO_V229120 = [
   /(?:지지난|저저번|지난|저번)\s*달\s*(?:초|초순|중순|말|하순|쯤|에)/,
   /(?:^|\s)(?:이|삼)?십(?:[일이삼사오육칠팔구])?일(?=\s|에|날|$)/,
   /(?:(?:지지난|저저번|지난|저번|이번|다음)\s?달|이달|담달|\d{1,2}\s?월)의\s?(?:\d{1,2}\s?일|말일)/, // V22.9.181: ‘커피 5100원, 지난달의 25일’
+  /^(?:내일|낼|모레|글피|\d{1,2}\s?일)(?:은|는)\s/, // V22.9.185 N38: ‘20일은 커피 4500’ — 오늘로 저장되고 메모가 ‘20일은 커피’ 였다
 ];
 const KAKAO_DATE_BEFORE_V229120 = /(?:(?:^|[\s,])(?:\d{1,2}|한|두|세|네|일|이|삼|사)\s*(?:일|주일|주|달|개월)|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|며칠|일주일)\s*전에/;
 // ‘오늘’ 이 날짜 말로 쓰였을 때만 본다(V22.9.120 후속 3): 홀로 쓰거나 조사 하나(오늘은·오늘도·오늘까지·오늘꺼, ‘오늘의 ’ 다음 빈칸)가 붙은 꼴.
@@ -3923,6 +3925,17 @@ function kakaoGuardNewV229185(text, rows, today) {
   if (instead) {
     const line = `${instead.memo} ${instead.amount}원`, short = instead.single && line.length <= 60, insteadExample = short ? line : "라떼 6000원";
     return { kind: "instead", text: `‘${instead.word}’ 앞뒤가 두 건으로 읽혀서 저장하지 않았어요.\n쓴 것만 다시 보내 주세요.\n예: ${insteadExample}\n방금 적은 기록을 고치려면 ‘방금 ${instead.amount}원으로 바꿔줘’ 처럼 보내 주세요.`, quickReplies: short ? [[line, line], ["오늘기록", "오늘기록"]] : [["오늘기록", "오늘기록"]] };
+  }
+  const otherDay = kakaoOtherDayV229185(rows);
+  if (otherDay) {
+    const past = kakaoGuardShiftDateV229120(today, 3);
+    return { kind: "date", text: `날짜가 둘(‘${otherDay}’ 과 그 앞)로 읽혀서 저장하지 않았어요.\n맞는 날짜 하나만 적어 다시 보내 주세요.\n${past.month}월 ${past.day}일 택시 12800원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  }
+  if (kakaoDoubleCountV229185(text, rows)) return { kind: "total_items", text: "총액과 내역이 함께 적혀 있어서 저장하지 않았어요.\n총액 하나만 보내거나 내역만 보내 주세요.\n예: 마트 43500원", quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };
+  const lost = kakaoLostAmountV229185(rows, text);
+  if (lost) {
+    const short = rows.length === 1 && lost.line.length <= 60, splitExample = lost.line.length <= 60 ? lost.line : "영화 15000원, 팝콘 7000원";
+    return { kind: "lost_amount", text: `‘${lost.memo}’ 의 ${numberWithCommas(lost.amount)}원을 따로 읽지 못해서 저장하지 않았어요.\n이렇게 나눠 다시 보내 주세요.\n예: ${splitExample}`, quickReplies: short ? [["나눠서 기록", lost.line], ["오늘기록", "오늘기록"]] : KAKAO_GUARD_ONE_REPLY_V229126 };
   }
   const number = kakaoNumberReadV229185(text, rows);
   if (number) return { kind: "number_read", text: `${number}${kakaoEulReulV229185(number)} 금액으로 읽어서 저장하지 않았어요.\n쓴 돈이면 번호를 빼고 내용과 금액만 보내 주세요.\n예: 커피 4500원`, quickReplies: KAKAO_GUARD_ONE_REPLY_V229126 };

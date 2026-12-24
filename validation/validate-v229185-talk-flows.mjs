@@ -16,8 +16,9 @@ const SCENES = String.raw`
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
 삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
-지금 01번 삭제 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
-지금 01번 삭제 ⇒ －택시 9000 택시 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+지금 02번 삭제 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+01번 4500원 삭제 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+01번 9000원 삭제 ⇒ －택시 9000 택시 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 같은 말을 바로 또 보냄 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 삭제 01번 ⇒ - ‖ 01번은 방금 지웠어요. 지금 01번은 다른 기록이라 아직 지우지 않았어요. ‖ clarify
@@ -30,7 +31,7 @@ const SCENES = String.raw`
 ■ 없어진 끝 번호 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 삭제 04번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
-지금 03번 삭제 ⇒ －점심 8000 외식 ‖ 🗑️ 03번 기록을 삭제했어요. ‖ ok
+03번 8000원 삭제 ⇒ －점심 8000 외식 ‖ 🗑️ 03번 기록을 삭제했어요. ‖ ok
 ■ 목록을 다시 본 뒤 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 오늘기록 ⇒ - ‖ 🧾 12월 24일 기록 ‖ ok
@@ -173,7 +174,12 @@ const SCENES = String.raw`
 # 수정 창(N5·N6·N7)
 ■ 창에서 ‘아니야’ | 우유 2800
 수정 01번 ⇒ - ‖ 01번 생수 · 910원 · 장보기 ‖ ok
-아니야 ⇒ - ‖ 🤔 무엇을 바꿀지 못 알아들었어요. ‖ ok
+아니야 ⇒ - ‖ 👌 01번 수정을 취소했어요. 언제든 다시 불러주세요! ‖ ok
+빵 3000 ⇒ ＋빵 3000 카페/간식 ‖ 03번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요 ‖ ok
+■ 금액을 묻는 중 ‘아니’ | 우유 2800
+수정 01번 금액 ⇒ - ‖ ✏️ 얼마로 바꿀까요? 예: 금액 13000 · 금액 1만3천원 ‖ ok
+아니 ⇒ - ‖ 👌 01번 수정을 취소했어요. 언제든 다시 불러주세요! ‖ ok
+빵 3000 ⇒ ＋빵 3000 카페/간식 ‖ 03번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요 ‖ ok
 ■ 창에서 ‘되돌리기’ 뒤 ‘응’ | 우유 2800
 수정 01번 ⇒ - ‖ 01번 생수 · 910원 · 장보기 ‖ ok
 되돌리기 ⇒ - ‖ ⚠️ 아직 아무것도 바꾸지 않았어요. ‖ ok
@@ -315,21 +321,21 @@ const SCENES = String.raw`
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
 삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
-{단추 1 = 지금 02번 삭제} ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+{단추 1 = 02번 9000원 삭제} ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
 ■ 당겨진 번호 물음의 둘째 단추 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
 삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
-{단추 2 = 지금 01번 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+{단추 2 = 01번 4500원 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 당겨진 번호 물음의 따옴표 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
 삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
-{따옴표 1 = 지금 01번 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+{따옴표 1 = 01번 4500원 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 되풀이한 삭제 물음의 따옴표 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 삭제 01번 ⇒ - ‖ 01번은 방금 지웠어요. 지금 01번은 다른 기록이라 아직 지우지 않았어요. ‖ clarify
-{따옴표 1 = 지금 01번 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+{따옴표 1 = 01번 4500원 삭제} ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 당겨진 번호로 고치기 물음의 따옴표 | 커피 4500; 택시 9000; 점심 8000
 삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 수정 03번 금액 9999 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 고치지 않았어요. ‖ clarify
@@ -434,6 +440,72 @@ const SCENES = String.raw`
 ■ 이름 ‘수정01’ | 우유 2800
 닉네임 변경 ⇒ - ‖ 가계부에서 표시할 내 이름을 입력해 주세요. ‖ clarify
 수정01 ⇒ 이름 바뀜 수정01:그대로 ‖ ✅ 이 가계부에서 내 이름을 ‘수정01’로 설정했어요. ‖ ok
+# 번호와 금액으로 지우기 — 같은 단추를 두 번 눌러도 다른 기록을 지우지 않는다
+■ 같은 단추 두 번 | 커피 4500; 택시 9000; 점심 8000
+삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+(30초 뒤)
+삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+{단추 1 = 02번 9000원 삭제} ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+02번 9000원 삭제 ⇒ - ‖ 02번은 9,000원 기록이 아니라서 지우지 않았어요. ‖ clarify
+■ 같은 단추 두 번 — 금액이 같은 기록이 이어질 때 | 커피 4500; 택시 9000; 점심 9000
+삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+(30초 뒤)
+삭제 02번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+{단추 1 = 02번 9000원 삭제} ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+02번 9000원 삭제 ⇒ - ‖ 02번은 방금 지웠어요. 지금 02번은 다른 기록이라 아직 지우지 않았어요. ‖ clarify
+(30초 뒤)
+02번 9000원 삭제 ⇒ －점심 9000 외식 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+■ 번호와 금액이 맞지 않는 말 | 커피 4500; 택시 9000
+02번 9000원 삭제 ⇒ - ‖ 02번은 9,000원 기록이 아니라서 지우지 않았어요. ‖ clarify
+03번 9000원 삭제 ⇒ －택시 9000 택시 ‖ 🗑️ 03번 기록을 삭제했어요. ‖ ok
+2번 4500원 지워줘 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+■ 다른 사람이 그사이 적은 기록 | 커피 4500; 택시 9000
+1:1┃B:라면 5000원 ⇒ ＋라면 5000 외식 ＋ 가계부 새로 ‖ 웹 로그인 없이 내 개인 가계부를 준비했어요. ‖ ok
+방┃B:라면 5000원 ⇒ ＋라면 5000 외식 ‖ 이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요. ‖ ok
+삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+1:1┃B:빵 3000원 ⇒ ＋빵 3000 카페/간식 ‖ 02번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요 ‖ ok
+방┃B:빵 3000원 ⇒ ＋빵 3000 카페/간식 ‖ 04번 빵 · 3,000원 · 카페/간식 (카카오사용자 2) · 💸 지출 저장했어요 ‖ ok
+1:1┃삭제 04번 ⇒ - ‖ 12월 24일 04번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요. ‖ ok
+방┃삭제 04번 ⇒ - ‖ 방금 기록을 지워 번호가 당겨졌어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+1:1┃04번 3000원 삭제 ⇒ - ‖ 12월 24일 04번 기록을 찾지 못했어요. 이 날 기록은 02번까지예요. ‖ ok
+방┃04번 3000원 삭제 ⇒ －빵 3000 카페/간식 ‖ 🗑️ 04번 기록을 삭제했어요. ‖ ok
+■ 다른 사람이 먼저 지운 뒤 | 커피 4500; 택시 9000; 점심 8000
+1:1┃B:라면 5000원 ⇒ ＋라면 5000 외식 ＋ 가계부 새로 ‖ 웹 로그인 없이 내 개인 가계부를 준비했어요. ‖ ok
+방┃B:라면 5000원 ⇒ ＋라면 5000 외식 ‖ 이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요. ‖ ok
+1:1┃B:삭제 01번 ⇒ －라면 5000 외식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+방┃B:삭제 01번 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+1:1┃삭제 02번 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+방┃삭제 02번 ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
+■ 날짜가 든 두 칸 차례대로 | 우유 2800
+수정 01번 날짜 어제 금액 5000 ⇒ - ‖ 한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요. ‖ clarify
+{안내 1 = 수정 01번 금액 5000} ⇒ ～생수 910 장보기 → 생수 5000 장보기 ‖ ✅ 01번 금액을 5,000원으로 변경했어요. ‖ ok
+수정 01번 날짜 어제 금액 5000 ⇒ - ‖ 한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요. ‖ clarify
+{안내 2 = 수정 01번 날짜 어제} ⇒ ～생수 5000 장보기 → 12-23 생수 5000 장보기 ‖ ✅ 01번 날짜를 2026-12-23으로 변경했어요. ‖ ok
+■ 날짜를 뒤에 적은 두 칸 | 우유 2800
+수정 01번 분류 외식 날짜 어제 ⇒ - ‖ 한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요. ‖ clarify
+{안내 1 = 수정 01번 분류 외식} ⇒ ～생수 910 장보기 → 생수 910 외식 ‖ ✅ 01번 분류를 '외식'으로 변경했어요. ‖ ok
+수정 01번 분류 외식 날짜 어제 ⇒ - ‖ 한 번에 한 칸씩 바꿔요. 아직 아무것도 바꾸지 않았어요. ‖ clarify
+{안내 2 = 수정 01번 날짜 어제} ⇒ ～생수 910 외식 → 12-23 생수 910 외식 ‖ ✅ 01번 날짜를 2026-12-23으로 변경했어요. ‖ ok
+# 끝말·이음말을 붙인 금액, 앞 금액이 사라지던 글, 되돌리는 말
+■ 앞 금액을 못 읽은 글의 안내대로 | 우유 2800
+영화 15000에 팝콘 7000 ⇒ - ‖ ‘영화’ 의 15,000원을 따로 읽지 못해서 저장하지 않았어요. ‖ clarify
+{안내 1 = 영화 15000원, 팝콘 7000원} ⇒ ＋영화 15000 문화/여가 ＋ ＋팝콘 7000 카페/간식 ‖ ✅ 새로 저장 2건 · 합계 22,000원 ‖ ok
+버스1500김밥3500커피2000 ⇒ - ‖ ‘버스’ 의 1,500원을 따로 읽지 못해서 저장하지 않았어요. ‖ clarify
+{안내 1 = 버스 1500원, 김밥 3500원, 커피 2000원} ⇒ ＋버스 1500 교통 ＋ ＋김밥 3500 외식 ＋ ＋커피 2000 카페/간식 ‖ ✅ 새로 저장 3건 · 합계 7,000원 ‖ ok
+■ 총액과 내역을 함께 적은 글 | 우유 2800
+점심 13500원 (커피 4500원 포함) ⇒ - ‖ 총액과 내역이 함께 적혀 있어서 저장하지 않았어요. ‖ clarify
+점심 9000원, 커피 4500원 ⇒ ＋점심 9000 외식 ＋ ＋커피 4500 카페/간식 ‖ ✅ 새로 저장 2건 · 합계 13,500원 ‖ ok
+■ 날짜를 고쳐 적은 글 | 우유 2800
+어제 아니고 8일에 택시 11200 ⇒ - ‖ 날짜가 둘(‘8일’ 과 그 앞)로 읽혀서 저장하지 않았어요. ‖ clarify
+8일에 택시 11200 ⇒ ＋12-08 택시 11200 택시 ‖ 12월 8일 01번 택시 · 11,200원 · 💸 지출 저장했어요 ‖ ok
+20일은 커피 4500 ⇒ - ‖ 날짜로 보이는 ‘20일은’ 부분을 읽지 못해서 저장하지 않았어요. 이대로면 날짜가 틀리게 저장돼요. ‖ clarify
+■ 수정 금액의 끝말 | 우유 2800
+수정 01번 금액 5000이요 ⇒ ～생수 910 장보기 → 생수 5000 장보기 ‖ ✅ 01번 금액을 5,000원으로 변경했어요. ‖ ok
+수정 01번 금액 6000원이에요 ⇒ ～생수 5000 장보기 → 생수 6000 장보기 ‖ ✅ 01번 금액을 6,000원으로 변경했어요. ‖ ok
+방금 금액 7000요 ⇒ ～우유 2800 장보기 → 우유 7000 장보기 ‖ ✅ 02번 금액을 7,000원으로 변경했어요. ‖ ok
+■ 실행취소 | 우유 2800
+실행취소 ⇒ - ‖ 삭제할 기록의 번호를 먼저 확인해 주세요. ‖ ok
+실행 취소 ⇒ - ‖ 삭제할 기록의 번호를 먼저 확인해 주세요. ‖ ok
 `;
 // 대상을 적은 물음(N9). 두 사람(하준 = 묻는 사람, 민지)이 쓰는 방의 기록 — ‘날짜 내용 금액 분류 결제수단 낸 사람’.
 const LEDGER = String.raw`
@@ -520,7 +592,7 @@ for (const [index, [way, room]] of WAYS.entries()) for (const scene of scenes) a
     // 씨앗은 한 시간 전부터 1분 간격으로 적은 기록이다(‘방금’·지운 지 얼마나 됐는지를 진짜처럼 본다).
     fx.db.transactions.filter((row) => !had.has(row.id)).forEach((row, at) => { row.created_at = row.updated_at = new Date(realNow() - 3600e3 + at * 60e3).toISOString(); });
     const settings = (pattern) => fx.db.accountbook_settings.filter((row) => pattern.test(row.key)).map((row) => `${row.key.split(":")[0]}=${row.value}`).join();
-    const state = () => ({ rows: new Map(fx.db.transactions.map((row) => [row.id, rowText(row)])), budgets: new Map(fx.db.accountbook_budgets.map((row) => [`${row.month} ${row.category === "__total" ? "전체" : row.category}`, Number(row.amount)])),
+    const state = () => ({ rows: new Map(fx.db.transactions.map((row) => [row.id, rowText(row)])), owner: new Map(fx.db.transactions.map((row) => [row.id, `${row.household_id} ${row.user_id}`])), budgets: new Map(fx.db.accountbook_budgets.map((row) => [`${row.month} ${row.category === "__total" ? "전체" : row.category}`, Number(row.amount)])),
       names: settings(/^member_aliases:/), settled: settings(/settle/), households: fx.db.households.length });
     let last = null;
     for (const step of scene.steps[index]) {
@@ -533,11 +605,15 @@ for (const [index, [way, room]] of WAYS.entries()) for (const scene of scenes) a
         send = (token[1] === "단추" ? button && (room ? button.label : button.say || button.label) : token[1] === "안내" ? text.split("\n").filter((line) => COMMAND_LINE.test(line))[n]?.replace(COMMAND_LINE, "") : [...text.matchAll(/‘([^’]+)’/g)][n]?.[1]) || "";
         check(() => assert(send === token[3], `보낼 말 ‘${send}’ (바람 ‘${token[3]}’)`), `${way} ${scene.name}: ${token[1]} ${token[2]}`);
       }
-      const before = state(), reply = await say(fx, send, { room }), after = state(), changes = [], savedAt = new Date(Date.now()).toISOString(); // 한꺼번에 저장한 기록은 저장한 때가 같다(DB 의 now())
+      const other = send.startsWith("B:"); // 두 번째 사람이 보낸 말
+      if (other) send = send.slice(2);
+      const before = state(), reply = await say(fx, send, { room, ...(other ? { user: "v185-other" } : {}) }), after = state(), changes = [], savedAt = new Date(Date.now()).toISOString(); // 한꺼번에 저장한 기록은 저장한 때가 같다(DB 의 now())
       last = reply;
       for (const [id, text] of before.rows) if (!after.rows.has(id)) changes.push(`－${text}`); else if (after.rows.get(id) !== text) changes.push(`～${text} → ${after.rows.get(id)}`);
       for (const [id, text] of after.rows) if (!before.rows.has(id)) { changes.push(`＋${text}`); fx.db.transactions.find((row) => row.id === id).created_at = savedAt; }
+      for (const [id, who] of before.owner) if (after.owner.has(id) && after.owner.get(id) !== who) changes.push(`낸 사람·가계부 바뀜 ${after.rows.get(id)}`);
       for (const [key, amount] of after.budgets) if (before.budgets.get(key) !== amount) changes.push(`예산 ${key} ${amount}`);
+      for (const key of before.budgets.keys()) if (!after.budgets.has(key)) changes.push(`예산 ${key} 없어짐`);
       if (after.names !== before.names) changes.push(`이름 바뀜 ${send}:${after.names.includes(send) ? "그대로" : "없음"}`);
       if (after.households !== before.households) changes.push("가계부 새로");
       if (after.settled !== before.settled) changes.push("정산 표시");
@@ -577,6 +653,17 @@ for (const solo of [false, true]) await withClock(DAY, () => fixture((fx) => qui
   // 기간 기록을 읽지 못하면 틀린 0원 대신 불러오지 못했다고 한다.
   const failed = await say(fx, "10월 커피 얼마 썼어", { room, hook: ({ url, method }) => method === "GET" && /\/transactions\?/.test(url) ? new Response(JSON.stringify({ message: "forced failure" }), { status: 503, headers: { "Content-Type": "application/json" } }) : null });
   check(() => assert(!/0원/.test(failed.text), failed.text.slice(0, 200)), `${solo ? "혼자" : "방"} 물음 — 기록을 읽지 못하면 0원이라고 하지 않는다`);
+})));
+
+// 번호가 당겨졌는지 읽지 못하면(저장소 오류) 지우지도 고치지도 않고, 잠시 후 다시 보내 달라고 한다 — 답은 관제에 오류로 남는다.
+for (const [way, room] of WAYS) for (const text of ["삭제 02번", "02번 9000원 삭제", "수정 02번 금액 5000", "02번 금액을 5000원으로 바꿔줘"]) await withClock(DAY, () => fixture((fx) => quiet(async () => {
+  resetIsolate();
+  secret(fx);
+  for (const seed of ["생수 910원", "커피 4500", "택시 9000", "점심 8000", "삭제 01번"]) await say(fx, seed, { room });
+  const kept = JSON.stringify(fx.db.transactions);
+  let hit = 0;
+  const reply = await say(fx, text, { room, hook: ({ url, method }) => method === "GET" && /kakao_edit_undo/.test(decodeURIComponent(url)) ? (hit += 1, new Response(JSON.stringify({ message: "forced failure" }), { status: 503, headers: { "Content-Type": "application/json" } })) : null });
+  check(() => assert(hit > 0 && JSON.stringify(fx.db.transactions) === kept && /확인하지 못해|불러오지 못|준비를 하지 못/.test(reply.text) && reply.nlu === "error", `${hit}번 막음 · ${show(reply)}`), `${way} 지운 기록을 읽지 못할 때 ‘${text}’`);
 })));
 
 // 보기 전용 구성원: 새 되묻기보다 권한 안내가 먼저다(다른 사람의 기록 내용이나 고치는 명령을 알려 주지 않는다).

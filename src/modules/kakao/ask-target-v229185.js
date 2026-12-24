@@ -133,7 +133,8 @@ function kakaoAskTargetTextV229185(found = {}, { label = "이번 달", today = "
     ...(refundOn ? ["연결한 환불은 빼지 않은 금액이에요."] : []),
   ].join("\n");
 }
-// 그 기간 기록을 읽고, 지출한 사람이 둘 이상이거나 나 아닌 사람이면 구성원 이름을 읽어(혼자 쓰는 가계부는 읽지 않는다) 답 글을 만든다. ‘내가 얼마 썼어’ 인데 그 기간 지출이 모두 내 것이면 null(예전 요약이 더 자세하다). ‘이번 주’ 는 요약처럼 오늘까지만 센다.
+// 그 기간 기록을 읽고, 지출한 사람이 둘 이상이거나 나 아닌 사람이면 구성원 이름을 읽어 답 글을 만든다. 모두 내 지출이어도 물은 말이 든 기록이 하나도 없으면 이름일 수 있어 그때만 이름을 읽는다
+// (‘내 이름 하준’ 뒤의 ‘이번 달 하준 얼마 썼어’ 에 0원이라고 답했다 — Codex ⑱). ‘내가 얼마 썼어’ 인데 그 기간 지출이 모두 내 것이면 null(예전 요약이 더 자세하다). ‘이번 주’ 는 요약처럼 오늘까지만 센다.
 async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, ask = {}, { categoryOf } = {}) {
   const { range } = ask, today = formatDate(nowKstDate());
   let rows;
@@ -146,8 +147,12 @@ async function kakaoAskTargetReplyTextV229185(env, household = {}, user = {}, as
   if (range.label === "이번 주") rows = rows.filter((row) => String(row.transaction_date || "") <= today);
   const shared = !ask.me && safeArray(rows).some((row) => String(row?.user_id || "") !== String(user.id));
   const members = shared ? await fetchHouseholdMembers(env, household.id) : [];
-  const names = householdPersonLabels(members, [], safeArray(members).map((member) => member?.user_id));
-  const found = kakaoAskTargetCountV229185(rows, ask, { names, userId: user.id, categoryOf });
+  const labelsOf = (list) => householdPersonLabels(list, [], safeArray(list).map((member) => member?.user_id));
+  let found = kakaoAskTargetCountV229185(rows, ask, { names: labelsOf(members), userId: user.id, categoryOf });
+  if (!shared && !ask.me && !found.count && safeArray(ask.words).length && safeArray(rows).length) {
+    const named = kakaoAskTargetCountV229185(rows, ask, { names: labelsOf(await fetchHouseholdMembers(env, household.id)), userId: user.id, categoryOf });
+    if (named.who) found = named;
+  }
   if (found.onlyMine) return null;
   const ahead = range.start === `${today.slice(0, 7)}-01` && range.end === nextMonthStart(today.slice(0, 7));
   return kakaoAskTargetTextV229185(found, { label: range.label, today, ahead, refundOn: refundLinksEnabled(env) });

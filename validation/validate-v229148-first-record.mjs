@@ -417,9 +417,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // V22.9.179(답 줄이기 F2): 열린 수정이 없을 때의 ‘취소’ 답 예시 줄(‘예: ${m}오늘 기록 보기 → ${m}삭제 01번’ — skill-handler.js mentionV229179)의 보간식은
   // 단톡방이면 ‘@말해가계부 ’, 1:1 이면 빈 글인 정해 둔 값이다(사용자 글이 아니다 — 판정 낱말이 들 수 없다).
   // V22.9.181 R4: 끝까지 읽지 못한 날짜의 답(kakaoInvalidDateTextV229181)의 예문 날짜(past.* — 사흘 전 날짜의 숫자 셋)를 더했다.
-  // V22.9.185 N8: 해가 없는 1~3월 날짜 되묻기의 예시(kakaoGuardNewV229185 — farNextExample·farPastExample = 받은 글의 날짜 앞에 ‘내년’·‘올해’ 를 붙인 사용자 글(60자 안, 한 줄) 또는 고정 예문).
+  // V22.9.185 N8: 해가 없는 1~3월 날짜 되묻기의 예시(kakaoGuardNewV229185 — splitExample = 앞 금액을 못 읽은 글을 나눈 문장(60자 안) 또는 고정 예문, farNextExample·farPastExample = 받은 글의 날짜 앞에 ‘내년’·‘올해’ 를 붙인 사용자 글(60자 안, 한 줄) 또는 고정 예문).
   // 답은 record_guard 표시라 관제가 글을 읽지 않는다.
-  const EXAMPLE_VALUES = ["farNextExample", "farPastExample", "insteadExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
+  const EXAMPLE_VALUES = ["farNextExample", "farPastExample", "insteadExample", "splitExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;
