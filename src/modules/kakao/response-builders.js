@@ -400,12 +400,16 @@ const KAKAO_GROUP_CARD_TEXT_MAX = 400;
 // 안내 글이 앞에 구분을 붙여 다시 보내는 법을 알려 준다. 다른 단추는 그대로다(이름이 그 흐름의 답이거나 명령인 단추가 있다).
 const KAKAO_TYPE_CHOICE_LABELS_V229127 = new Set(["지출로 기록", "수입으로 기록", "분량으로 기록", "날짜로 기록"]);
 
+// V22.9.185: 그 밖의 단추(‘커피 고치기’·‘분류 바꾸기’·‘내년 1월 2일’)도 보낼 글이 14자를 넘으면 단톡방에는 내지 않는다 — 이름만 나가 봇이 듣지 못한다. 보낼 말은 답 글에 적혀 있다.
+// ‘기록하기’ 는 다시 보낼 말이 기록일 때만 단다(구분·날짜를 되묻는 답).
+const KAKAO_RESEND_RECORD_LABEL_V229185 = /^(?:내년|올해) \d/;
+
 function kakaoGroupChoiceButtons(quickReplies = []) {
   const replies = dedupeQuickReplies(Array.isArray(quickReplies) ? quickReplies : [])
     .filter((reply) => reply.action === "message" && reply.messageText);
-  const sendable = replies.filter((reply) => reply.messageText.length <= 14 || !KAKAO_TYPE_CHOICE_LABELS_V229127.has(reply.label));
-  const buttons = sendable.map((reply) => ({ label: reply.messageText.length <= 14 ? reply.messageText : reply.label, action: "message", messageText: reply.messageText }));
-  return sendable.length < replies.length ? [...buttons, { ...KAKAO_RECORD_MENTION_BUTTON }] : buttons;
+  const buttons = replies.filter((reply) => reply.messageText.length <= 14).map((reply) => ({ label: reply.messageText, action: "message", messageText: reply.messageText }));
+  const resend = replies.some((reply) => reply.messageText.length > 14 && (KAKAO_TYPE_CHOICE_LABELS_V229127.has(reply.label) || KAKAO_RESEND_RECORD_LABEL_V229185.test(reply.label)));
+  return resend ? [...buttons, { ...KAKAO_RECORD_MENTION_BUTTON }] : buttons;
 }
 
 // V22.9.88(Y-7): 링크 버튼(leadButtons)은 메시지 버튼보다 앞에 둔다. 그래서 늘 첫 카드에 들어가고, 글로 늘어놓는 나머지(rest)에는 오지 않는다.
@@ -812,7 +816,8 @@ const KAKAO_GROUP_HINT_LEAD_LINE_V229134 = /^((?:수입 |지출 )?예[):] |👉 
 const KAKAO_GROUP_HINT_LEAD_INLINE_V229134 = /^(.*(?:주세요|까요)[.?!] 예[):] )(.+)$/;
 // 이 줄 바로 아래에 이어지는 ‘• ’ 줄은 하나하나가 보낼 말이다(‘이렇게 보내면 돼요’ 처럼 돈을 보내는 말은 여기에 들지 않는다).
 const KAKAO_GROUP_HINT_LIST_LEAD_V229134 = /(?:이렇게 보내면 바로 기록돼요|아래처럼 (?:다시 )?보내 ?주세요)[.:]$/;
-const KAKAO_GROUP_HINT_COMMAND_LINE_V229134 = /^((?:• )?)((?:수정|삭제|복구) \d\d번(?:\s.*)?|별도 (?:구매|기록) (?:확인|취소) [0-9a-f]{8,})$/;
+// V22.9.185 N31: 다른 날 기록의 명령 줄(‘12월 20일 수정 01번 내용 점심’)도 같다.
+const KAKAO_GROUP_HINT_COMMAND_LINE_V229134 = /^((?:• )?)((?:(?:\d{4}년 )?\d{1,2}월 \d{1,2}일 )?(?:수정|삭제|복구) \d\d번(?:\s.*)?|별도 (?:구매|기록) (?:확인|취소) [0-9a-f]{8,})$/;
 // 따옴표 말 바로 뒤가 이 꼴이면 보낼 말이다. ‘…로 먼저 확인해’·‘…에서 확인해’·‘…로 바뀌었는지 먼저 확인해’·‘…로 되돌릴’ 은 다시 보내지 말라는 답(끝 한 줄을 붙이지
 // 않는다)에도 나오므로 따옴표 안에 바로 적어야 단톡방에서 쓸 수 있다. ‘…처럼 기록하면 ’·‘…처럼 날짜를 붙여 주세요’·‘…처럼 내용과 금액을 함께 보내’·
 // ‘…처럼 원래 내용을 보내’ 는 봇 글에 있는 그 꼴 그대로만 받는다. 바로 앞이 ‘…하려면 ’·‘예: ’·‘가계부 전체는 ’(기록 목록의 끝 줄)인 따옴표 말도 보낼 말이다.

@@ -12,6 +12,7 @@ import {
   isKakaoBudgetHeadV229181, isKakaoBudgetPlainTargetV229181, parseKakaoSummaryRange,
 } from "./household-budget-commands.js";
 import { isBudgetCommand, isRecentCommand, isSummaryCommand } from "./simple-commands.js";
+import { kakaoManyDeleteV229185 } from "./plain-talk-v229185.js";
 import { amountTextCutV229181, normalizeText } from "../nlu/amount-parser.js";
 // @build:imports-end
 // V22.9.181 R1 명령처럼 보이지만 처리기가 읽지 못하는 말, 명령과 기록이 한 메시지에 섞인 글을 저장 전에 가린다.
@@ -147,6 +148,8 @@ function kakaoCommandGuardV229181(raw = "") {
   const budgetText = text.includes("예산");
   if (!budgetText && !KAKAO_GUARD_EDIT_WORD_V229181.test(text) && !/요약|기록|내역|목록/.test(text)) return { kind: "" };
   if (!moneyTokenSpans(normalizeText(text)).length) return { kind: "" };
+  // V22.9.185 N27: ‘1, 2번 삭제’ 는 섞인 글이 아니라 여러 건을 지우려는 말이다 — 고치기 길이 한 건씩 보내는 법을 알린다(지우지 않는다).
+  if (text.length <= 80 && kakaoManyDeleteV229185(splitKakaoEditDatePrefixV4(normalizeText(text)).body)) return { kind: "" };
   const { units, marked } = kakaoGuardUnitsV229181(text);
   if (units.length > 1) {
     const writes = units.filter((unit) => unit.kind === "budget" || unit.kind === "edit");

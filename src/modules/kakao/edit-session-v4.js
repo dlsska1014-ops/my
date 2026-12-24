@@ -287,6 +287,11 @@ function kakaoEditDayPrefixV4(date = "") {
   return `${kakaoDayLabelV229179(date)} `;
 }
 
+// V22.9.185 N31: 수정 창을 끝내며 알려 주는 한 줄 명령(‘👉 수정 01번 금액 13000’)에도 그 기록의 날짜를 붙인다. 예전에는 날짜가 빠져, 12월 20일 01번을 고치던 사람이 그대로 보내면 오늘의 01번이 바뀌었다.
+function kakaoEditCommandHeadV229185(session = {}) {
+  return `${kakaoEditDayPrefixV4(session.entryDate)}수정 ${session.entryNo}번`;
+}
+
 // N1·D4: 풀리지 않는 날짜 접두와 01 미만 번호는 아무것도 바꾸지 않고 거절한다.
 function kakaoEditTargetRejectTextV4(target = {}) {
   if (target.dateError) return `‘${target.prefix || "날짜"}’ 날짜를 알아듣지 못해서 아무것도 바꾸지 않았어요.\n달력에 있는 날짜로 다시 보내 주세요.\n예: 그제 삭제 01번 · 7월 13일 수정 01번 금액 13000`;
@@ -1128,19 +1133,19 @@ export {
   kakaoCategoryButtonLikeV229163, kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162,
   kakaoCategoryStepButtonTextV229165, kakaoCategoryStepPickTextV229165,
   kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDayLabelV229179,
-  kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4,
-  kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
-  kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditSessionKeyV4, kakaoEditSessionTextV4,
-  kakaoEditTargetRejectTextV4, kakaoEditUndoItemsV4, kakaoGuardedCategoryRowStatusV229162,
-  kakaoKeywordCandidateV229162, kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167,
-  kakaoNowEditCommandV229185, kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148,
-  kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135, kakaoRowShortV229185,
-  kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, kakaoShiftedByUndoV229185,
-  parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4,
-  parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4,
-  parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979, readKakaoEditUndoItemsV4,
-  resolveKakaoEditDateV4, saveKakaoEditSessionV4, saveKakaoEditStepV229181,
-  splitKakaoEditDatePrefixV4, stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4,
-  writeKakaoEditUndoItemsV4,
+  kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4, kakaoEditDeleteFailedReplyV229148,
+  kakaoEditDeletedTextV4, kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4,
+  kakaoEditRecordLineV4, kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditSessionKeyV4,
+  kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4, kakaoEditUndoItemsV4,
+  kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoNowEditCommandV229185,
+  kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
+  kakaoRowOwnerSuffixV229135, kakaoRowShortV229185, kakaoSavedBulkRowLineV229148,
+  kakaoSavedRowLineV229148, kakaoShiftedByUndoV229185, parseKakaoCategoryStepOpenV229165,
+  parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
+  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
+  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
+  saveKakaoEditSessionV4, saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4,
+  stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end
