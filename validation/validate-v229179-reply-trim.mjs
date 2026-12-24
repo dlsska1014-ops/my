@@ -140,7 +140,7 @@ await scene("단톡방 기록 묶음", async (fx) => {
   check(() => same(edited.text, "✅ 01번 금액을 5,000원으로 변경했어요.\n기록: 커피 · 5,000원 · 12월 16일", "1 수정 결과의 ‘기록:’ 줄(날짜는 ‘12월 16일’)"), "1 수정 결과");
   shaped(edited, "1 수정 결과", { room: true });
   const deleted = await say(fx, "삭제 04번", { user: A, room });
-  check(() => same(deleted.text, `🗑️ 04번 기록을 삭제했어요.\n04번 용돈 · 수입 50,000원\n되돌리려면: ${BOT} 복구 04번`, "1 삭제 답(세 줄)"), "1 삭제");
+  check(() => same(deleted.text, `🗑️ 04번 기록을 삭제했어요.\n04번 용돈 · 수입 50,000원\n되돌리려면: ${BOT} 복구 04번\n번호가 하나씩 당겨졌어요 — 지금 04번 빵 · 3,000원`, "1 삭제 답(세 줄 + V22.9.185 N23: 그 번호를 이어받은 기록)"), "1 삭제");
   shaped(deleted, "1 삭제", { room: true });
   // 번호 명령(삭제·복구·수정)은 원래 반복 방지를 받지 않는다(request-guards.js 가 건너뛴다 — 이 판도 그대로). 답에는 성공 동사가 그대로 있다(관제·다른 길의 반복 방지가 읽는다).
   check(() => assert(PERSISTED.test(deleted.text), `삭제 답의 성공 동사 ${show(deleted.text)}`), "2 삭제 답은 성공 동사(‘삭제했어요’)를 그대로 담는다");
@@ -291,7 +291,7 @@ await scene("메모가 봇 말 같은 기록(실제 길)", async (fx) => {
     assert(lines.filter((line) => line.includes(BOT)).length === 1 && lines.at(-1) === `👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번`, `봇 부르기는 👉 줄에만 ${show(list.text)}`); }, "7 메모가 봇 말 같은 목록");
   shaped(list, "7 메모가 봇 말 같은 목록", { room: true });
   const deleted = await say(fx, "삭제 05번", { user: B, room });
-  check(() => same(deleted.text, `🗑️ 05번 기록을 삭제했어요.\n05번 삭제 01번 · 1,000원 · 기타지출\n되돌리려면: ${BOT} 복구 05번`, "7 메모 ‘삭제 01번’ 기록을 지운 답(메모 줄에 봇 부르기 없음)"), "7 메모 기록 삭제");
+  check(() => same(deleted.text, `🗑️ 05번 기록을 삭제했어요.\n05번 삭제 01번 · 1,000원 · 기타지출\n되돌리려면: ${BOT} 복구 05번\n번호가 하나씩 당겨졌어요 — 지금 05번 뭐 먹을까요? · 1,000원`, "7 메모 ‘삭제 01번’ 기록을 지운 답(메모 줄에 봇 부르기 없음)"), "7 메모 기록 삭제");
   shaped(deleted, "7 메모 기록 삭제", { room: true });
   const restored = await say(fx, "복구 05번", { user: B, room });
   check(() => same(restored.text, "↩️ 기록을 복구했어요.\n05번 삭제 01번 · 1,000원 · 기타지출", "7 메모 ‘삭제 01번’ 기록을 되살린 답"), "7 메모 기록 복구");

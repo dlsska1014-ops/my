@@ -938,10 +938,10 @@ await scene(async (fx) => {
   for (const [opener, text, expected] of [
     ["수정 01번", "01번 메모장 13000 원 분류 외식", KEEP_FIELD],
     ["수정 01번", "1번 메모장 1만 3천원 분류 외식", KEEP_FIELD],
-    ["수정 01번", "수정 01번 메모장 13000원 분류표 구입", KEEP_FIELD],
     ["수정 01번 메모", "01번 메모장 13000 원 분류 외식", KEEP_VALUE],
     ["수정 01번 메모", "01번 메모장 13000원 분류함 구매", KEEP_VALUE],
-    ["수정 01번 금액", "수정 01번 메모장 13000 원 분류 외식", KEEP_VALUE],
+    // V22.9.185 N5: ‘수정’ 과 번호를 적은 한 줄은 열린 창의 값이 아니라 그 기록을 고치는 말이라 창이 없을 때와 같은 답이다(앞 판은 창이 막았다 — 고쳐지는 꼴은 validate-v229185-plain-talk 가 본다).
+    ["수정 01번 금액", "수정 01번 메모장 13000 원 분류 외식", buttonLikeText()],
   ]) {
     await say(fx, opener);
     const sent = await press(fx, text);

@@ -229,7 +229,24 @@ const CATEGORY_FALLBACK_WORDS_V229167 = [
   ["expense", "문화/여가", { words: ["닌텐도"] }],
   ["expense", "세금/수수료", { words: ["위약금"] }],
 ];
-const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze([...CATEGORY_FALLBACK_WORDS_V229166, ...CATEGORY_FALLBACK_WORDS_V229167].map(([type, name, add]) => {
+// V22.9.185(N17): 흔한 쓴 곳·줄임말 195개를 보내 기타지출로 남던 것 — 앞 두 표와 같은 규칙·같은 차례로 뒤에 이어 붙인다. 페이백은 이 판에서 수입으로 읽게 된 말이라 환급이다.
+//  · 짧아서 다른 낱말 속에 드는 말은 낱말 경계(exact)나 끝말(ends)로만 본다: 귤·떡·펌·코노·안주·올영. PT 는 발표 자료(‘PT 자료 출력’)이기도 해 넣지 않았다(‘헬스장 PT’ 는 헬스장으로 운동).
+//  · 넣지 않은 것: 맨 ‘회’(생선회·‘3 회’), 오아시스(가게·노래 두 뜻 — ‘오아시스마켓’ 만), ‘당근 의자’(산 물건의 분류를 모른다), 가족 용돈(결정 대기).
+const CATEGORY_FALLBACK_WORDS_V229185 = [
+  ["income", "환급", { words: ["페이백"] }],
+  ["expense", "외식", { words: ["맥날", "치맥", "떡국", "이삭토스트", "뒷풀이", "뒤풀이"], exact: ["안주", "제육"], ends: ["모듬회", "모둠회", "생선회", "광어회", "연어회"] }],
+  ["expense", "카페/간식", { words: ["파바", "뚜쥬", "성심당", "노티드"], exact: ["떡"], except: ["파바로티"] }],
+  ["expense", "장보기", { words: ["홈플", "오아시스마켓", "오아시스 마켓", "장본거", "장본 거", "장 본 거", "장봤", "장 봤", "장봄", "장 봄"], exact: ["귤", "꼬막"], except: ["시장봤", "시장 봤", "극장 봤", "극장봤", "공장 봤"] }],
+  ["expense", "미용", { exact: ["올영"], ends: ["펌"], except: ["올영상"] }],
+  ["expense", "쇼핑", { words: ["면세점"] }],
+  ["expense", "문화/여가", { exact: ["코노"] }],
+  ["expense", "구독", { exact: ["넷플", "클로드"] }],
+  ["expense", "생활용품", { words: ["크린토피아"] }],
+  ["expense", "차량관리", { words: ["발렛", "발레파킹"] }],
+  ["expense", "경조사/선물", { words: ["십일조"], ends: ["헌금"] }],
+  ["expense", "세금/수수료", { words: ["종합소득세", "종소세", "양도세", "양도소득세", "상속세", "증여세", "등록면허세"] }],
+];
+const CATEGORY_FALLBACK_RULES_V229166 = Object.freeze([...CATEGORY_FALLBACK_WORDS_V229166, ...CATEGORY_FALLBACK_WORDS_V229167, ...CATEGORY_FALLBACK_WORDS_V229185].map(([type, name, add]) => {
   const rule = CATEGORY_RULES.find((item) => item.type === type && item.name === name);
   if (!rule) throw new Error(`category fallback table V22.9.166: unknown ${type} rule ${name}`);
   return Object.freeze({ name, type, weight: rule.weight, words: Object.freeze(add.words || []), exact: Object.freeze(add.exact || []), ends: Object.freeze(add.ends || []), except: Object.freeze(add.except || []) });
@@ -447,6 +464,8 @@ function categoryCoverV229166(raw, type, found, memoWord) {
   const gift = found === "쇼핑" && CATEGORY_GIFT_BUY_V229166.test(raw) && !CATEGORY_GIFT_FUTURES_V229166.test(raw);
   const wow = found === "쇼핑" && /쿠팡\s와우/.test(raw);
   const buy = found === "쇼핑" && /구매|샀|주문/.test(raw);
+  // V22.9.185(N17): 띄어 쓴 ‘쿠팡 이츠’ 도 배달이다(붙여 쓴 쿠팡이츠는 위 표가 이미 배달).
+  if (found === "쇼핑" && /쿠팡\s이츠/.test(raw)) return "배달";
   if (!pet && !gift && !wow && !buy) return "";
   const memo = memoWord();
   if (!memo) return "";

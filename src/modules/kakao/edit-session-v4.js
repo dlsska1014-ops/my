@@ -14,6 +14,7 @@ import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_JOSA_VERB_V4, KAKAO_EDIT_ORDER_VERB_V4,
   KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
+import { kakaoShiftedTargetV229185, stripKakaoNowNumberV229185 } from "./shifted-number-v229185.js";
 import {
   KAKAO_EDIT_RO_WORD, KAKAO_EDIT_TWO_AMOUNTS, SESSION_TTL_MS, compact, isExactKakaoEditFieldStart,
   isKakaoClearAmount, isSessionExpired, startsWithKakaoEditField,
@@ -21,6 +22,7 @@ import {
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
 import { stableShortHash } from "./identity-chat-first.js";
 import { supabase } from "../data/supabase-client.js";
+import { isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { addDays, detectPaymentMethod, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import {
@@ -222,7 +224,9 @@ async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, i
 // V22.9.135 N-2(운영자 2026-11-21 — ‘구성원 누구나’): 구성원도 번호로 다른 사람의 기록을 지운다. 판정은 그대로다 — 웹에서 만든 기록은 누구 것이든 읽은 일곱 칸
 // (지출자 = 읽은 사람)이 그대로일 때만 지우고, 카카오로 쓴 기록은 누구 것이든 소유자·관리자처럼 감사 삭제 함수로 지운다. 버퍼(되돌리기)는 지운 사람의 것이다.
 // V22.9.181 R2: onlyUnchanged(수정 창의 삭제)면 누구 기록이든 읽은 일곱 칸 그대로일 때만 지운다 — 조건부 삭제 함수만 쓰고, 그 함수가 없으면 지우지 않는다.
-async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false } = {}, row = {}, seq = 0) {
+// V22.9.185 N23: shift({ rows, householdId, date, seq, seenAt } — 번호로 지우는 말만)를 넘기면, 버퍼를 읽은 뒤·쓰기 전에 지우기 전 번호로 센 말인지 본다(shifted-number-v229185.js).
+// 그러면 아무것도 쓰거나 지우지 않고 kakaoDeleteShifted 오류를 올린다 — 부르는 곳이 어느 기록인지 묻는다. 잠금 안의 읽기를 그대로 쓰므로 DB 호출이 늘지 않는다.
+async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false, shift = null } = {}, row = {}, seq = 0) {
   return withKakaoEditUndoLeaseV4(env, kakaoUserKey, payload, async ({ assertFresh }) => {
     // V22.9.80 T-13: 환불 연결이 켜져 있으면 지우기 전에 이 기록의 연결 수를 함께 읽어 버퍼에 적는다(같은 단계라 왕복이 늘지 않는다).
     // 지우면 연결은 함께 지워지고 복구해도 되살아나지 않으므로 삭제·복구 답장이 그 사실을 말한다. 플래그가 꺼져 있으면 칸이 없다.
@@ -230,6 +234,8 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
       readKakaoEditUndoItemsV4(env, kakaoUserKey, payload),
       refundLinkCountForRow(env, String(row.household_id || householdId), row),
     ]);
+    const shifted = shift ? kakaoShiftedByUndoV229185(previous, { ...shift, repeat: true }) : null;
+    if (shifted) throw Object.assign(new Error("kakao_delete_shifted"), { kakaoDeleteShifted: shifted });
     const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);
@@ -262,6 +268,11 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
   });
 }
 
+// V22.9.185 N23: 복구 목록으로 되짚은 ‘지우기 전 번호’ 판정(시계·되돌리기 기한은 여기서 붙인다).
+function kakaoShiftedByUndoV229185(items = [], shift = {}) {
+  return kakaoShiftedTargetV229185({ ...shift, items, now: Date.now(), ttlMs: KAKAO_EDIT_UNDO_TTL_MS });
+}
+
 function twoDigitSeq(n = 0) {
   return String(Math.max(0, Number(n || 0))).padStart(2, "0");
 }
@@ -279,16 +290,27 @@ function kakaoEditDayPrefixV4(date = "") {
 // N1·D4: 풀리지 않는 날짜 접두와 01 미만 번호는 아무것도 바꾸지 않고 거절한다.
 function kakaoEditTargetRejectTextV4(target = {}) {
   if (target.dateError) return `‘${target.prefix || "날짜"}’ 날짜를 알아듣지 못해서 아무것도 바꾸지 않았어요.\n달력에 있는 날짜로 다시 보내 주세요.\n예: 그제 삭제 01번 · 7월 13일 수정 01번 금액 13000`;
-  if (!target.latest && !(Number(target.seq) >= 1)) return "번호는 01번부터예요. 아무것도 바꾸지 않았어요.\n‘오늘기록’로 번호를 확인해 주세요.";
+  if (!target.latest && !(Number(target.seq) >= 1)) return "번호는 01번부터예요. 아무것도 바꾸지 않았어요.\n‘오늘기록’으로 번호를 확인해 주세요.";
   return "";
 }
 
 // T2: 무엇을 지웠는지 답장에 적는다. 번호는 지운 뒤 밀리므로 이름이 있어야 확인할 수 있다.
 // V22.9.135 N-2: ownerSuffix — 다른 사람의 기록을 지웠으면 기록 줄 끝에 그 기록의 지출자(수입자) 이름 ‘ (이름)’ 을 붙인다(kakaoRowOwnerSuffixV229135).
-function kakaoEditDeletedTextV4(row = {}, seq = 0, refundLinks = undefined, ownerSuffix = "") {
+// V22.9.185 N23: nextRow — 지운 번호를 이어받은 다음 기록(그날 목록의 바로 뒤). 있으면 번호가 당겨졌다고 끝 줄로 알린다.
+function kakaoEditDeletedTextV4(row = {}, seq = 0, refundLinks = undefined, ownerSuffix = "", nextRow = null) {
   // V22.9.81 U-13: 번호를 모르는 기록(그날 목록 밖의 ‘방금 삭제’)은 번호 없이 적고 번호 없는 ‘복구’(가장 최근 삭제)로 안내한다.
   const numbered = Number(seq) >= 1;
-  return `🗑️ ${kakaoEditDayPrefixV4(row.transaction_date)}${numbered ? `${twoDigitSeq(seq)}번 ` : ""}기록을 삭제했어요.\n${kakaoRowLabel(row, seq)}${ownerSuffix}\n되돌리려면: ${numbered ? `복구 ${twoDigitSeq(seq)}번` : "복구"}${kakaoRefundLinkUndoNoteV4(refundLinks, "delete")}`;
+  return `🗑️ ${kakaoEditDayPrefixV4(row.transaction_date)}${numbered ? `${twoDigitSeq(seq)}번 ` : ""}기록을 삭제했어요.\n${kakaoRowLabel(row, seq)}${ownerSuffix}\n되돌리려면: ${numbered ? `복구 ${twoDigitSeq(seq)}번` : "복구"}${kakaoRefundLinkUndoNoteV4(refundLinks, "delete")}${numbered ? kakaoShiftLineV229185(nextRow, seq) : ""}`;
+}
+
+// V22.9.185 N23: ‘번호가 하나씩 당겨졌어요 — 지금 01번 택시 · 5,600원’. 금액으로 끝나는 꼴이라 단톡방 변환이 기록을 되풀이한 줄로 알아본다(메모 속 명령에 봇 부르기를 붙이지 않는다).
+function kakaoShiftLineV229185(nextRow = null, seq = 0) {
+  return nextRow ? `\n번호가 하나씩 당겨졌어요 — 지금 ${twoDigitSeq(seq)}번 ${kakaoRowShortV229185(nextRow)}` : "";
+}
+// 기록 하나를 짧게: ‘메모 · 금액원’(메모는 20자까지).
+function kakaoRowShortV229185(row = {}) {
+  const memo = String(row.memo || row.raw_text || row.category || "").replace(/\s+/g, " ").trim() || "기록";
+  return `${memo.length > 20 ? `${memo.slice(0, 19)}…` : memo} · ${kakaoIncomeMarkV4(row)}${numberWithCommas(row.amount)}원`;
 }
 
 // V22.9.80 T-13: 버퍼에 적은 환불 연결 수(refund_links)로 삭제·복구 답장에 붙일 한 줄. 칸이 없거나 0 이면 "".
@@ -591,7 +613,7 @@ function kakaoEditSessionTextV4(text = "") {
 }
 
 function isKakaoEditCancelCommand(text = "") {
-  return /^(취소|수정취소|수정 취소|그만|취소취소|선택취소|선택 취소)$/i.test(normalizeText(text));
+  return /^(취소|수정취소|수정 취소|그만|취소취소|선택취소|선택 취소)$/i.test(normalizeText(text)) || isKakaoStopTalkV229185(text); // V22.9.185 N25: 취소하는 말 한 벌
 }
 
 // ---- V4 최상위 명령 파서 (지침서 3장 1·2단계) ----
@@ -631,14 +653,15 @@ function splitKakaoEditDatePrefixV4(text = "") {
   return { body, prefix, date, dateError: !!prefix && !date };
 }
 
+// V22.9.185 N23: 번호 앞에 ‘지금’ 이 붙은 말(‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’)은 지금 번호를 보고 보낸 말이다 — 뜻은 같고, 당겨진 번호인지 묻지 않는다(nowNumberV229185).
 function parseKakaoDeleteCommandV4(text = "") {
-  const raw = normalizeText(text);
+  const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said);
   if (!raw) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   const date = dateError ? "" : (explicitDate || formatDate(nowKstDate()));
   // V22.9.93 Q-25: 안내의 ‘삭제 01번’ 에서 ‘번’ 을 뺀 ‘삭제 01’ 이 ‘금액이 1원으로 읽혀’ 라는 답을 받았다.
   const m = body.match(/^(?:삭제|지워|지우기)\s*(\d{1,2})\s*번?$/) || body.match(KAKAO_SEQ_DELETE_V4);
-  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError };
+  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError, ...(raw === said ? {} : { nowNumberV229185: true }) };
   // V22.9.93 Q-25: ‘방금 거 지워줘’·‘방금꺼 삭제’·‘마지막 거 삭제해줘’·‘아까 거 삭제’·‘최근 기록 삭제’ 도 ‘방금 삭제’ 다(지운 기록은 ‘복구’ 로 되돌린다). ‘취소’ 는 지우지 않고 안내한다(isUndoCommand).
   if (KAKAO_LATEST_DELETE_V4.test(body)) {
     return { seq: 0, latest: true, latestWord: kakaoLatestWordV229167(body), date, prefix, dateError };
@@ -695,16 +718,25 @@ function kakaoEditAmountRestV4(rest = "") {
   return `${head}${value.replace(/\s*원$/, "")}원`;
 }
 
+// V22.9.93 Q-24: ‘01번을 12000원으로 수정’ 의 조사도 받는다. Q-45: ‘1번 기록 수정’·‘1번 거 금액 5000원’ 의 ‘기록’·‘거’ 도 번호의 일부다.
+function kakaoEditSeqHeadV229185(body = "") {
+  return body.match(/^수정\s*(\d{1,2})(?:\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를)?\s*|\s+|$)(.*)$/) || body.match(/^(\d{1,2})\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를|(?:은|는)(?=\s|$))?\s*(.*)$/);
+}
+// V22.9.185 N23: 번호로 고치는 말을 다른 번호의 ‘지금 수정 NN번 …’ 으로 옮긴 글(되묻기의 단추·예). 번호 뒤의 말은 받은 글 그대로 싣고, 40자를 넘으면 그 기록의 수정 창을 여는 말만 적는다.
+function kakaoNowEditCommandV229185(text = "", date = "", seq = 0) {
+  const said = kakaoEditSeqHeadV229185(splitKakaoEditDatePrefixV4(stripKakaoNowNumberV229185(normalizeText(text))).body)?.[2]?.trim() || "";
+  return `${kakaoEditDayPrefixV4(date)}지금 수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 ? ` ${said}` : ""}`;
+}
+
 function parseKakaoEditCommandV4(text = "") {
-  const raw = normalizeText(text);
+  const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said);
   if (!raw || parseKakaoDeleteCommandV4(raw) || parseKakaoRestoreCommandV4(raw)) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   let seq = 0;
   let latest = false;
   let latestWord = "";
   let rest = "";
-  // V22.9.93 Q-24: ‘01번을 12000원으로 수정’ 의 조사도 받는다. Q-45: ‘1번 기록 수정’·‘1번 거 금액 5000원’ 의 ‘기록’·‘거’ 도 번호의 일부다.
-  const m = body.match(/^수정\s*(\d{1,2})(?:\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를)?\s*|\s+|$)(.*)$/) || body.match(/^(\d{1,2})\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를|(?:은|는)(?=\s|$))?\s*(.*)$/);
+  const m = kakaoEditSeqHeadV229185(body);
   if (m) {
     seq = Number(m[1]);
     rest = m[2] || "";
@@ -736,7 +768,7 @@ function parseKakaoEditCommandV4(text = "") {
   if (named) rest = `금액 ${named[1].trim()}`;
   // ‘로’ 는 고치는 말이 있을 때만 조사다(Q-70, edit-state-machine 의 stripKakaoEditDirection).
   const directed = verbless !== fieldRest || /으로$/.test(verbless);
-  return { seq, latest, latestWord, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: normalizeText(rest), multi, namedWord, directed };
+  return { seq, latest, latestWord, date: dateError ? "" : (explicitDate || formatDate(nowKstDate())), prefix, dateError, rest: normalizeText(rest), multi, namedWord, directed, ...(raw === said ? {} : { nowNumberV229185: true }) };
 }
 
 // V22.9.167 K4(E — 12-09 후보 재현, 사용자 결정 1): 마지막 기록을 가리키는 말 가운데 무엇으로 시작했는가(‘방금’·‘아까’·‘최근’·‘마지막’ — 날짜 머리를 뗀 글).
@@ -784,7 +816,7 @@ function kakaoEditGuideText(origin = "") {
     "✏️ 챗봇 수정 방법",
     "",
     "저장된 기록은 매일 00시 기준으로 01번부터 번호가 붙습니다.",
-    "번호는 ‘오늘기록’로 확인해요.",
+    "번호는 ‘오늘기록’으로 확인해요.",
     "",
     "메뉴로 차근차근:",
     "수정 01번",
@@ -1097,9 +1129,10 @@ export {
   kakaoEditGuideText, kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4,
   kakaoEditSeenStateV229181, kakaoEditSeenV229181, kakaoEditSessionKeyV4, kakaoEditSessionTextV4,
   kakaoEditTargetRejectTextV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
-  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
-  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
-  kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148, parseKakaoCategoryStepOpenV229165,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoNowEditCommandV229185,
+  kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
+  kakaoRowOwnerSuffixV229135, kakaoRowShortV229185, kakaoSavedBulkRowLineV229148,
+  kakaoSavedRowLineV229148, kakaoShiftedByUndoV229185, parseKakaoCategoryStepOpenV229165,
   parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
   parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
   postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,

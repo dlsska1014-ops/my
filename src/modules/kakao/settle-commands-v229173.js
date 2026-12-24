@@ -31,6 +31,7 @@ import {
   kakaoSettlementParts, parseKakaoSettleRangeV229178, parseKakaoSettlementMonthV229164,
   readKakaoSettlementMonthV229173, readKakaoSettlementRangeV229178,
 } from "./simple-commands.js";
+import { isKakaoNoTalkV229185, isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
 import { extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, validMonth } from "../nlu/date-payment.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
@@ -163,7 +164,8 @@ function parseKakaoBulkPayerV229173(text = "") {
 // P1-2: 예전에는 ‘확인’·‘응’·‘표시하기’ 도 승인이었다). 그때의 다른 승인 말은 같은 확인을 다시 보인다(again — 다시 보인 확인의 5분이 새로 시작된다).
 function kakaoBulkAnswerV229173(text = "", { flow = "", data = {} } = {}) {
   const t = kakaoBulkTextV229173(text);
-  if (KAKAO_BULK_NO_V229173.test(t)) return "no";
+  // V22.9.185 N25: 취소하는 말 한 벌과 ‘표시하지 마세요’·‘바꾸지 마’ 도 그만두라는 말이다. 예전에는 못 알아들은 채 확인이 열려 있어, 이어서 보낸 ‘네’ 가 표시를 했다.
+  if (KAKAO_BULK_NO_V229173.test(t) || isKakaoStopTalkV229185(t) || isKakaoNoTalkV229185(t) || /^(?:아직\s?)?(?:정산\s?)?(?:완료\s?)?(?:(?:로|처리|표시)\s?)?(?:표시하지|하지|바꾸지|누르지)\s?(?:마|마요|마세요|말아\s?(?:줘|주세요))$/.test(t)) return "no";
   const loose = t === (flow === "settle_month" ? "표시하기" : "바꾸기") || KAKAO_BULK_YES_V229173.test(t);
   const named = data?.range !== undefined ? kakaoRangeTextV229178 : kakaoBulkNamedTextV229173;
   const pressed = !!data?.word && named(text) === named(data.word);

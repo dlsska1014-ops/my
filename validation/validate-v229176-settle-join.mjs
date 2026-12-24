@@ -247,16 +247,17 @@ for (const [name, refund, linkedTo] of [["일부", 5000, "this"], ["모두", 120
 // 같은 단계에 ‘정산’ 을 쳐서 잰 값인가(단추가 어느 단계에도 읽기를 더하지 않았다 — 예전에 단추 말을 단계 값으로 받던 답과 견주면 수가 다르지만 그것은 다른 답이다) ·
 // 남는 값(이름·가계부·기록의 내용·단계 상태)이 같은가.
 {
-  // [이름, 여는 말, 마지막 여는 답의 글 머리, 열린 단계, 누른 뒤의 단계, 누른 요청의 DB 호출 수, 그 뒤 ‘정산’ 의 호출 수, 누르면 정산 답이 나오는가]
+  // [이름, 여는 말, 마지막 여는 답의 글 머리, 열린 단계, 누른 뒤의 단계, 누른 요청의 DB 호출 수, 그 뒤 ‘정산’ 의 호출 수] — 어느 단계에서든 정산 답이 나온다
   const FLOWS = [
-    ["이름 설정", ["이름설정"], "가계부에서 표시할 내 이름을 입력해 주세요.\n예: @말해가계부 민지, 엄마, 아빠", "member_alias/name", "-/-", 11, 10, true],
-    ["가계부 만들기(이름 단계)", ["가계부만들기", "직접 입력"], "좋아요! 직접 입력 가계부를 만들게요.\n\n가계부 이름을 정해 주세요.\n예: @말해가계부 카카오사용자 가계부", "create_household/name", "-/-", 11, 10, true],
-    ["예산 설정", ["예산설정"], "어떤 예산을 설정할까요?", "budget_setup/root", "-/-", 11, 10, true],
-    ["예산 분류 고르기", ["예산설정", "카테고리별 예산"], "예산을 설정할 카테고리를 선택해 주세요.", "budget_setup/category", "budget_setup/category", ABSENT ? 9 : 10, ABSENT ? 9 : 10, false],
-    ["가계부 전환", ["가계부전환"], "이 단톡방에 연결할 가계부를 선택해 주세요.\n1. 이 방의 공동 가계부 · 소유자\n", "household_choice/choose", "-/-", 11, 10, true],
-    ["초대코드 참여", ["초대코드참여"], "초대코드를 입력해 주세요.\n예: @말해가계부 ABC123", "join_household/code", "-/-", 11, 10, true],
+    ["이름 설정", ["이름설정"], "가계부에서 표시할 내 이름을 입력해 주세요.\n예: @말해가계부 민지, 엄마, 아빠", "member_alias/name", "-/-", 11, 10],
+    ["가계부 만들기(이름 단계)", ["가계부만들기", "직접 입력"], "좋아요! 직접 입력 가계부를 만들게요.\n\n가계부 이름을 정해 주세요.\n예: @말해가계부 카카오사용자 가계부", "create_household/name", "-/-", 11, 10],
+    ["예산 설정", ["예산설정"], "어떤 예산을 설정할까요?", "budget_setup/root", "-/-", 11, 10],
+    // V22.9.185: ‘정산’ 이라는 분류가 없는 가계부에서는 분류 고르기 단계에서도 정산 답이 나온다(앞 판은 ‘카테고리를 찾지 못했어요’ — 두 번 보내면 멈췄다). 분류가 있는지 보느라 읽기가 더 든다.
+    ["예산 분류 고르기", ["예산설정", "카테고리별 예산"], "예산을 설정할 카테고리를 선택해 주세요.", "budget_setup/category", "-/-", ABSENT ? 13 : 14, 10],
+    ["가계부 전환", ["가계부전환"], "이 단톡방에 연결할 가계부를 선택해 주세요.\n1. 이 방의 공동 가계부 · 소유자\n", "household_choice/choose", "-/-", 11, 10],
+    ["초대코드 참여", ["초대코드참여"], "초대코드를 입력해 주세요.\n예: @말해가계부 ABC123", "join_household/code", "-/-", 11, 10],
     // V22.9.179(답 줄이기): 수정 창 머리의 기록 줄이 ‘01번 점심 · 12,000원 · 외식’ 꼴이다.
-    ["열린 수정 창", ["오늘 기록", "수정 01번"], "01번 점심 · 12,000원 · 외식\n무엇을 바꿀까요? 번호를 보내주세요. 예: @말해가계부 1\n", "-/- · 수정 01번", "-/- · 수정 01번", 10, 10, true],
+    ["열린 수정 창", ["오늘 기록", "수정 01번"], "01번 점심 · 12,000원 · 외식\n무엇을 바꿀까요? 번호를 보내주세요. 예: @말해가계부 1\n", "-/- · 수정 01번", "-/- · 수정 01번", 10, 10],
   ];
   const kept = (fx, key) => ({
     aliases: JSON.stringify(fx.db.accountbook_settings.filter((row) => String(row.key).startsWith("member_aliases:")).map((row) => row.value)),
@@ -264,7 +265,7 @@ for (const [name, refund, linkedTo] of [["일부", 5000, "this"], ["모두", 120
     transactions: fx.db.transactions.map((row) => `${row.type} ${Number(row.amount)} ${row.transaction_date} ${row.category} ${row.memo}`).join(" | "),
     flow: flowOf(fx, key),
   });
-  for (const [name, opens, question, openedFlow, tappedFlow, tapCalls, nextCalls, settles] of FLOWS) {
+  for (const [name, opens, question, openedFlow, tappedFlow, tapCalls, nextCalls] of FLOWS) {
     const run = (word) => scene(async (fx) => {
       const room = hex("room-a-flow"), A = hex("a-flow");
       await say(fx, "점심 12000", { user: A, room });
@@ -287,8 +288,7 @@ for (const [name, refund, linkedTo] of [["일부", 5000, "this"], ["모두", 120
     check(() => sameJson(byButton.after, byWord.after, `A ${name} 단계에서 [나도 정산] 과 ‘정산’ 을 이어 보낸 뒤에 남는 값도 같다`), `A flow state after ${name}`);
     check(() => eq(byButton.tapped.flow, tappedFlow, `A ${name} 단계에서 [나도 정산] 뒤의 단계 상태`), `A flow after tap ${name}`);
     check(() => ok(!byButton.tapped.aliases.includes("나도 정산") && !byButton.tapped.households.includes("나도 정산") && !byButton.tapped.transactions.includes("나도 정산") && !/내 이름을|가계부를 만들었|이름으로 바꿨|가계부 이름:/.test(byButton.tap.text), `A ${name} 단계에서 [나도 정산] 이 이름·가계부 이름·기록 내용으로 저장되지 않는다(${byButton.tapped.aliases.slice(0, 60)} · ${byButton.tapped.households})`), `A flow not saved ${name}`);
-    if (settles) check(() => sameJson(byButton.tap.outputs, byButton.solo.outputs, `A ${name} 단계에서 [나도 정산]: 정산 답이 나온다`), `A flow settle ${name}`);
-    else check(() => ok(byButton.tap.text.startsWith("카테고리를 찾지 못했어요. 버튼에서 골라 주세요.") && byButton.next.text.startsWith("예산 설정을 멈췄어요.") && byButton.after.flow === "-/-", `A ${name} 단계에서 [나도 정산]: ‘정산’ 을 친 것처럼 그 단계가 다시 묻고, 한 번 더 보내면 멈춘다(${byButton.tap.text.slice(0, 30)} / ${byButton.next.text.slice(0, 30)} · ${byButton.after.flow})`), `A flow category ${name}`);
+    check(() => sameJson(byButton.tap.outputs, byButton.solo.outputs, `A ${name} 단계에서 [나도 정산]: 정산 답이 나온다`), `A flow settle ${name}`);
   }
   // 재검토 P2-⑤: ‘정산’ 이라는 분류가 있는 방의 분류별 예산 단계만은 예전부터 ‘정산’ 을 그 분류를 고른 말로 받는다 — 단추의 말도 ‘정산’ 을 친 것과 똑같이 받는다(그 뒤의 금액 단계).
   {

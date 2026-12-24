@@ -4,6 +4,7 @@ import { detectKakaoNaturalIntent, normalizeKakaoIntentText } from "./intent-nlu
 import {
   kakaoCutAmountGuardV229181, kakaoManCommaAmountV229182, stripKakaoBotMention,
 } from "./request-guards.js";
+import { kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { RECORD_EDIT_CONFLICT_MESSAGE_V229104, escapeHtml } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -110,7 +111,7 @@ function formatMessageText(msg) {
     foreign_amount_required: "외화 금액은 원화로 바꿔 적어 주세요(예: 커피 130000원). 금액 칸에 원화 금액을 직접 넣어도 돼요. 입력 내용은 저장되지 않았습니다.",
     loan_interest_type_required: "대출 이자는 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     // V22.9.167 W2: 웹 거래 추가 서버가 화면 빠른 입력과 같은 판정으로 막은 ‘환불’ 의 부정·대기 꼴(‘환불 불가 15000’·‘환불 신청 15000’ — admin/transactions-households.js).
-    refund_type_required: "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
+    refund_type_required: "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     // V22.9.167 검토 R1-32: 웹 거래 추가 서버의 취소 막음(결제·승인 취소·‘취소’ 로 끝나는 지출 글 — admin/transactions-households.js). 예전에는 자유 문장이라 일반 안내가 보였다.
     cancel_type_required: "취소 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.",
     backup_too_large: "기록이 많아 이 범위를 한 파일로 내려받을 수 없습니다. 일부만 담긴 파일을 내려보내지 않았습니다. 월별 CSV로 나눠 내려받아 주세요.",
@@ -427,7 +428,8 @@ function kakaoNoMatchGuide(utterance = "", origin = "") {
     return { text, quickReplies: [["초대코드", "초대코드"], ["코드로 참여", "초대코드로 참여"]], kind };
   }
   // V22.9.182: ‘보험 12만3,400원’ 처럼 읽지 못하는 꼴의 금액이 있으면 아래 안내들의 글(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 왜 저장하지 않았는지 말한다. 이름 바꾸기 안내(hint)는 그대로다.
-  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin);
+  // V22.9.185 N12·N18: 이음표(‘커피 - 4500’)·곱하기(‘입장료 15000*2’)로 적은 금액도 왜 저장하지 않았는지 말한다.
+  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin) || kakaoPlainAmountHintV229185(utterance);
   if (["BUDGET_SETUP","BUDGET_STATUS"].includes(nlu.intent) || /예산/.test(nlu.normalized)) {
     return { text: cut || "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
   }
@@ -489,7 +491,7 @@ function kakaoEditSimpleGuideText(origin = "") {
   return [
     "✏️ 수정가이드",
     "",
-    "먼저 ‘오늘기록’를 입력해 번호를 확인해 주세요.",
+    "먼저 ‘오늘기록’을 입력해 번호를 확인해 주세요.",
     "",
     "예시",
     "• 수정 01번  ← 메뉴로 하나씩 선택",

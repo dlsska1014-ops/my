@@ -3,6 +3,7 @@ import { foldInputWidth } from "../client/shared-input-nlu.js";
 import {
   KAKAO_DELETE_WORD_V4, KAKAO_EDIT_AMOUNT_V4, KAKAO_EDIT_JOSA_VERB_V4, KAKAO_EDIT_VERB_V4,
 } from "./edit-vocabulary.js";
+import { isKakaoNoTalkV229185, isKakaoUndoTalkV229185 } from "./plain-talk-v229185.js";
 import { findAmountTokenSpans } from "../nlu/transaction-parser.js";
 import { amountTextCutV229181, extractAmount, normalizeText } from "../nlu/amount-parser.js";
 import { numberWithCommas } from "../domain/transactions-core.js";
@@ -660,7 +661,7 @@ function handleEditMessage(session, textRaw, config = {}) {
     if (YES_WORDS.has(c)) {
       return applyResult(session, session.pendingField, session.pendingValue);
     }
-    if (NO_WORDS.has(c)) {
+    if (NO_WORDS.has(c) || isKakaoNoTalkV229185(text)) {
       return finish(session, {
         action: "reprompt",
         // 여기서 탈출 안내를 빼면, 수정 세션인 줄 모르고 새 지출을 보낸 사람이
@@ -673,6 +674,8 @@ function handleEditMessage(session, textRaw, config = {}) {
     session = { ...session, step: "awaiting_field", pendingField: null, pendingValue: null };
   }
 
+  // V22.9.185 N7: 되돌리라는 말은 이 창의 값이 아니다(아직 바꾼 것이 없다).
+  if (isKakaoUndoTalkV229185(text)) return fail(session, now, text, "아직 아무것도 바꾸지 않았어요.\n고치기를 그만하려면 ‘취소’, 지운 기록을 되살리려면 ‘복구’를 보내 주세요.");
   // ---- awaiting_value: 이번 입력 전체가 값 [V4: 숫자 옵션 우선] ----
   if (session.step === "awaiting_value") {
     const spoken = stripKakaoEditFieldWord(session.field, answer, directed);
@@ -712,7 +715,7 @@ function handleEditMessage(session, textRaw, config = {}) {
       }
     }
     // V22.9.93 Q-32·Q-37: 묻는 말과 다른 기록의 번호는 값이 아니다(‘뭐였지’·‘02번 점심’ 이 메모가 됐다).
-    if (isKakaoEditNotValue(value)) return fail(session, now, text, `바꿀 값을 알아듣지 못했어요. 기록은 그대로예요.\n예: ${exampleFor(session.field, session)}\n(그만하려면: 취소)`);
+    if (isKakaoEditNotValue(value) || isKakaoNoTalkV229185(text)) return fail(session, now, text, `바꿀 값을 알아듣지 못했어요. 기록은 그대로예요.\n예: ${exampleFor(session.field, session)}\n(그만하려면: 취소)`);
     // V22.9.93 Q-73: 내용 칸의 ‘7번 버스’·‘2번 출구’ 는 값이다. ‘02번’ 은 기록 번호이고, 번호만 있거나 뒤가 숫자·칸 이름이면 값이 아니다.
     const numbered = value.match(/^(\d{1,2})\s*번(?:\s+(.+))?$/);
     if (numbered && (session.field !== "content" || numbered[1].startsWith("0") || !numbered[2] || /\d/.test(numbered[2]) || tokenToField(numbered[2].split(" ")[0]))) return fail(session, now, text, `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 값만 보내 주세요.\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`);
@@ -731,6 +734,10 @@ function handleEditMessage(session, textRaw, config = {}) {
   // ---- awaiting_field: 필드(+값) 파싱 [L1][L2] ----
   // V22.9.93 Q-42: 메뉴 번호(1~8)와 달리 ‘02번’ 은 기록 번호다. 예전에는 ‘수정 01번’ 뒤의 ‘02번 12000원으로 바꿔줘’ 가 01번의 금액을 바꿨다.
   const otherRecord = `지금은 ${session.entryNo}번 기록을 고치고 있어요. 번호 없이 바꿀 칸과 값을 보내 주세요. 예: 금액 13000\n다른 기록을 고치려면 먼저 ‘취소’를 보내 주세요.`;
+  // V22.9.185 N6: 고치고 있는 바로 그 번호를 다시 적은 말(‘01번 금액 7000’·‘01번 현금으로’)은 번호를 떼고 읽는다. 칸 이름을 온전히 적었거나 한 낱말로 뜻이 분명한 값일 때만이다 —
+  // 단추를 고쳐 쓴 말(‘01번 메모장 13000 원 분류 외식’)과 다른 번호는 예전처럼 막는다(V22.9.163).
+  const ownSeq = answer.match(/^(0\d|[1-9]\d)\s*번(?:을|를|은|는)?\s+(\D.*|\d[\d,]*\s?원?(?:으로|로)?)$/);
+  if (ownSeq && Number(ownSeq[1]) === Number(session.entryNo) && (isExactKakaoEditFieldStart(ownSeq[2]) || !/\s/.test(ownSeq[2]))) answer = ownSeq[2];
   if (/^0\d\s*번(?:\s|$)/.test(answer)) return fail(session, now, text, otherRecord);
   // V22.9.93 Q-60: ‘1번 13000’·‘6번 엄마’ 는 메뉴 번호와 값이지만, ‘2번 금액 5000’·‘3번 5000’·‘1번 5000원으로’ 는 다른 기록을 고치려는 말이다(분류가 ‘금액 5000’, 결제수단이 ‘5000’ 이 됐다).
   const seqAnswer = answer.match(/^(\d{1,2})\s*번\s+(.+)$/);
@@ -750,7 +757,7 @@ function handleEditMessage(session, textRaw, config = {}) {
 
   if (!parsed) return fail(session, now, text);
   // 물은 것이 없을 때의 ‘네’ 는 값이 아니다(‘방금 거 수정’ 뒤의 ‘네’ 를 내용으로 되물었다).
-  if (parsed.via === "infer" && parsed.confidence === "low" && /^(?:네|넵|예|응|아니요|아니오|아니)$/.test(answer)) return fail(session, now, text);
+  if (parsed.via === "infer" && parsed.confidence === "low" && (/^(?:네|넵|예|응|아니요|아니오|아니)$/.test(answer) || isKakaoNoTalkV229185(answer))) return fail(session, now, text);
 
   // 지우는 말이 든 답은 저신뢰 확인으로 넘기지 않는다(‘아니 삭제하지 마’ 를 내용으로 묻게 된다).
   const deleteTalk = parsed.field === "delete" || (parsed.via === "infer" && parsed.confidence === "low" && /삭제|지우|지워/.test(text));

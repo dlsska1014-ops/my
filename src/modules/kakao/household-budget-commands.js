@@ -44,6 +44,7 @@ import {
 import { bindKakaoGroupByInviteCode, kakaoRoomBindDoneText } from "./group-links-first-record.js";
 import { supabase } from "../data/supabase-client.js";
 import { KAKAO_SETTLEMENT_DEFAULT_NAME_V229134 } from "./simple-commands.js";
+import { isKakaoNoTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import {
   addDays, currentMonthKst, formatDate, nowKstDate, validMonth,
@@ -641,7 +642,8 @@ function isKakaoCreateConfirmYes(text = "") {
 
 function isKakaoCreateConfirmNo(text = "") {
   const t = normalizeText(text).replace(/[.!?~]+$/g, "").replace(/\s+/g, " ").trim();
-  return /^(아니|아니요|아냐|안돼|안 돼|다시|바꿀래|이름 바꿀래|다른 이름|이름 다시 입력|이름 바꾸기|이름 수정)$/i.test(t);
+  // V22.9.185 N25: ‘아니야’·‘싫어’·‘ㄴㄴ’ 도 거절이다 — 이름 확인에서 ‘가계부 이름을 ‘아니야’로 바꿔서 만들까요?’ 라고 물었다.
+  return /^(아니|아니요|아냐|안돼|안 돼|다시|바꿀래|이름 바꿀래|다른 이름|이름 다시 입력|이름 바꾸기|이름 수정)$/i.test(t) || isKakaoNoTalkV229185(t);
 }
 
 function isKakaoReservedCreateFlowReply(text = "") {

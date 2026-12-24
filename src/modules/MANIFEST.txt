@@ -149,6 +149,7 @@ kakao/intent-nlu.js
 kakao/response-builders.js
 kakao/manual-guides.js
 kakao/edit-vocabulary.js
+kakao/shifted-number-v229185.js
 kakao/edit-session-v4.js
 kakao/edit-state-machine.js
 kakao/edit-flow-v4.js
@@ -171,6 +172,7 @@ kakao/simple-commands.js
 kakao/settle-commands-v229173.js
 kakao/command-guard-v229181.js
 kakao/budget-buttons-v229181.js
+kakao/plain-talk-v229185.js
 nlu/transaction-parser.js
 nlu/amount-parser.js
 nlu/date-payment.js

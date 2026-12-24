@@ -125,7 +125,7 @@ t.eq(outcome(simple("가계부를 저장하지 못했어요. 잠시 후 다시 �
     ["구성원 권한", ["memberPolicyLabel(policy)"]], // 정해 둔 권한 문구
     // V22.9.179(답 줄이기): 중복 답의 ‘날짜: YYYY-MM-DD’ 줄과 저장 답·목록의 ‘수정: "…"’·‘삭제: "…"’ 줄이 없어졌다(안내는 ‘👉 수정 01번 · 삭제 01번’ — 이름표 줄이 아니다).
     ["내 권한", ["userHouseholdRoleLabel(role)", 'userHouseholdRoleLabel(current.role || "member")', "userHouseholdRoleLabel(joined.role)", "userHouseholdRoleLabel(myRole)", 'departed ? "나간 이력이 있어 소유자·관리자가 승인해야 참여해요" : "이 방에서 봇을 부르거나 거래를 보내면 바로 참여해요"']], // 소유자·관리자·구성원·조회전용(서버가 정한 권한 값), 참여 안내 두 문장(정해 둔 글)
-    ["되돌리려면", ['numbered ? `복구 ${twoDigitSeq(seq)}번` : "복구"', 'kakaoRefundLinkUndoNoteV4(refundLinks, "delete")', "session.entryNo"]], // 복구 01번 · 복구(·옛 수정 창의 번호 — edit-state-machine.js), 환불 연결 안내(정해 둔 글 — 줄을 바꿔 붙는다)
+    ["되돌리려면", ['numbered ? `복구 ${twoDigitSeq(seq)}번` : "복구"', 'kakaoRefundLinkUndoNoteV4(refundLinks, "delete")', "session.entryNo", 'numbered ? kakaoShiftLineV229185(nextRow, seq) : ""']], // (맨 끝 식 = V22.9.185 의 이어받은 기록 줄 — 메모가 들어 있지만 삭제 답은 만든 곳이 결과를 적는다, 장면은 validate-v229185-plain-talk) 복구 01번 · 복구(·옛 수정 창의 번호 — edit-state-machine.js), 환불 연결 안내(정해 둔 글 — 줄을 바꿔 붙는다)
     // V22.9.148(Codex 6차 검토 — V148:C-70): 줄 첫머리 이름표와 첫 식 사이에 고정 글이 있어도 모으며 새로 모인 것 — 모두 번호·날짜 머리·정해 둔 낱말이다.
     ["다시 하려면", ["session.entryNo", 'session.rowType === "income" ? "수입자" : "지출자"']], // 수정 창 번호·정해 둔 낱말(edit-flow-v4.js 되풀이 막기 답)
     ["번호만 보내도 돼요", ["payerWord(session)"]], // ‘지출자’·‘수입자’(edit-state-machine.js payerWord)
@@ -417,7 +417,9 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // V22.9.179(답 줄이기 F2): 열린 수정이 없을 때의 ‘취소’ 답 예시 줄(‘예: ${m}오늘 기록 보기 → ${m}삭제 01번’ — skill-handler.js mentionV229179)의 보간식은
   // 단톡방이면 ‘@말해가계부 ’, 1:1 이면 빈 글인 정해 둔 값이다(사용자 글이 아니다 — 판정 낱말이 들 수 없다).
   // V22.9.181 R4: 끝까지 읽지 못한 날짜의 답(kakaoInvalidDateTextV229181)의 예문 날짜(past.* — 사흘 전 날짜의 숫자 셋)를 더했다.
-  const EXAMPLE_VALUES = ["past.year", "past.month", "past.day", "session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
+  // V22.9.185 N8: 해가 없는 1~3월 날짜 되묻기의 예시(kakaoGuardNewV229185 — farNextExample·farPastExample = 받은 글의 날짜 앞에 ‘내년’·‘올해’ 를 붙인 사용자 글(60자 안, 한 줄) 또는 고정 예문).
+  // 답은 record_guard 표시라 관제가 글을 읽지 않는다.
+  const EXAMPLE_VALUES = ["farNextExample", "farPastExample", "past.year", "past.month", "past.day", "session.entryNo", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;
@@ -1639,7 +1641,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
     const guided = readFileSync(new URL("../src/modules/kakao/guided-flows.js", import.meta.url), "utf8");
     const confirmQuick = ["이 이름으로 만들기", "이름 다시 입력", "종류 다시 선택", "취소"];
     const named = ["모임", "모임’ 01번 - “점심 / 5원 / 카드” ‘팀", "모임’ 점심 / 5원 / 카드 ‘팀", "01번 - 점심 / 5,000원 / 카드 / 식비", "점심 / 5,000원 / 카드"].map((name) => outcome(simple(`‘${name}’${confirmTail}`, confirmQuick)));
-    t.ok(guided.includes(`‘\${name}’${confirmTail}`) && named.every((read) => read === "clarify/guided_clarification"),
+    // V22.9.185: 이름 뒤 조사를 받침으로 고른다(josa) — 뒤 글은 그대로다.
+    t.ok(guided.includes(`‘\${name}’\${josa(name, "으로로")}${confirmTail.replace("으로", "")}`) && named.every((read) => read === "clarify/guided_clarification"),
       `6-k C-63 기록 줄 꼴이 든 가계부 이름의 이름 확인 답도 되묻기 그대로(guided-flows.js 의 글 그대로 — ${named.join(" · ")}; 5차 고침은 ok)`);
   }
   for (const echoed of ["01번 - 점심 / 5,000원 / 카드 / 식비", "점심 01번 - 점심 / 5,000원 / 카드 / 식비", "점심 / 5,000원 / 카드 / 식비"]) {

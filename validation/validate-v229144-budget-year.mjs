@@ -277,7 +277,7 @@ ok(handler.includes("const notRecord = !!separatePurchaseCommand || settleBulkCo
 const bypass = handler.slice(handler.indexOf("function isKakaoEditSessionBypassCommand("), handler.indexOf("function isKakaoEditSessionBypassCommand(") + 2400);
 const leadingAt = bypass.indexOf("isKakaoBudgetYearMonthCommand(t, { leading: true })");
 ok(leadingAt > 0 && leadingAt < bypass.indexOf("startsWithKakaoEditField(t)"), "skill-handler: 수정 창은 칸 이름 판정보다 먼저 해 말로 시작하는 예산 명령을 비켜 보낸다");
-ok(/shouldInterruptKakaoFlowV2254\(activeFlowBeforeRouting, utterance\) \|\| isKakaoBudgetYearMonthCommand\(utterance\)/.test(handler), "skill-handler: 새 가계부·참여·가계부 고르기 흐름은 해 말 예산 명령에서 끊긴다");
+ok(/shouldInterruptKakaoFlowV2254\(activeFlowBeforeRouting, utterance, stripKakaoBotMention\(routeFacts\.raw\)\) \|\| isKakaoBudgetYearMonthCommand\(utterance\)/.test(handler), "skill-handler: 새 가계부·참여·가계부 고르기 흐름은 해 말 예산 명령에서 끊긴다");
 const flowsSrc = read("src/modules/kakao/guided-flows.js");
 ok(/\|\| isKakaoBudgetYearMonthCommand\(utterance\)\) \{\n\s*await clearKakaoFlowState/.test(flowsSrc), "guided-flows: 예산 설정·이름 흐름은 해 말 예산 명령에서 끊긴다");
 

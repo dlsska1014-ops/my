@@ -146,6 +146,7 @@ import {
 import {
   kakaoRoomBareAmountAskV229181, parseKakaoBudgetButtonV229181,
 } from "./budget-buttons-v229181.js";
+import { kakaoPlainAmountHintV229185 } from "./plain-talk-v229185.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
 } from "../nlu/transaction-parser.js";
@@ -664,6 +665,8 @@ async function kakaoBudgetFlowRecordAskV229159(env, { state, utterance, parsedLi
 function kakaoBudgetPassesFlowV229181(facts = {}, state = null) {
   if (!facts.exactBudget || !state) return false;
   if (state.flow === "member_alias") return true;
+  // V22.9.185 N2: 금액을 아직 묻지 않은 단계(무엇을 정할지·어느 분류인지)에서는 정하는 말이 없는 예산 명령(‘예산 50만원’·‘식비 예산 30만원’)도 뜻이 하나다. 예전에는 버튼을 누르라거나 분류를 못 찾았다고 답했다.
+  if (state.flow === "budget_setup" && ["root", "category", "category_custom"].includes(String(state.step || ""))) return true;
   if (state.flow !== "budget_setup" || !KAKAO_BUDGET_SET_VERB_V229180.test(normalizeText(facts.utterance))) return false;
   const asked = String(state.data?.category || "__total");
   if (!["amount", "confirm"].includes(String(state.step || "")) || asked === "__total") return true;
@@ -841,7 +844,11 @@ function kakaoEditWindowStuckReplyV229181(env) {
 }
 
 // V22.9.165 Codex 처음 검토 K1-①: 열린 수정 창이 이 말을 받는가(예전 라우터의 조건 그대로 — 설명은 라우터의 그 자리). 라우터와 분류 단계 단추가 같은 판정을 쓴다.
+// V22.9.185 N5: ‘수정 02번 금액 12000’ 처럼 ‘수정’ 과 번호를 적은 한 줄은 열린 창의 답이 아니라 그 기록을 고치는 명령이다 — 창이 없을 때와 같은 길로 보낸다(그 길이 창을 닫거나 새 기록의 창으로
+// 바꾼다). 예전에는 붙여 쓴 ‘수정02번 …’ 만 그랬고, 띄어 쓴 꼴은 ‘지금은 01번 기록을 고치고 있어요’ 로 막았다(같은 번호여도). ‘수정’ 없이 온 ‘02번 12000원으로 바꿔줘’ 는 예전처럼 창이 받아 다른 기록이라고 알린다(V93:Q-42).
+const kakaoExplicitEditLineV229185 = (facts = {}) => !!facts.explicitEdit && Number(parseKakaoEditCommandV4(String(facts.commandText || ""))?.seq) > 0;
 function kakaoEditSessionTakesV229165(facts = {}) {
+  if (kakaoExplicitEditLineV229185(facts)) return false;
   const utterance = String(facts.utterance || ""), commandText = String(facts.commandText || "");
   return !facts.separatePurchaseCommand && !facts.roomRestartCommand && !isKakaoEditSessionBypassCommand(utterance) && !parseKakaoGuardedCategoryEditV229162(commandText, { original: utterance }) && !parseKakaoCategoryStepOpenV229165(commandText) && (!!facts.strongTransactionInput || !kakaoCategoryButtonLikeV229163(commandText, { original: utterance })) &&
     (isKakaoSessionSeqReplyV4(commandText) || (!parseKakaoEditCommandV4(commandText) && !parseKakaoDeleteCommandV4(commandText) && !parseKakaoRestoreCommandV4(commandText)));
@@ -1300,7 +1307,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     // 달력 답이 먼저 받았다). 흐름을 끊고 아래 길로 보낸다.
     // V22.9.181 R1: 해 말이 없어도 예산 명령 하나(전체·기본 분류 — ‘예산설정 50만원’·‘식비 예산 30만원’)면 같다. 예전에는 새 가계부 이름이 ‘예산설정 50만원’ 이 되거나(만들지 물음)
     // 코드·가계부 고르기를 다시 묻기만 했다. 사용자 분류일 수 있는 이름(‘우리집 예산 50만원’)은 예전처럼 흐름이 받는다.
-    if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance) || isKakaoBudgetYearMonthCommand(utterance) || (routeFacts.exactBudget && isKakaoBudgetPlainTargetV229181(utterance))) {
+    if (shouldInterruptKakaoFlowV2254(activeFlowBeforeRouting, utterance, stripKakaoBotMention(routeFacts.raw)) || isKakaoBudgetYearMonthCommand(utterance) || (routeFacts.exactBudget && isKakaoBudgetPlainTargetV229181(utterance))) {
       await clearKakaoFlowState(env, user.id, payload);
     } else {
       const activePreFlow = await handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nickname, origin, roomLinkPromise: linkedGroupPromise, recordLike: firstRecordInput });
@@ -1845,7 +1852,7 @@ ${formatRecentTransactions(rows)}`);
   if (!preParsedList.length && preParsedList.blocked?.message === "amount_unit_required") {
     // V22.9.34 감사 N11: 가계부 선택 같은 흐름을 먼저 본 뒤, 저장 직전에 한 자리 금액을 다시 묻는다.
     const small = preParsedList.blocked.amount;
-    return kakaoText(`금액이 ${small}원으로 읽혀 저장하지 않았어요. 정말 ${small}원이면 "${small}원"처럼 원을 붙여 다시 보내 주세요.`);
+    return kakaoText(kakaoPlainAmountHintV229185(utterance) || `금액이 ${small}원으로 읽혀 저장하지 않았어요. 정말 ${small}원이면 "${small}원"처럼 원을 붙여 다시 보내 주세요.`);
   }
   // V22.9.181 R5: 금액만 보낸 답(‘2천만 3천원’)인데 받을 단계가 없으면 여기서 되묻는다(고치는 말은 아래가 제 말로 답한다).
   if (!looksLikeKakaoEditCommandV4(commandText) && kakaoCutAmountV229181(utterance, preParsedList)) return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), editSessionNotice, env);

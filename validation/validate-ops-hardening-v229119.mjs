@@ -410,7 +410,7 @@ await withClock(DAY, async () => {
     fx.db.__kakao_request_unique = true;
     const key = "ops-restore-shadow";
     // 01 을 두 번 지우면 커피·버스 둘 다 ‘01번’ 이다. 커피를 다시 저장한 뒤 ‘복구 01번’ 도 걸린 커피를 먼저 고른다 → 알릴 번호가 없다.
-    for (const line of ["버스 1500", "커피 4500", "삭제 01번", "삭제 01번", "커피 4500"]) { await say(fx, line, { key }); clearGuards(); }
+    for (const line of ["버스 1500", "커피 4500", "삭제 01번", "지금 01번 삭제" /* V22.9.185 N23 */, "커피 4500"]) { await say(fx, line, { key }); clearGuards(); }
     const restore = await say(fx, "복구", { key }); clearGuards();
     const numbered = await say(fx, "복구 01번", { key });
     const expected = RESTORE_OTHER("01번 커피 · 4,500원 · 카페/간식", ""); // V22.9.179(답 줄이기): 새 기록 줄 꼴

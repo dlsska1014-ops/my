@@ -131,7 +131,7 @@ const CHANGE_CASES = [
   // 2차 검토: ‘방금’ 은 마지막으로 저장한 기록(다른 날일 수 있다)이라 그 기록을 고르는 ‘최근기록’ 에서 확인하게 한다.
   { command: "방금 삭제", list: "최근기록", after: { today: ["커피 4500", "택시 8000"], yesterday: [] }, again: { today: ["커피 4500"], yesterday: [] } },
   { command: "방금 삭제", note: "마지막 기록이 어제", extra: ["어제 우유 3000"], list: "최근기록", after: { today: SEED, yesterday: [] }, again: { today: ["커피 4500", "택시 8000"], yesterday: [] } },
-  { command: "복구", prep: ["삭제 01번", "삭제 01번"], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
+  { command: "복구", prep: ["삭제 01번", "지금 01번 삭제" /* V22.9.185 N23 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
   { command: "수정 01번 날짜 어제", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: ["커피 4500"] }, again: { today: ["점심 12000"], yesterday: ["커피 4500", "택시 8000"] } },
   // 14자가 넘는 명령(예전에는 ‘같은 내용을 다시 보내 주세요’ 만 했다)과 그날 목록 단추.
   { command: "2026년 11월 9일 삭제 01번", extra: ["어제 우유 3000", "어제 빵 5000"], list: `${YESTERDAY} 기록`,
@@ -140,7 +140,7 @@ const CHANGE_CASES = [
   // 2차 검토: 본 처리(commandText)처럼 전각 숫자·끝의 ‘ㅠ·ㅋ·.’·앞 그림 문자를 다듬어 읽는다(예전에는 같은 명령 단추를 받았다).
   { command: "삭제 ０１번", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["점심 12000"], yesterday: [] } },
   { command: "방금 삭제ㅠ", list: "최근기록", after: { today: ["커피 4500", "택시 8000"], yesterday: [] }, again: { today: ["커피 4500"], yesterday: [] } },
-  { command: "복구.", prep: ["삭제 01번", "삭제 01번"], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
+  { command: "복구.", prep: ["삭제 01번", "지금 01번 삭제" /* V22.9.185 N23 */], list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["커피 4500", "택시 8000", "점심 12000"], yesterday: [] } },
   { command: "🗑️ 삭제 01번", list: "오늘기록", after: { today: ["택시 8000", "점심 12000"], yesterday: [] }, again: { today: ["점심 12000"], yesterday: [] } },
   { command: "어제 삭제 01번ㅠㅠ", extra: ["어제 우유 3000", "어제 빵 5000"], list: `${YESTERDAY} 기록`, after: { today: SEED, yesterday: ["빵 5000"] }, again: { today: SEED, yesterday: [] } },
   { command: "7/10 01번 삭제", extra: ["7월 10일 우유 3000", "7월 10일 빵 5000"], extraDay: JULY_10, list: `${JULY_10} 기록`,

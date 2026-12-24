@@ -1505,12 +1505,12 @@ for (const [label, room, pressText] of [["단톡방", true, "10번 모모 분류
     check(() => ok(rowById(fx, rows[1]).memo === "점심" && !next.text.includes("02번 내용을"), `N1 ${label} 남긴 동작 — 단추 뒤 ‘저녁’ 은 02번 내용이 아님 (${head(next.text)})`), "R2 N1");
   });
 }
-// 비교(예전 그대로): 열린 창에 직접 쓴 다른 번호의 수정(단추 꼴 아님)은 창이 받지 않고 ‘지금은 02번 기록을 고치고 있어요’ 라고 한다.
+// V22.9.185 N5: 번호·칸·값을 모두 적은 수정 말(‘수정 10번 분류 외식’)은 열린 창의 값이 아니라 그 번호의 기록을 고치는 말이다(앞 판은 ‘지금은 02번 기록을 고치고 있어요’ 로 막았다). 02번은 그대로다.
 await scene(async (fx) => {
   const rows = tenRows(fx);
   await say(fx, "수정 02번 내용");
   const typed = await say(fx, "수정 10번 분류 외식");
-  check(() => ok(typed.text.startsWith("⚠️ 지금은 02번 기록을 고치고 있어요.") && rowById(fx, rows[9]).category === "기타지출" && rowById(fx, rows[1]).memo === "점심", `N1 비교 — 직접 쓴 다른 번호 수정은 창이 막음 (${head(typed.text)})`), "R2 N1");
+  check(() => ok(typed.text.startsWith("✅ 10번 분류를 '외식'으로 변경했어요.") && rowById(fx, rows[9]).category === "외식" && rowById(fx, rows[1]).memo === "점심", `N1 비교 — 번호·칸·값을 다 적은 다른 번호 수정은 그 기록을 고친다 (${head(typed.text)})`), "R2 N1");
 });
 
 // N2(P1): 사용자 분류 자체 키워드에서 빼기와 목표 분류 키워드 표에 넣기를 한 요청(같은 설정 표 두 줄 upsert)으로 쓴다 — 그 요청이 실패하면 두 줄 다 그대로다(낱말이

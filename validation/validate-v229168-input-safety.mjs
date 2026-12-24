@@ -188,11 +188,13 @@ const T1_KEEP = [["환불 완료 15000", "수입|환급|15000"], ["환불 받았
   ["환불 들어옴 15000", "수입|환급|15000"], ["쿠팡 환불 15000", "수입|환급|15000"], ["환불 불가 상품 30000", "지출|기타지출|30000"], ["환불 수수료 3000", "지출|세금/수수료|3000"],
   ["환불불가 호텔 80000", "지출|여행|80000"]];
 const T2_TWO = ["커피 3000 빵 5000 총 금액 8000", "커피 3000 빵 5000 총 비용 8000", "커피 3000 빵 5000 총 결제금액 8000", "커피 3000 빵 5000 총 결제 금액 8000", "커피 3000 빵 5000 합계 금액 8000",
-  "커피 3000 빵 5000 총 금액은 8000", "커피 3000\n빵 5000\n총 금액 8000"];
+  "커피 3000 빵 5000 총 금액은 8000", "커피 3000\n빵 5000\n총 금액 8000",
+  // V22.9.185: 금액 뒤의 ‘이야’ 를 메모에서 떼어 합이 맞는 합계 끝말로 읽는다(앞 판은 메모 ‘총 금액은 이야’ 라 되물었다). 합이 안 맞으면 아래처럼 되묻는다.
+  "커피 3000 빵 5000 총 금액은 8000원이야"];
 const T2_ASK = ["커피 3000 빵 5000 총 금액 9000", "커피 3000 빵 5000 총 비용 9000", "커피 3000 빵 5000 총 결제금액 9000", "커피 3000 빵 5000 총 결제 금액 9000", "커피 3000 빵 5000 합계 금액 9000",
   // 통합 보강(합계를 뜻하는 낱말로만 된 메모 — 바탕은 합계까지 세 건, ‘커피 3000 총결제금액 3000’ 은 같은 금액 두 건)
   "커피 3000 빵 5000 총결제금액 8000", "커피 3000 빵 5000 합계금액 8000", "커피 3000 빵 5000 총결제금액 9000", "커피 3000 총결제금액 3000", "커피 3000 빵 5000 결제금액 8000",
-  "커피 3000 빵 5000 총 결제액 8000", "커피 3000 빵 5000 총 가격 8000", "커피 3000 빵 5000 최종 결제금액 8000", "커피 3000 빵 5000 총 금액은 8000원이야", "총 금액 8000 커피 3000 빵 5000",
+  "커피 3000 빵 5000 총 결제액 8000", "커피 3000 빵 5000 총 가격 8000", "커피 3000 빵 5000 최종 결제금액 8000", "커피 3000 빵 5000 총 금액은 9000원이야", "총 금액 8000 커피 3000 빵 5000",
   "커피 3000 빵 5000 총 금액 9000 카드"];
 const T2_KEEP = [["커피 3000 빵 5000 총금액 8000", [3000, 5000]], ["커피 3000 빵 5000 합계 8000", [3000, 5000]], ["합정역 택시 8000", [8000]], ["총각김치 12000", [12000]], ["총 금액 8000", [8000]],
   ["택시비 총 비용 12000", [12000]],
@@ -910,7 +912,7 @@ const WEB_FNS = ["parseKoreanAmount", "abNorm", "detectQuickType", "detectQuickP
   "foreignCurrencyAmountIn", "quickAmountFieldState", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns", "parseMobileAmountText", "moneyTokenSpans",
   "transactionTypeFromText", "detectInputPayment", "cleanInputMemo", "inferInputCategory", "quickAmountCount", "explicitDateIntent", "cancelEndAskV229167"];
 const WEB_WIRING = "{amount:parseKoreanAmount,date:quickInputDate,type:detectQuickType,payment:detectQuickPayment,category:inferQuickCategory,memo:stripQuickMemo,sync:abQuickSyncMore}";
-const WEB_REFUND = "환불이 안 됐거나 아직 진행 중인 내역은 수입인지 지출인지 헷갈려요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
+const WEB_REFUND = "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 진행 중인지 몰라 수입·지출을 정하지 못했어요. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.";
 await run("자산·웹 빠른 입력", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   check(() => eq([MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET, AB_CATEGORY_RULES_ASSET_PATH],

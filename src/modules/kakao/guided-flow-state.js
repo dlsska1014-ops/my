@@ -8,7 +8,9 @@ import {
 import { dedupeQuickReplies } from "./response-builders.js";
 import {
   isKakaoDailyListCommand, isKakaoEditGuideCommand, isKakaoTransactionSpenderChangeCommand,
+  parseKakaoDeleteCommandV4, parseKakaoRestoreCommandV4,
 } from "./edit-session-v4.js";
+import { looksLikeKakaoEditCommandV4 } from "./request-guards.js";
 import {
   isKakaoCreateConfirmNo, isKakaoCreateConfirmYes, isKakaoCreateKindOptionsRequest,
   isKakaoPeriodRecordAskV229159, isKakaoPlainYesV229181, isKakaoReservedCreateFlowReply,
@@ -28,6 +30,7 @@ import {
   isKakaoBulkButtonWordV229173, isKakaoRangeSettleWordV229178, isKakaoSettleBulkCommandV229173,
   isKakaoSettleBulkOverEditV229173,
 } from "./settle-commands-v229173.js";
+import { isKakaoStopTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 // @build:imports-end
 
@@ -137,7 +140,7 @@ function isKakaoFlowCancelCommand(text = "") {
 }
 
 function isExplicitKakaoFlowCancelCommandV2254(text = "") {
-  return /^(취소|그만|중단|처음으로|메뉴로)$/i.test(normalizeText(text));
+  return /^(취소|그만|중단|처음으로|메뉴로)$/i.test(normalizeText(text)) || isKakaoStopTalkV229185(text); // V22.9.185 N25: 취소하는 말 한 벌
 }
 
 function isKakaoGuidedCommand(text = "") {
@@ -289,8 +292,9 @@ function isKakaoFlowLocalReplyV2254(state = null, text = "") {
   }
   if (state.flow === "budget_setup") {
     if (state.step === "root") return /^(전체 월 예산|카테고리별 예산|지난달 예산 복사)$/.test(t);
-    if (state.step === "category") return t === "직접 입력" || t.length >= 1;
-    if (state.step === "category_custom") return t.length >= 1;
+    // V22.9.185 N2: 분류를 묻는 두 단계도 명령(‘오늘기록’·‘이번달요약’·‘남은예산’·‘정산’)은 분류 이름으로 보지 않는다. 예전에는 모든 말을 분류로 받아 ‘카테고리를 찾지 못했어요’ 만 답했다.
+    // ‘정산’ 은 분류 이름으로도 쓰여 그 단계가 먼저 보고, 그런 분류가 없으면 명령으로 넘긴다(guided-flows.js).
+    if (state.step === "category" || state.step === "category_custom") return t === "정산" || !isExplicitKakaoTopLevelCommandV2254(t);
     if (state.step === "amount") return t === "직접 입력" || parseAmountValue(t) > 0;
     if (state.step === "confirm") return /^(설정하기|다시 입력)$/.test(t) || isKakaoPlainYesV229181(t) || isKakaoCreateConfirmNo(t);
   }
@@ -316,9 +320,22 @@ function isKakaoReadQuestionV22979(text = "") {
     isKakaoPeriodRecordAskV229159(raw) || isKakaoBudgetLeftAskV229159(raw);
 }
 
+// V22.9.185 N1~N4: 기록 하나를 고치고 지우고 되살리는 말인가. 이름·가계부 이름·초대코드·예산 분류나 금액을 묻는 단계의 값이 아니다 — 예전에는 이름을 묻는 중에 보낸 ‘복구’ 가 내 이름이 되고,
+// ‘수정 01번 금액 7000’ 은 앞의 ‘수정’ 이 떼인 채(stripLeadingCommand) 이름 ‘01번 금액 7000’ 이 됐다(가계부 이름도 같다). 앞의 ‘수정’ 은 원문(rawText)으로 본다. 이름으로도 쓰는 말은 아니다:
+// ‘수정’·‘지우’·‘수정01’·‘1번 타자’·‘7번국도’ — 고치는 말·칸·값까지 있어야 한다(looksLikeKakaoEditCommandV4).
+function isKakaoRowCommandV229185(text = "", rawText = text) {
+  const t = normalizeText(text).trim(), raw = normalizeText(rawText).trim();
+  if (/^\/?수정\s*\d{1,3}\s*번/.test(raw)) return true;
+  if (/^수정\d{1,3}$/.test(t)) return false;
+  return !!parseKakaoRestoreCommandV4(t) || !!parseKakaoDeleteCommandV4(t) || looksLikeKakaoEditCommandV4(t);
+}
+
 // rawText 는 앞 ‘기록 ’·‘/’를 떼기 전(멘션만 뗀) 원문이다. ‘기록 보여줘’는 떼고 나면 ‘보여줘’만 남아 조회 질문으로 못 본다.
 function shouldInterruptKakaoFlowV2254(state = null, text = "", rawText = text) {
-  if (state?.flow === "member_alias" && (isKakaoReadQuestionV22979(text) || isKakaoReadQuestionV22979(rawText))) return true;
+  if (state?.flow && isKakaoRowCommandV229185(text, rawText)) return true;
+  // V22.9.185 N2: 예산의 첫 물음과 분류를 묻는 단계에서도 조회 질문(‘이번 달 얼마 썼어’)은 고를 값이 아니다(금액 단계는 V22.9.159 부터 수가 없는 말을 넘긴다).
+  const asksName = state?.flow === "member_alias" || (state?.flow === "budget_setup" && ["root", "category", "category_custom"].includes(state.step));
+  if (asksName && (isKakaoReadQuestionV22979(text) || isKakaoReadQuestionV22979(rawText))) return true;
   return !!state?.flow && isExplicitKakaoTopLevelCommandV2254(text) && !isKakaoFlowLocalReplyV2254(state, text);
 }
 

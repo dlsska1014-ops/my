@@ -1,0 +1,70 @@
+// @build:imports-start
+import { KAKAO_DELETE_WORD_V4 } from "./edit-vocabulary.js";
+// @build:imports-end
+
+// V22.9.185 N23(12-24 전체 검토 — 재현): 하루 번호는 그날 저장 순서라 한 건을 지우면 뒤 번호가 하나씩 당겨진다. 목록을 보고 ‘삭제 01번’ 다음에 ‘삭제 02번’ 을 보내면 목록의
+// 02번이 아니라 03번이 지워졌고(‘수정 03번 금액 …’ 도 다음 기록의 금액을 덮었다 — 금액은 ‘복구’ 로 되돌릴 수 없다), 답에는 번호가 바뀌었다는 말이 없었다. 이제
+//  ① 지운 답에 그 번호를 이어받은 기록을 한 줄로 알리고(edit-session-v4.js kakaoShiftLineV229185),
+//  ② 지운 지 10분 안에 같은 사람이 같은 대화에서 그날 번호로 다시 지우거나 고치면, 지우기 전 번호로 셌을 때의 기록이 지금 번호의 기록과 다를 때만 바꾸지 않고 어느 기록인지 묻는다.
+//     지우기 전 번호 = 복구 목록(지운 행·지운 때)을 지금 그날 목록에 저장 순서로 다시 끼운 것이다 — 새 칸·새 쓰기가 없다.
+//  ③ ‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’ 처럼 ‘지금’ 이 붙으면 지금 번호로 바로 한다(물음의 단추가 보내는 글).
+// 이 모듈은 판정만 한다(DB·답 글 없음). 다른 사람이나 웹에서 지워 당겨진 번호는 알 수 없다(복구 목록은 지운 사람·대화마다 따로다).
+const KAKAO_SHIFT_WINDOW_MS_V229185 = 10 * 60 * 1000;
+// 지운 번호를 다시 지우는 말은 앞 답이 그 번호의 새 기록을 알려 주었으므로 묻지 않는다. 지운 지 20초 안이면 같은 말을 두 번 보낸 것일 수 있어 묻는다.
+const KAKAO_SHIFT_REPEAT_MS_V229185 = 20 * 1000;
+
+const KAKAO_NOW_NUMBER_V229185 = new RegExp(String.raw`^((?:\S.{0,18}\s)?)지금\s+((?:삭제|지워|지우기)\s*\d{1,2}\s*번?|\d{1,2}\s*번\s*${KAKAO_DELETE_WORD_V4}|수정\s*\d{1,2}\s*번(?:\s.*)?)$`);
+// ‘지금’ 표시를 뗀 글. 받는 꼴(위)이 아니면 받은 글 그대로다(‘지금 2번 커피 5000원’ 은 기록이다).
+function stripKakaoNowNumberV229185(text = "") {
+  const found = String(text || "").match(KAKAO_NOW_NUMBER_V229185);
+  return found ? `${found[1]}${found[2]}` : String(text || "");
+}
+
+const kakaoShiftOrderV229185 = (a = {}, b = {}) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id));
+const kakaoShiftSameV229185 = (a, b) => String(a?.id || "") === String(b?.id || "");
+
+// rows = 지금 그날 목록(번호 순), items = 복구 목록({row, expires_at} — 지운 때 = expires_at − ttlMs), seq = 받은 번호, seenAt = 이 대화에서 그날 목록을 마지막으로 보인 때.
+// 돌려주는 값: null = 묻지 않아도 된다. { current, was: [{ row, seq }], repeated } = 지금 그 번호의 기록(없으면 null), 지우기 전 그 번호였던 기록(지금 번호와 함께 둘까지), 방금 지운 번호인가.
+function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", date = "", seq = 0, seenAt = 0, now = 0, ttlMs = 0, repeat = false } = {}) {
+  if (!(Number(seq) >= 1)) return null;
+  const gone = items.map((item) => ({ row: item?.row, at: Number(item?.expires_at || 0) - ttlMs }))
+    .filter(({ row, at }) => row?.id && String(row.household_id || "") === String(householdId) && String(row.transaction_date || "") === String(date)
+      && at > seenAt && now - at < KAKAO_SHIFT_WINDOW_MS_V229185 && !rows.some((other) => kakaoShiftSameV229185(other, row)))
+    .sort((a, b) => b.at - a.at);
+  if (!gone.length) return null;
+  const current = rows[seq - 1] || null;
+  // 지운 뒤에 저장한 기록의 번호는 지운 뒤의 답에서만 볼 수 있다 — 지금 번호를 보고 보낸 말이다.
+  if (current && Date.parse(String(current.created_at || "")) > gone[0].at) return null;
+  const was = [];
+  let list = rows.slice(), repeated = false;
+  // 가장 나중에 지운 것부터 하나씩 되살려 본다(지운 사이에 목록을 봤을 수도 있다).
+  for (const { row } of gone) {
+    list = [...list, row].sort(kakaoShiftOrderV229185);
+    const before = list[seq - 1];
+    if (!before || kakaoShiftSameV229185(before, current)) continue;
+    const at = rows.findIndex((other) => kakaoShiftSameV229185(other, before));
+    if (at >= 0) { if (!was.some((item) => kakaoShiftSameV229185(item.row, before))) was.push({ row: rows[at], seq: at + 1 }); }
+    else if (repeat && now - (gone.find((item) => kakaoShiftSameV229185(item.row, before))?.at || 0) < KAKAO_SHIFT_REPEAT_MS_V229185) repeated = true;
+  }
+  if (!was.length && !(repeated && current)) return null;
+  return { current, was: was.slice(0, 2), repeated: !was.length };
+}
+
+// 지운 뒤에 그날 목록을 다시 본 대화면 새 번호를 보고 보낸 말이다. 이 isolate 의 기억이라, 다른 isolate 로 간 요청은 한 번 더 물을 뿐이다(묻는 쪽이 안전하다).
+const KAKAO_DAY_LIST_SEEN_V229185 = globalThis.__AB_KAKAO_DAY_LIST_SEEN_V229185 || (globalThis.__AB_KAKAO_DAY_LIST_SEEN_V229185 = new Map());
+const kakaoDayListKeyV229185 = (scope = "", householdId = "", date = "") => `${scope}|${householdId}|${date}`;
+function rememberKakaoDayListSeenV229185(scope = "", householdId = "", date = "", at = 0) {
+  const key = kakaoDayListKeyV229185(scope, householdId, date);
+  KAKAO_DAY_LIST_SEEN_V229185.delete(key);
+  KAKAO_DAY_LIST_SEEN_V229185.set(key, at);
+  if (KAKAO_DAY_LIST_SEEN_V229185.size > 500) KAKAO_DAY_LIST_SEEN_V229185.delete(KAKAO_DAY_LIST_SEEN_V229185.keys().next().value);
+}
+function kakaoDayListSeenAtV229185(scope = "", householdId = "", date = "") {
+  return KAKAO_DAY_LIST_SEEN_V229185.get(kakaoDayListKeyV229185(scope, householdId, date)) || 0;
+}
+// @build:exports-start
+export {
+  kakaoDayListSeenAtV229185, kakaoShiftedTargetV229185, rememberKakaoDayListSeenV229185,
+  stripKakaoNowNumberV229185,
+};
+// @build:exports-end
