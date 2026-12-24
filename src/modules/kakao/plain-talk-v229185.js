@@ -117,9 +117,11 @@ function kakaoFixTargetV229185(source) {
   return KAKAO_FIX_WANTED_V229185.test(tail) || kakaoFixLikeV229185(text) || (/잘못|틀렸|틀려/.test(text.slice(0, last.start)) && KAKAO_FIX_SAID_END_V229185.test(tail)) ? usable(last.amount) : 0;
 }
 // ‘커피 5000원 아니고 라떼 6000원’·‘김밥 3000원 말고 떡볶이 4000원’: 앞의 것은 쓰지 않았다는 말인데 두 건(‘커피’·‘아니고 라떼’)으로 저장됐다. 두 건으로 읽혔을 때만 그 뒤엣것을 돌려준다.
+// 덧붙이는 말(‘팁 5000원 말고 1000원 더 줌’·‘… 말고 라떼 6000원도 샀어’·‘… 말고 커피 4000원 또 씀’)은 둘 다 쓴 것이라 예전처럼 두 건이다(V93:Q-80).
 const KAKAO_INSTEAD_ROW_V229185 = /^(?:이\s|가\s)?(?:아니고|아니라|아니구|말고|말구)\s+(\S.*)$/;
-function kakaoInsteadRowV229185(rows = []) {
-  const at = rows.length > 1 ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
+const KAKAO_BESIDES_V229185 = /(?:아니고|아니라|아니구|말고|말구)\s.*(?:\s(?:더|또|추가로?|따로)(?=[\s.!~]|$)|(?:원|\d|천|만)도(?=[\s.!~]|$)|(?<!포)도\s+\d)/;
+function kakaoInsteadRowV229185(rows = [], source = "") {
+  const at = rows.length > 1 && !KAKAO_BESIDES_V229185.test(String(source || "")) ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
   return at < 0 ? null : { memo: KAKAO_INSTEAD_ROW_V229185.exec(String(rows[at].memo))[1].trim(), amount: Math.round(Number(rows[at].amount) || 0), word: String(rows[at].memo).match(/아니고|아니라|아니구|말고|말구/)[0], single: rows.length === 2 };
 }
 // 6) 연도 없는 ‘월·일’ 이 한 해 가까이 지난 날로 읽힌 글(N8). 12월에 보낸 ‘1/2 숙소 150000’ 이 곧 올 1월 2일이 아니라 지난 1월 2일로 저장됐다. 다시 올 그 날이 90일 안이면 올해인지 내년인지 묻는다.

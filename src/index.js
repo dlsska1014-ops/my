@@ -13389,8 +13389,8 @@ function moneyTokenSpans(text = "") {
 //    ‘용돈 달라고 해서 줌’ 도 준 돈이다. 아무 말 없는 ‘용돈 5만원’·‘세뱃돈 5만원’ 은 V22.9.30 결정대로 수입이고, ‘용돈 5만원 이체·송금’ 도 앞 판 그대로다(보낸 돈인지 받은 돈인지 말로 알 수 없다).
 //  · 걷음·탐·당첨: 금액을 뺀 글(bare)이 그 말로 끝날 때만(뒤에 오늘·어제·현금·○○뱅크 한 낱말까지) 수입이다. 돈 이름(회비·…비·…돈·…값)이 앞에 있어야 하고(‘빨래 걷음’·‘택시 탐’ 은 아니다),
 //    쓰는 말(낸·산·결제·수수료·세금 …)이 있거나 걷은 사람이 따로 적혀 있으면(‘총무가 회비 걷음’ — 내가 낸 돈일 수 있다) 바꾸지 않는다. ‘로또 당첨 기념 치킨’·‘경품 당첨 제세공과금’ 은 지출 그대로.
-//  · ‘환불 해줌·해줬어’: 앞에 받는 사람(한테·에게·께)이 있으면 내가 돌려준 돈(지출), 앞에 아무 말이 없으면 내가 해 준 것인지 받은 것인지 몰라 묻는다(reason "refund"). 앞에 가게·물건이 있으면
-//    예전처럼 수입이다(‘쿠팡에서 환불 해줌’). 붙여 쓴 ‘환불해줌’ 도 같다(예전에는 지출이었다).
+//  · ‘환불 해줌·해줬어’(붙여 쓴 ‘환불해줌’ 도): 앞에 받는 사람(한테·에게·께)이나 손님·회원 같은 말이 있으면 내가 돌려준 돈(지출), 해 준 쪽(에서·께서·이·가)이나 가게 이름이 있으면 받은 돈(수입 —
+//    ‘쿠팡에서 환불 해줌’)이다. 그 밖(‘환불해줌’·‘민수 환불해줌’·‘신발 환불해줌’)은 내가 해 준 것인지 받은 것인지 몰라 묻는다(reason "refund"). 예전에는 붙여 쓰면 지출, 띄어 쓰면 수입이었다.
 function transactionTypeFromText(text = "", rules = [], options = {}) {
   const raw = String(text || "").trim();
   const saysIncome = /(?:^|\s)수입(?=\s|\d|$)/.test(raw), saysExpense = /(?:^|\s)지출(?=\s|\d|$)/.test(raw);
@@ -13462,7 +13462,8 @@ function transactionTypeFromText(text = "", rules = [], options = {}) {
   const refundGave = /(?:^|\s)환불금?(?:을|를|은|는|도)?\s?해\s?(?:줌|줬|주었|드림|드렸|준(?=\s|\d|$))/.exec(raw);
   if (refundGave) {
     const before = raw.slice(0, refundGave.index).replace(/\d\S*|(?:^|\s)(?:오늘|어제|그제|그저께|방금|아까|지난주|이번주|지난달|이번달)(?=\s|$)/g, " ").trim();
-    return /(?:한테|에게|께)(?:\s|$)/.test(before) ? result("expense") : before ? result("income") : result("income", true, "refund");
+    if (/(?:한테|에게|께)(?:\s|$)|(?:^|\s)(?:손님|고객|회원|학생|수강생|구매자|주문자|참가자|신청자)(?:님|분)?(?:들)?(?:을|를)?$/.test(before)) return result("expense");
+    return /(?:에서|께서|[가-힣](?:이|가)|마트|가게|매장|식당|카페|편의점|쇼핑몰|백화점|호텔|펜션|숙소|병원|약국|학원|항공사?|여행사|은행|카드사|통신사|쿠팡|네이버|배민|요기요|무신사|컬리|지마켓|11번가|옥션|알리|테무|올리브영|다이소|코스트코|홈플러스)$/.test(before) ? result("income") : result("income", true, "refund");
   }
   if (/(?:^|\s|취소)환불(?:\s*(?:완료|됨|금|처리|입금))?(?=\s|\d|$)|(?:^|\s)반품(?=\s|\d|$)|환급|돌려받/.test(raw)) return result("income");
   if (/(?:적금|예금|저축|투자)\s*(?:입금|이체|납입|송금)/.test(raw)) return result("expense");
@@ -75482,7 +75483,7 @@ function kakaoGuardNewV229185(text, rows, today) {
     const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어|거|것|건|꺼|이거|그거)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
     return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ["오늘기록", "오늘기록"]] };
   }
-  const instead = kakaoInsteadRowV229185(rows);
+  const instead = kakaoInsteadRowV229185(rows, text);
   if (instead) {
     const line = `${instead.memo} ${instead.amount}원`, short = instead.single && line.length <= 60, insteadExample = short ? line : "라떼 6000원";
     return { kind: "instead", text: `‘${instead.word}’ 앞뒤가 두 건으로 읽혀서 저장하지 않았어요.\n쓴 것만 다시 보내 주세요.\n예: ${insteadExample}\n방금 적은 기록을 고치려면 ‘방금 ${instead.amount}원으로 바꿔줘’ 처럼 보내 주세요.`, quickReplies: short ? [[line, line], ["오늘기록", "오늘기록"]] : [["오늘기록", "오늘기록"]] };
@@ -87028,9 +87029,11 @@ function kakaoFixTargetV229185(source) {
   return KAKAO_FIX_WANTED_V229185.test(tail) || kakaoFixLikeV229185(text) || (/잘못|틀렸|틀려/.test(text.slice(0, last.start)) && KAKAO_FIX_SAID_END_V229185.test(tail)) ? usable(last.amount) : 0;
 }
 // ‘커피 5000원 아니고 라떼 6000원’·‘김밥 3000원 말고 떡볶이 4000원’: 앞의 것은 쓰지 않았다는 말인데 두 건(‘커피’·‘아니고 라떼’)으로 저장됐다. 두 건으로 읽혔을 때만 그 뒤엣것을 돌려준다.
+// 덧붙이는 말(‘팁 5000원 말고 1000원 더 줌’·‘… 말고 라떼 6000원도 샀어’·‘… 말고 커피 4000원 또 씀’)은 둘 다 쓴 것이라 예전처럼 두 건이다(V93:Q-80).
 const KAKAO_INSTEAD_ROW_V229185 = /^(?:이\s|가\s)?(?:아니고|아니라|아니구|말고|말구)\s+(\S.*)$/;
-function kakaoInsteadRowV229185(rows = []) {
-  const at = rows.length > 1 ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
+const KAKAO_BESIDES_V229185 = /(?:아니고|아니라|아니구|말고|말구)\s.*(?:\s(?:더|또|추가로?|따로)(?=[\s.!~]|$)|(?:원|\d|천|만)도(?=[\s.!~]|$)|(?<!포)도\s+\d)/;
+function kakaoInsteadRowV229185(rows = [], source = "") {
+  const at = rows.length > 1 && !KAKAO_BESIDES_V229185.test(String(source || "")) ? rows.findIndex((row, index) => index > 0 && KAKAO_INSTEAD_ROW_V229185.test(String(row?.memo || ""))) : -1;
   return at < 0 ? null : { memo: KAKAO_INSTEAD_ROW_V229185.exec(String(rows[at].memo))[1].trim(), amount: Math.round(Number(rows[at].amount) || 0), word: String(rows[at].memo).match(/아니고|아니라|아니구|말고|말구/)[0], single: rows.length === 2 };
 }
 // 6) 연도 없는 ‘월·일’ 이 한 해 가까이 지난 날로 읽힌 글(N8). 12월에 보낸 ‘1/2 숙소 150000’ 이 곧 올 1월 2일이 아니라 지난 1월 2일로 저장됐다. 다시 올 그 날이 90일 안이면 올해인지 내년인지 묻는다.

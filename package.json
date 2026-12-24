@@ -7,6 +7,9 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229185-plain-sentences": "node validation/validate-v229185-plain-sentences.mjs",
+    "validate:v229185-talk-flows": "node validation/validate-v229185-talk-flows.mjs",
+    "validate:v229185-web-fixes": "node validation/validate-v229185-web-fixes.mjs",
     "validate:v229184-payday-view": "node validation/validate-v229184-payday-view.mjs",
     "validate:v229184-payday-cycle": "node validation/validate-v229184-payday-cycle.mjs",
     "validate:v229183-monthly-budget": "node validation/validate-v229183-monthly-budget.mjs",
