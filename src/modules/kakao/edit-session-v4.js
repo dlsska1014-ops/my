@@ -784,7 +784,8 @@ function parseKakaoEditCommandV4(text = "") {
   const multi = spoken && !fieldFirst && /\s\d{1,2}\s*번(?=\s|$)/.test(rest);
   const found = !spoken || fieldFirst || multi || KAKAO_EDIT_TWO_AMOUNTS.test(rest) || KAKAO_WHOLE_AMOUNT_V4.test(rest) ? null : rest.match(KAKAO_NAMED_AMOUNT_V4);
   const named = found && isKakaoClearAmount(found[1]) ? found : null;
-  if (named && latest) return null;
+  // V22.9.186 K4: 되묻는 답의 단추 ‘방금 점심 8000 수정’(내용 + 숫자 + 수정, 이 꼴만)은 읽는다 — 바로 앞 기록의 내용이 점심일 때만 고친다(edit-flow-v4.js 가 namedWord 를 견준다). ‘방금 커피 5000원으로 수정’ 은 예전처럼 안내한다.
+  if (named && latest && !/^방금 \S(?:.{0,18}\S)? \d{2,9} 수정$/.test(raw)) return null;
   const namedWord = named ? rest.slice(0, rest.lastIndexOf(named[1])).trim() : "";
   if (named) rest = `금액 ${named[1].trim()}`;
   // ‘로’ 는 고치는 말이 있을 때만 조사다(Q-70, edit-state-machine 의 stripKakaoEditDirection).

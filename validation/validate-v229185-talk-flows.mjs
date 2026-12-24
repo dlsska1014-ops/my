@@ -6,10 +6,10 @@
 // 단톡방의 단추는 이름이 그대로 보내지므로(카카오), 모든 걸음에서 이름과 보낼 말이 같은지도 본다. 오프라인(픽스처 + app.fetch).
 import { fixture, withClock } from "./lib-audit-v22934.mjs";
 import { followTestClock, resetIsolate, run, say, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+import { bareReply as bare, openSkill as secret, quietly as quiet, runScenes, sceneList, TABLE_DAY as DAY, tableLines as lines } from "./lib-talk-table-v229186.mjs";
 followTestClock();
 
 const { check, assert, show, finish } = suite("V22.9.185 카톡 대화 흐름 검사 통과");
-const DAY = "2026-12-24";
 const SCENES = String.raw`
 # 지운 뒤 당겨진 번호(N23)
 ■ 셋을 차례로 지우기 | 커피 4500; 택시 9000; 점심 8000
@@ -383,7 +383,7 @@ const SCENES = String.raw`
 {단추 1 = 방금 금액 12000} ⇒ ～우유 2800 장보기 → 우유 12000 장보기 ‖ ✅ 02번 금액을 12,000원으로 변경했어요. ‖ ok
 ■ 고치려는 말의 단추(말끝 이야) | 우유 2800
 점심 9000원이 아니라 만원이야 ⇒ - ‖ 기록을 고치거나 지우려는 말로 보여서 새 기록으로 저장하지 않았어요. ‖ ok
-{단추 1 = 방금 금액 10000} ⇒ ～우유 2800 장보기 → 우유 10000 장보기 ‖ ✅ 02번 금액을 10,000원으로 변경했어요. ‖ ok
+{단추 1 = 방금 점심 10000 수정} ⇒ - ‖ 02번 우유 · 2,800원 · 장보기 ‖ ok
 ■ ‘아니고’ 앞뒤 두 건 | 우유 2800
 커피 5000원 아니고 라떼 6000원 ⇒ - ‖ ‘아니고’ 앞뒤가 두 건으로 읽혀서 저장하지 않았어요. ‖ clarify
 {안내 1 = 라떼 6000원} ⇒ ＋라떼 6000 카페/간식 ‖ 03번 라떼 · 6,000원 · 카페/간식 · 💸 지출 저장했어요 ‖ ok
@@ -669,71 +669,10 @@ const ASKS = String.raw`
 혼자┃이번 달 하준 얼마 썼어 ⇒ 📊 이번 달 하준 지출 127,500원 · 8건 (오늘 뒤 날짜 20,000원 포함) ⏎ 12월 29일 커피 원두 · 20,000원 ⏎ 12월 24일 술 · 21,000원 ⏎ 12월 23일 점심 · 11,000원 ⏎ 외 5건 ⏎ 이번 달 전체 지출: 127,500원 · 8건 ‖ ok
 혼자┃이번 달 민지 얼마 썼어 ⇒ 📊 이번 달 ‘민지’ 0원 · 0건 ⏎ 내용·분류·결제수단에 그 말이 든 지출이 없어요. ⏎ 이번 달 전체 지출: 127,500원 · 8건 ‖ ok
 `;
-const lines = (table) => table.split("\n").filter(Boolean);
-const scenes = [];
-for (const line of lines(SCENES)) {
-  if (line.startsWith("#")) continue;
-  if (line.startsWith("■ ")) { const [name, seeds = ""] = line.slice(2).split(" | "); scenes.push({ name, seeds: seeds.split("; ").filter(Boolean), steps: [[], []] }); continue; }
-  const only = line.match(/^(1:1|방)┃/), text = only ? line.slice(only[0].length) : line;
-  if (!only || only[1] === "1:1") scenes.at(-1).steps[0].push(text);
-  if (!only || only[1] === "방") scenes.at(-1).steps[1].push(text);
-}
+const scenes = sceneList(SCENES);
 check(() => assert(scenes.length >= 125 && scenes.every((scene) => scene.steps[0].length === scene.steps[1].length && scene.steps[0].length), `장면 ${scenes.length}개`), "장면 표의 크기");
 
-const quiet = async (work) => {
-  const keep = { log: console.log, warn: console.warn, error: console.error };
-  console.log = console.warn = console.error = () => {};
-  try { return await work(); } finally { Object.assign(console, keep); }
-};
-const bare = (text) => String(text).replaceAll("@말해가계부 ", "");
-const day = (value) => value === DAY ? "" : `${value.startsWith("2026-") ? value.slice(5) : value} `;
-const rowText = (row) => `${day(row.transaction_date)}${row.type === "income" ? "수입 " : ""}${row.memo} ${row.amount} ${row.category}${row.payment_method ? ` ${row.payment_method}` : ""}`;
-const COMMAND_LINE = /^(?:👉 |예: |예\) |(?=(?:(?:\d{4}년 )?\d{1,2}월 \d{1,2}일 |오늘 |지금 )?(?:수정|삭제|복구) \d{2}번))/;
-const secret = (fx) => Object.assign(fx.env, { KAKAO_SKILL_SECRET: "validate-v229181-save-guard-secret", SKILL_RATE_LIMIT: "1000000", TRAFFIC_GUARD_LIMIT: "1000000" });
-const realNow = Date.now;
-
-for (const [index, [way, room]] of WAYS.entries()) for (const scene of scenes) await withClock(DAY, () => fixture((fx) => quiet(async () => {
-  resetIsolate();
-  secret(fx);
-  let offset = 0;
-  Date.now = () => realNow() + offset;
-  try {
-    const had = new Set(fx.db.transactions.map((row) => row.id));
-    for (const seed of ["생수 910원", ...scene.seeds]) await say(fx, seed, { room });
-    // 씨앗은 한 시간 전부터 1분 간격으로 적은 기록이다(‘방금’·지운 지 얼마나 됐는지를 진짜처럼 본다).
-    fx.db.transactions.filter((row) => !had.has(row.id)).forEach((row, at) => { row.created_at = row.updated_at = new Date(realNow() - 3600e3 + at * 60e3).toISOString(); });
-    const settings = (pattern) => fx.db.accountbook_settings.filter((row) => pattern.test(row.key)).map((row) => `${row.key.split(":")[0]}=${row.value}`).join();
-    const state = () => ({ rows: new Map(fx.db.transactions.map((row) => [row.id, rowText(row)])), owner: new Map(fx.db.transactions.map((row) => [row.id, `${row.household_id} ${row.user_id}`])), budgets: new Map(fx.db.accountbook_budgets.map((row) => [`${row.month} ${row.category === "__total" ? "전체" : row.category}`, Number(row.amount)])),
-      names: settings(/^member_aliases:/), settled: settings(/settle/), households: fx.db.households.length });
-    let last = null;
-    for (const step of scene.steps[index]) {
-      const wait = step.match(/^\((\d+)(초|분) 뒤\)$/);
-      if (wait) { offset += Number(wait[1]) * (wait[2] === "분" ? 60e3 : 1e3); continue; }
-      const cut = step.indexOf(" ⇒ "), token = step.slice(0, cut).match(/^\{(단추|안내|따옴표) (\d+) = (.+)\}$/);
-      let send = step.slice(0, cut).replaceAll(" ⏎ ", "\n");
-      if (token) {
-        const n = Number(token[2]) - 1, text = bare(last.text), button = last.buttons[n];
-        send = (token[1] === "단추" ? button && (room ? button.label : button.say || button.label) : token[1] === "안내" ? text.split("\n").filter((line) => COMMAND_LINE.test(line))[n]?.replace(COMMAND_LINE, "") : [...text.matchAll(/‘([^’]+)’/g)][n]?.[1]) || "";
-        check(() => assert(send === token[3], `보낼 말 ‘${send}’ (바람 ‘${token[3]}’)`), `${way} ${scene.name}: ${token[1]} ${token[2]}`);
-      }
-      const other = send.startsWith("B:"); // 두 번째 사람이 보낸 말
-      if (other) send = send.slice(2);
-      const before = state(), reply = await say(fx, send, { room, ...(other ? { user: "v185-other" } : {}) }), after = state(), changes = [], savedAt = new Date(Date.now()).toISOString(); // 한꺼번에 저장한 기록은 저장한 때가 같다(DB 의 now())
-      last = reply;
-      for (const [id, text] of before.rows) if (!after.rows.has(id)) changes.push(`－${text}`); else if (after.rows.get(id) !== text) changes.push(`～${text} → ${after.rows.get(id)}`);
-      for (const [id, text] of after.rows) if (!before.rows.has(id)) { changes.push(`＋${text}`); fx.db.transactions.find((row) => row.id === id).created_at = savedAt; }
-      for (const [id, who] of before.owner) if (after.owner.has(id) && after.owner.get(id) !== who) changes.push(`낸 사람·가계부 바뀜 ${after.rows.get(id)}`);
-      for (const [key, amount] of after.budgets) if (before.budgets.get(key) !== amount) changes.push(`예산 ${key} ${amount}`);
-      for (const key of before.budgets.keys()) if (!after.budgets.has(key)) changes.push(`예산 ${key} 없어짐`);
-      if (after.names !== before.names) changes.push(`이름 바뀜 ${send}:${after.names.includes(send) ? "그대로" : "없음"}`);
-      if (after.households !== before.households) changes.push("가계부 새로");
-      if (after.settled !== before.settled) changes.push("정산 표시");
-      const got = `${changes.join(" ＋ ") || "-"} ‖ ${bare(reply.text.split("\n")[0])} ‖ ${reply.nlu}${reply.status === 200 ? "" : ` ${reply.status}`}`;
-      check(() => assert(got === step.slice(cut + 3), `${got} (바람 ${step.slice(cut + 3)})`), `${way} ${scene.name}: ‘${send}’`);
-      if (room) check(() => assert(reply.buttons.every((button) => !button.say || (button.say === button.label && button.label.length <= 14)), JSON.stringify(reply.buttons)), `${way} ${scene.name}: ‘${send}’ 답의 단추 이름 = 보낼 말(14자 안)`);
-    }
-  } finally { Date.now = realNow; resetIsolate(); }
-})));
+await runScenes({ check, assert }, scenes);
 
 // 대상을 적은 물음.
 for (const solo of [false, true]) await withClock(DAY, () => fixture((fx) => quiet(async () => {

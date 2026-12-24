@@ -525,7 +525,9 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
     ? await rememberKakaoCategoryWordV229162(env, { householdId: session.householdId, row: changed, category: patch.category, config, held: guardedLease }) : "";
   // V22.9.185 N23: 다른 날로 옮기면 두 날의 번호가 모두 바뀐다(지운 것처럼 복구 목록에 남지 않아 다음 번호 말에서 되물을 수 없다) — 옮긴 답이 알린다.
   const movedLine = patch.transaction_date && patch.transaction_date !== row.transaction_date ? `\n번호가 바뀌었어요. 다음 번호는 ‘${kakaoEditDayPrefixV4(row.transaction_date) || "오늘"}기록’에서 확인해 주세요.` : "";
-  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${rememberLine ? `\n${rememberLine}` : ""}${movedLine}`, nextSession: null, nlu: "handled" };
+  // V22.9.186 K4: 금액은 ‘복구’ 로 되돌릴 수 없다 — 번호 없이 고친 답(방금 …)에는 바꾸기 전 금액을 남긴다(다른 기록을 고쳤을 때 알아채고 다시 적을 수 있게).
+  const beforeLine = field === "amount" && session.latestV229186 && Number(row.amount) !== Number(patch.amount) ? `\n바꾸기 전 금액: ${numberWithCommas(row.amount)}원` : "";
+  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${beforeLine}${rememberLine ? `\n${rememberLine}` : ""}${movedLine}`, nextSession: null, nlu: "handled" };
 }
 
 // V22.9.162 ③: 고친 분류 기억하기. 메모에서 정확히 한 낱말이 남을 때만(kakaoKeywordCandidateV229162) 그 가계부의 지출 키워드에 더한다(rememberCategoryKeywordV229162 —
@@ -1245,7 +1247,7 @@ function kakaoOtherDayNumberReplyV229185(env, window, householdId, line, { erase
 
 // 3장 1단계: "수정 NN번 [나머지]" — 나머지가 없으면 메뉴, 있으면 모듈 파서로.
 // 즉시 반영(apply)되면 세션은 저장되지 않는다.
-async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, directed = false, bareNumber = false, config: presetConfig = null }) {
+async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, directed = false, bareNumber = false, latest = false, config: presetConfig = null }) {
   const { kakaoUserKey, payload, household, user, origin } = ctx;
   // V22.9.81 U-13: 번호를 모르는 기록(‘방금’ 기록이 그날 목록 밖)은 번호로 이어지는 수정 세션을 열지 않는다. 세션 답장·안내가 모두
   // ‘수정 NN번 …’ 꼴이라, 번호를 지어내면 그 번호의 다른 기록을 고치게 된다.
@@ -1274,6 +1276,7 @@ async function startKakaoEditFlowV4(env, ctx, { row, seq, rest, dailyLimit = 0, 
     guardCount: Number(prior?.guardCount) || 0,
     lastBotMsg: String(prior?.lastBotMsg || ""),
     updatedAt: Date.now(),
+    ...(latest ? { latestV229186: true } : {}),
   };
   // V22.9.126 FC-19(3차 검토): 끝내는 답이 닫을 것은 앞서 저장된 세션(prior, 다른 기록의 것일 수 있다)뿐이다. 없으면 정리 쓰기도 없다.
   if (!rest) {
@@ -1714,9 +1717,9 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.93 Q-62: 말한 내용이 그 번호의 기록이 아니면 고치지 않는다(‘3번 버스 1400원으로’ 가 3번 김밥 기록의 금액을 덮어썼다. 금액은 ‘복구’ 로 되돌릴 수 없다).
     if (editTarget.namedWord && !kakaoEditNamesRowV4(row, editTarget.namedWord)) {
       const shown = twoDigitSeq(seq);
-      return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${shown}번 ${editTarget.rest}`].join("\n"));
+      return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${shown}번 ${editTarget.rest}`, ...(editTarget.latest ? ["다른 기록이면 ‘오늘기록’ 으로 번호를 봐 주세요."] : [])].join("\n"), editTarget.latest ? [["오늘기록", "오늘기록"]] : undefined); // V22.9.186 K4: ‘방금 점심 8000 수정’
     }
-    return startKakaoEditFlowV4(env, ctx, { row, seq, rest: editTarget.rest, dailyLimit, directed: editTarget.directed, bareNumber });
+    return startKakaoEditFlowV4(env, ctx, { row, seq, rest: editTarget.rest, dailyLimit, directed: editTarget.directed, bareNumber, latest: !!editTarget.latest });
   }
 
   // 번호 없는 "지출자 변경"/"지출자 엄마" — 방금 저장한 기록에 대해 같은 V4 경로로 처리

@@ -2,13 +2,13 @@
 // 다루는 꼴: 용돈·세뱃돈·걷은 돈·탄 돈·당첨금·판 돈·돌아온 돈의 방향(N16), 번호를 금액으로 읽던 글(N11·N15), 곱하기·이음표·외화 기호(N12·N13·N18), 쉼표로 이은 ‘만’(N26),
 // 고치려는 말(N20), 담주·차주·요번·N일자·요일 괄호·새해 날짜·몇째 주(N8·N19·N21), 흔한 가게·지출 이름의 분류(N17), 이음말·끝말을 붙인 금액(N39·N40), 총액과 내역(N42).
 // 표의 줄: ‘글 ⇒ [날짜(12-24 가 아닐 때)] 구분 금액 분류 ‘내용’ 결제수단’ 또는 ‘글 ⇒ 물음: 답의 첫 줄’. 글 속의 \n 은 줄바꿈이다. 오프라인(픽스처 + app.fetch).
-import { fixture, withClock } from "./lib-audit-v22934.mjs";
-import { followTestClock, resetIsolate, say, SEED, suite, WAYS } from "./lib-save-guard-v229181.mjs";
+import { withClock } from "./lib-audit-v22934.mjs";
+import { followTestClock, suite } from "./lib-save-guard-v229181.mjs";
+import { runSentences, sentenceCases, TABLE_DAY as DAY } from "./lib-talk-table-v229186.mjs";
 import { parseMultipleTransactions } from "../src/index.js";
 followTestClock();
 
 const { check, assert, finish } = suite("V22.9.185 문장 표(두 채널) 검사 통과");
-const DAY = "2026-12-24";
 const TABLE = String.raw`
 # 용돈·세뱃돈: 준 돈
 용돈 5만원 줌 ⇒ 지출 50000 기타지출 ‘용돈 줌’
@@ -1909,7 +1909,7 @@ KRW 5000 커피 4500 ⇒ 물음: ‘5000원’ 부분이 따로 쓴 돈 5,000원
 점심 12000 민수 아직 안 줌 ⇒ 지출 12000 외식 ‘점심 민수 아직 안 줌’
 회식 128000 나중에 받을 거임 ⇒ 지출 128000 외식 ‘회식 나중에 받을 거임’
 고깃집 186000 내카드로 긁음ㅠ 나중에 받아야됨 ⇒ 지출 186000 외식 ‘고깃집 내 긁음ㅠ 나중에 받아야됨’ 카드
-점심 36000 민수 돈 안 냄 ⇒ 지출 36000 외식 ‘점심 민수 돈 안’
+점심 36000 민수 돈 안 냄 ⇒ 지출 36000 외식 ‘점심 민수 돈 안 냄’
 월세 500000 아직 못 냄 ⇒ 물음: ‘못 냄’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.
 신발 90000 결제 안 함 ⇒ 물음: ‘결제 안 함’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.
 치킨 20000 먹고 싶다 ⇒ 물음: 앞으로의 계획·목표로 보여서 기록하지 않았어요.
@@ -1921,7 +1921,7 @@ KRW 5000 커피 4500 ⇒ 물음: ‘5000원’ 부분이 따로 쓴 돈 5,000원
 커피 얻어먹음 4500 ⇒ 물음: 쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.
 선배한테 커피 얻어마심 4500 ⇒ 물음: 쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.
 점심 얻어먹었어 9000 ⇒ 물음: 쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.
-내일 관리비 150000 아직 안 냄 ⇒ 2026-12-25 지출 150000 관리비 ‘관리비 아직 안’
+내일 관리비 150000 아직 안 냄 ⇒ 2026-12-25 지출 150000 관리비 ‘관리비 아직 안 냄’
 민지한테 5만원 갚아야해 ⇒ 지출 50000 기타지출 ‘민지 갚아야해’
 민지가 안 갚음 50000 ⇒ 지출 50000 기타지출 ‘민지가 안 갚음’
 택시 15000 안 탐 ⇒ 물음: 쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.
@@ -1991,8 +1991,8 @@ KRW 5000 커피 4500 ⇒ 물음: ‘5000원’ 부분이 따로 쓴 돈 5,000원
 반품 안 해서 그냥 쓰는 가방 39000 ⇒ 지출 39000 의류/잡화 ‘반품 안 해서 그냥 쓰는 가방’
 상여금 턱 80000 ⇒ 지출 80000 기타지출 ‘상여금 턱’
 성과급 턱 200000 ⇒ 지출 200000 기타지출 ‘성과급 턱’
-지출 월세 못 냄 500000 ⇒ 지출 500000 주거/월세 ‘월세 못’
-수입 월급 못 받음 2000000 ⇒ 수입 2000000 급여 ‘월급 못’
+지출 월세 못 냄 500000 ⇒ 지출 500000 주거/월세 ‘월세 못 냄’
+수입 월급 못 받음 2000000 ⇒ 수입 2000000 급여 ‘월급 못 받음’
 커피 4500, 월급 못 받음 2000000 ⇒ 물음: 쓰거나 받은 돈이 아닌 말로 보여서 저장하지 않았어요.
 # 고치지 않고 남긴 말의 지금 답(바뀌면 추적표의 남음 줄도 함께 고친다)
 보증금 못 돌려받아서 소송비 500000 ⇒ 수입 500000 환급 ‘보증금 못 돌려받아서 소송비’
@@ -2033,8 +2033,7 @@ KRW 5000 커피 4500 ⇒ 물음: ‘5000원’ 부분이 따로 쓴 돈 5,000원
 커피 4500 페이코포인트 ⇒ 지출 4500 카페/간식 ‘커피 포인트’ 페이코
 커피 4500 서울페이 ⇒ 지출 4500 카페/간식 ‘커피 서울페이’
 `;
-const CASES = TABLE.split("\n").filter((line) => line && !line.startsWith("#")).map((line) => { const at = line.indexOf(" ⇒ "); return [line.slice(0, at), line.slice(at + 3)]; });
-const view = (row) => `${row.transaction_date === DAY ? "" : `${row.transaction_date} `}${row.type === "income" ? "수입" : "지출"} ${Number(row.amount)} ${row.category} ‘${row.memo || ""}’${row.payment_method ? ` ${row.payment_method}` : ""}`;
+const CASES = sentenceCases(TABLE);
 check(() => assert(CASES.length >= 1100 && new Set(CASES.map(([text]) => text)).size === CASES.length, `문장 표 ${CASES.length}줄(겹친 글 없음)`), "문장 표의 크기");
 
 // 눈에 보이지 않는 글자가 낀 글(폭 없는 빈칸·분해된 한글)은 표에 적을 수 없어 표의 글에 끼운다. 답은 표의 답과 같다.
@@ -2043,33 +2042,7 @@ const HIDDEN = [["적금 만기 500만원", 4], ["인증번호는 482913 입니�
   return [...["\u200B", "\u2060", "\uFEFF"].map((mark) => [text.slice(0, at) + mark + text.slice(at), want, ` (U+${mark.charCodeAt(0).toString(16).toUpperCase()})`]), [text.normalize("NFD"), want, " (분해된 한글)"]];
 });
 check(() => assert(HIDDEN.length === 20 && HIDDEN.every(([, want]) => want), "보이지 않는 글자의 바탕 글이 표에 있다"), "보이지 않는 글자 표");
-for (const [way, room] of WAYS) {
-  await withClock(DAY, () => fixture(async (fx) => {
-    resetIsolate();
-    Object.assign(fx.env, { KAKAO_SKILL_SECRET: "validate-v229181-save-guard-secret", SKILL_RATE_LIMIT: "1000000", TRAFFIC_GUARD_LIMIT: "1000000" });
-    const quiet = { warn: console.warn, error: console.error, log: console.log };
-    console.warn = console.error = console.log = () => {};
-    try {
-      // 첫 기록과 ‘바로 열기’ 카드(하루 한 번)를 먼저 쓴 뒤의 상태에서 글마다 다시 시작한다.
-      await say(fx, SEED, { room }); await say(fx, "도움말", { room });
-      const settings = fx.db.accountbook_settings.map((row) => ({ ...row })), rows = fx.db.transactions.map((row) => ({ ...row })), ids = new Set(rows.map((row) => row.id)), kept = JSON.stringify(rows);
-      for (const [text, want, note = ""] of [...CASES, ...HIDDEN]) {
-        resetIsolate();
-        fx.db.accountbook_settings = settings.map((row) => ({ ...row })); fx.db.transactions = rows.map((row) => ({ ...row }));
-        const reply = await say(fx, text.replace(/\\n/g, "\n"), { room });
-        const saved = fx.db.transactions.filter((row) => !ids.has(row.id));
-        if (!want.startsWith("물음: ✅")) check(() => assert(JSON.stringify(fx.db.transactions.filter((row) => ids.has(row.id))) === kept, "앞에 있던 기록이 바뀌었다"), `${way} ‘${text}’${note} 은 앞의 기록을 건드리지 않는다`);
-        const got = saved.length ? saved.map(view).join(" ＋ ") : `물음: ${reply.text.split("\n")[0].replaceAll("@말해가계부 ", "").replace(/ 이대로면 날짜가 틀리게 저장돼요\.$/, "")}`;
-        check(() => assert(got === want, `${got} (바람 ${want})`), `${way} ‘${text}’${note}`);
-        // 저장하지 않은 답에는 번호로 보이는 숫자를 되풀이하지 않는다(방의 다른 사람에게 다시 보이지 않게).
-        if (/^물음: .+(?:번호|비번|운송장)[을를] 금액으로 읽어서/.test(got)) check(() => {
-          const numbers = text.match(/\d{2,}/g) || [], shown = new Set(reply.text.match(/\d+/g) || []);
-          assert(numbers.length > 0 && !numbers.some((digits) => shown.has(digits) || (digits.length > 3 && reply.text.includes(digits))), reply.text.slice(0, 160));
-        }, `${way} ‘${text}’ 답에 번호가 없다`);
-      }
-    } finally { Object.assign(console, quiet); resetIsolate(); }
-  }));
-}
+await runSentences({ check, assert }, [...CASES, ...HIDDEN]);
 // 줄마다 적은 목록에서 날짜 없는 줄은 머리 날짜를 따른다(예전 그대로 — 한 줄 글만 바로 앞 조각의 날을 잇는다). 카톡은 날짜가 둘인 목록을 되묻는다.
 await withClock(DAY, () => {
   for (const [text, want] of [["어제 커피 4500\n오늘 빵 3000\n우유 2800", "12-23 12-24 12-23"], ["12/20 커피 4500\n12/21 빵 3000\n우유 2800", "12-20 12-21 12-20"], ["어제 커피 4500 오늘 빵 3000 우유 2800", "12-23 12-24 12-24"]])
