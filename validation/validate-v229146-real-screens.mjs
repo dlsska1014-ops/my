@@ -308,9 +308,10 @@ await fixture(async (fx) => {
   // V22.9.150: ‘그 날짜인 쪽’ 을 두 날짜로 나눠 본다 — V22.9.146 의 글 날짜에는 /kakao-sentences 가 남고(/privacy 는 V22.9.173 의 글 날짜로 옮겨 갔다), 사진을 다시 찍은 날에는 사진을 싣고 그 뒤 글이 바뀌지 않은 세 쪽만 있다.
   const sameDay = (date) => entries.filter((entry) => entry.lastmod === date && entry.path !== "/updates").map((entry) => entry.path).sort().join(" ");
   for (const date of new Set(Object.values(LATER_V229173))) eq(sameDay(date), Object.keys(LATER_V229173).filter((path) => LATER_V229173[path] === date).sort().join(" "), `7 V22.9.173 의 글 날짜(${date})인 쪽은 그 판에서 글을 고친 쪽뿐이다`);
-  eq(sameDay(REAL_SCREENS_COPY_DATE_V229146), "/kakao-sentences", "7 V22.9.146 의 글 날짜인 쪽은 V22.9.145 의 /kakao-sentences 뿐이다(‘가상’ 낱말만 바뀐 글은 그대로, /updates 는 위에서 따로)");
+  // V22.9.185: 말한 대로 문장 사전(/kakao-sentences)에 결제수단 문장을 더해 수정일이 그 판의 날(V22.9.184 와 같은 날)로 옮겨 갔다 — V22.9.146 의 글 날짜에는 이제 한 쪽도 남지 않는다.
+  eq(sameDay(REAL_SCREENS_COPY_DATE_V229146), "", "7 V22.9.146 의 글 날짜인 쪽은 더 없다(‘가상’ 낱말만 바뀐 글은 그대로, /updates 는 위에서 따로)");
   eq(sameDay(REAL_SCREENS_SHOT_DATE_V229150), SHOT_PAGES.slice().sort().join(" "), "7 사진을 다시 찍은 날인 쪽은 사진을 싣고 그 뒤 글이 바뀌지 않은 두 쪽뿐이다(다른 글의 수정일은 올리지 않는다, /updates 는 위에서 따로)");
-  eq(sameDay(PAYDAY_GUIDE_DATE_V229184), "/ /articles /budget-ratio-guide /payday-budget-cycle", "7 V22.9.184 의 글 날짜인 쪽은 고친 글 둘과 그 글을 싣는 첫 화면·글 목록뿐이다");
+  eq(sameDay(PAYDAY_GUIDE_DATE_V229184), "/ /articles /budget-ratio-guide /kakao-sentences /payday-budget-cycle", "7 V22.9.184·185 의 글 날짜(같은 날)인 쪽은 고친 글 둘과 그 글을 싣는 첫 화면·글 목록, 문장 사전뿐이다");
   for (const [path, date] of [["/emergency-fund-basics", "2026-10-12"], ["/shared-living-cost-rules", "2026-11-22"]]) eq((entries.find((entry) => entry.path === path) || {}).lastmod, date, `7 ${path}: 낱말만 바뀐 글은 수정일 그대로`);
 });
 

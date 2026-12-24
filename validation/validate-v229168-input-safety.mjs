@@ -841,7 +841,7 @@ await run("웹 저장", () => withClock(TODAY, () => fixture(async (fx) => {
     const kept = await webSave(fx, { raw_text: text, amount: want.split("|").at(-1), memo: text.replace(/\s*\d+$/, ""), type: want.startsWith("수입") ? "income" : "expense" });
     check(() => eq([kept.err, kept.saved.map((row) => row.split("|")[0])], ["", [want.split("|")[0]]], `T1 웹 저장 그대로 ‘${text}’`), "T1 웹 저장");
   }
-  check(() => ok(/진행 중인 내역/.test(formatMessage("refund_type_required")), "T1 웹 저장 막음의 안내 글(앞 판 그대로)"), "T1 웹 저장");
+  check(() => ok(/아직 진행 중인지/.test(formatMessage("refund_type_required")), "T1 웹 저장 막음의 안내 글(V22.9.185 의 새 글)"), "T1 웹 저장");
   // V22.9.168 검토 R1-3·R1-4: 서버 웹 저장도 같은 판정(구분을 손으로 고르지 않으면 막음 / 그대로인 글은 그 구분으로 저장).
   for (const [text, amount] of R1_TYPE_ASK) {
     const blocked = await webSave(fx, { raw_text: text, amount: String(amount), memo: "환불", type: "income" });

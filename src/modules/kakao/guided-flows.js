@@ -260,7 +260,9 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
             quickReplies: [["연결하기", "연결하기"], ["아니요", "아니요"]],
           }, {
             text: [
-              `연결 질문을 닫았어요. 이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요.` : "연결 전이라 저장되지 않아요."}`,
+              // V22.9.185: 질문을 닫게 한 말(기록일 수 있다)은 저장하지 않았다고 알린다 — 예전에는 ‘계속 … 저장돼요’ 만 나가 방금 보낸 것도 저장된 줄 알기 쉬웠다.
+              "연결 질문을 닫았어요. 방금 보낸 내용은 저장하지 않았어요.",
+              `이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요. 기록하려면 같은 내용을 다시 보내 주세요.` : "연결 전이라 저장되지 않아요."}`,
               `‘${targetName || "새"}’ 가계부로 ${currentName ? "바꾸려면" : "연결하려면"} ‘가계부전환’을 눌러 주세요.`,
             ].join("\n"),
             quickReplies: [["가계부전환", "가계부전환"], ["기록방법", "기록방법"]],
@@ -288,22 +290,31 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     }
     const all = await fetchUserHouseholds(env, user.id);
     const ids = safeArray(state.data?.household_ids).map(String);
-    const candidates = all.filter((h) => ids.includes(String(h.id)) && !["pending", "blocked"].includes(String(h.role || "member")));
+    // V22.9.185: 번호는 목록을 보여 줄 때의 차례(household_ids)로 푼다. 예전에는 지금 목록에서 다시 세어, 그 사이 웹에서 나갔거나 없어진 가계부가 앞에 있으면
+    // [2. 캠핑모임] 단추가 셋째 가계부를 골랐다(이후 기록이 다른 가계부에 쌓인다). 없어진 자리의 번호는 아무것도 고르지 않고 새 목록으로 다시 묻는다.
+    const activeById = new Map(all.filter((h) => !["pending", "blocked"].includes(String(h.role || "member"))).map((h) => [String(h.id), h]));
+    const slots = ids.map((id) => activeById.get(id) || null);
+    const candidates = slots.filter(Boolean);
+    // 목록을 다시 보일 때는 번호가 새로 매겨진다 — 자리가 빠졌으면 그 차례를 함께 적는다(그대로면 쓰지 않는다).
+    const relistV229185 = async (patch = null) => {
+      if (!patch && candidates.length === ids.length) return;
+      await saveKakaoFlowState(env, user.id, payload, { ...state, data: { ...safeObject(state.data), household_ids: candidates.map((h) => h.id), ...safeObject(patch) } });
+    };
     if (!candidates.length) {
       await clearKakaoFlowState(env, user.id, payload);
       return { text: "선택하려던 가계부가 삭제되었거나 권한이 변경됐어요. ‘시작’을 입력해 현재 목록을 다시 확인해 주세요.", quickReplies: [["시작", "시작"]] };
     }
-    const chosen = parseKakaoHouseholdChoice(utterance, candidates);
+    const chosen = parseKakaoHouseholdChoice(utterance, slots);
     // V22.9.76 감사 D-6: 같은 이름의 가계부가 여럿이면 묻지 않고 첫 번째를 고르던 것을, 역할·만든 날을 붙인 목록에서 번호로 고르게 한다.
     if (chosen?.ambiguous) {
+      await relistV229185();
       return {
         text: [`‘${chosen.name}’ 이름의 가계부가 ${chosen.count}개예요. 어느 가계부인지 번호로 골라 주세요.`, "", ...kakaoHouseholdListLines(candidates)].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
     }
     if (!chosen && isInviteCommand(utterance)) {
-      const nextState = { ...state, data: { ...safeObject(state.data), action: "invite" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: "invite" });
       return {
         text: ["초대코드를 확인할 가계부를 먼저 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -313,8 +324,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.63 감사(단톡방 1): 단톡방에서 시작한 연결 선택이 "가계부 바꾸기" 같은 말에 1:1 선택으로 바뀌어, 방에서 고른 가계부가
       // 개인 대화의 선택 가계부가 되고 "이후 기록은 이 가계부 기준"이라는 틀린 안내가 나갔다. 방에서는 연결(bind)만 있다(V22.9.37 H2).
       const roomChoice = !!(state.data?.group_key || getKakaoBotGroupKey(payload));
-      const nextState = { ...state, data: { ...safeObject(state.data), action: roomChoice ? "bind" : "select" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: roomChoice ? "bind" : "select" });
       return {
         text: [roomChoice ? "이 단톡방에 연결할 가계부를 선택해 주세요." : "사용할 가계부를 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -323,6 +333,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     if (!chosen) {
       // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
       // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
+      await relistV229185();
       if (recordLike) {
         const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);

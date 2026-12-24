@@ -1150,7 +1150,8 @@ await section("W1·W2·W4·W5·W6 웹 분류 요청·웹 저장", async () => {
       }
     }
     // 통합(Claude): refund_type_required 의 글을 reply-texts 에 넣었다 — 일반 안내(‘요청을 처리하지 못했습니다 …’)가 아니라 이 막음의 까닭과 할 일을 보인다.
-    ok(/진행 중인 내역/.test(formatMessage("refund_type_required")) && /직접 선택/.test(formatMessage("refund_type_required")) && !/요청을 처리하지 못했습니다/.test(formatMessage("refund_type_required")), "W2 웹 저장 막음의 안내 글(refund_type_required)");
+    // V22.9.185: ‘환불해줌’(내가 돌려준 돈)도 이 글을 보게 되어 세 갈래(돌려받은 돈·돌려준 돈·진행 중)를 모두 적는다
+    ok(/아직 진행 중인지/.test(formatMessage("refund_type_required")) && /직접 선택/.test(formatMessage("refund_type_required")) && !/요청을 처리하지 못했습니다/.test(formatMessage("refund_type_required")), "W2 웹 저장 막음의 안내 글(refund_type_required)");
     // 검토 R1-32: 취소 막음도 전용 글(refund_type_required 와 같은 결) — 3e3e2df0 은 자유 문장을 err 에 실어 화면이 일반 안내를 보였다
     eq(formatMessage("cancel_type_required"), "취소 내역은 수입인지 지출인지 헷갈려 저장하지 않았습니다. 수입 또는 지출을 직접 선택한 뒤 저장해 주세요.", "W1 웹 저장 막음의 안내 글(cancel_type_required)");
     resetIsolate();

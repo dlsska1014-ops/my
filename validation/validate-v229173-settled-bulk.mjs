@@ -191,7 +191,7 @@ const txIds = (html) => [...String(html).matchAll(/<article class="v8-tx[^"]*" i
 await scene("K-1 정산 완료", async (fx) => {
   const first = await say(fx, "정산");
   has(first.text, ["390,000", "79,000"], "K-1 정산 답의 합계와 주고받을 돈");
-  eq(first.names, ["이번 달 정산 완료"], "K-1 정산 답의 단추");
+  eq(first.names, ["12월 정산 완료"], "K-1 정산 답의 단추(V22.9.185: 이번 달도 달 이름으로 보낸다 — 달이 바뀐 뒤 누른 앞 답의 단추가 새 달을 완료로 묻지 않게)");
   const ask = await say(fx, first.buttons[0].messageText);
   has(ask.text, ["🧾 이번 달 지출을 정산 완료로 표시할까요?", "가계부: 우리집 생활비", "미정산 8건 · 390,000원", "정산: 도윤 → 지수 79,000원", "기록과 낸 사람은 그대로예요."], "K-1 되묻는 글");
   eq(ask.names, ["12월 8건 표시하기", "취소"], "K-1 되묻는 단추(이름이 무엇을 승인하는지 말한다)");
@@ -214,7 +214,7 @@ await scene("K-1 정산 완료", async (fx) => {
   const next = await say(fx, "정산");
   has(next.text, ["아직 정산하지 않은 지출 30,000원을", "한 사람 몫: 15,000원", "정산 완료한 8건 · 390,000원은 빼고 계산했어요.", "• 지수 → 도윤: 15,000원"], "K-1 새로 적은 지출만 계산한다");
   hasNot(next.text, ["79,000", "420,000"], "K-1 정산한 돈을 또 보내라고 하지 않는다");
-  eq(next.names, ["이번 달 정산 완료", "이번 달 미정산 내역"], "K-1 표시가 있는 달의 단추");
+  eq(next.names, ["12월 정산 완료", "12월 미정산 내역"], "K-1 표시가 있는 달의 단추");
   const list = await say(fx, "이번 달 미정산 내역");
   has(list.text, ["아직 정산하지 않은 지출", "1건 · 30,000원", "• 2026-12-15 지출 30,000원 · 배달 (도윤)"], "K-1 미정산 내역");
   hasNot(list.text, "관리비", "K-1 정산한 기록은 미정산 내역에 없다");
@@ -254,7 +254,7 @@ await scene("K-1 혼자 쓰는 가계부·지출자 없는 기록", async (fx) =
   row(fx, "m08").user_id = BIN;
   const alone = await say(fx, "이번 달 지출자를 모두 민서로 바꿔줘");
   has(alone.text, "한 명이라 바꿀 사람이 없어요.", "K-2 한 사람뿐이고 모두 그 사람의 기록인 가계부");
-  eq(alone.names, ["이번 달 정산 완료"], "K-2 그때의 단추");
+  eq(alone.names, ["12월 정산 완료"], "K-2 그때의 단추");
 });
 // 고를 수 있는 사람이 하나뿐이어도 지출자가 없거나 나간 사람의 기록은 그 사람에게 줄 수 있다. 예문을 그대로 보내면 된다.
 for (const [label, stray, count] of [["지출자 없는 기록", "미지정", "1건 · 15,400원"], ["나간 사람의 기록", "WIFI♥(나간 구성원)", "3건 · 116,000원"]]) await scene(`K-2 혼자 남은 가계부 — ${label}`, async (fx) => {
@@ -308,8 +308,8 @@ await scene("K-1 나간 사람의 정산한 기록을 고침", async (fx) => {
 // ── K-2 ─────────────────────────────────────────────────────────────
 await scene("K-2 지출자 바꾸기", async (fx) => {
   const ask = await say(fx, "이번 달 지수의 지출을 모두 도윤의 지출로 변경해 줘");
-  has(ask.text, ["🔁 이번 달 지출자를 바꿀까요?", "지수 → 도윤 · 5건 · 274,000원", "지금 정산: 도윤 → 지수 79,000원", "바꾼 뒤: 지수 → 도윤 195,000원", "이미 돈을 주고받은 지출이면 바꾸지 말고 ‘이번 달 정산 완료’를 보내 주세요."], "K-2 되묻는 글");
-  eq(ask.names, ["12월 지수→도윤 바꾸기", "이번 달 정산 완료", "취소"], "K-2 되묻는 단추(누구의 것을 누구로 바꾸는지 말한다)");
+  has(ask.text, ["🔁 이번 달 지출자를 바꿀까요?", "지수 → 도윤 · 5건 · 274,000원", "지금 정산: 도윤 → 지수 79,000원", "바꾼 뒤: 지수 → 도윤 195,000원", "이미 돈을 주고받은 지출이면 바꾸지 말고 ‘12월 정산 완료’를 보내 주세요."], "K-2 되묻는 글");
+  eq(ask.names, ["12월 지수→도윤 바꾸기", "12월 정산 완료", "취소"], "K-2 되묻는 단추(누구의 것을 누구로 바꾸는지 말한다)");
   ok(ask.result === "clarify" && spenders(fx).includes("m01:지"), "K-2 묻는 동안은 바꾸지 않는다");
   let calls = 0;
   const restore = intercept((request) => { if (bulkRpc(request)) calls += 1; return null; });
@@ -373,7 +373,7 @@ await scene("K-3 그사이 바뀜·두 번 누름·구성원", async (fx) => {
   await say(fx, "취소");
   memberTalks(fx);
   const asMember = await say(fx, "정산", { user: MEMBER_KEY });
-  ok(asMember.text.includes("도윤") && !asMember.names.includes("이번 달 정산 완료"), `K-3 구성원의 정산 답에는 완료 단추가 없다(${asMember.names})`);
+  ok(asMember.text.includes("도윤") && !asMember.names.some((name) => /정산 완료$/.test(name)), `K-3 구성원의 정산 답에는 완료 단추가 없다(${asMember.names})`);
   for (const line of ["이번 달 정산 완료", "이번 달 지수 지출 모두 도윤 지출로 바꿔줘", "정산 완료 되돌리기"]) has((await say(fx, line, { user: MEMBER_KEY })).text, "가계부 소유자·관리자만 할 수 있어요.", `K-3 구성원의 ‘${line}’`);
   has((await say(fx, "미정산 내역", { user: MEMBER_KEY })).text, "아직 정산하지 않은 지출", "K-3 보기는 구성원도 된다");
   memberTalks(fx, "admin");
@@ -403,7 +403,7 @@ await scene("K-3 실패를 실패로 말한다", async (fx) => {
   for (const [label, how] of [["거절", { status: 400 }], ["끊김", { after: true }]]) {
     const ask = await say(fx, "정산 완료");
     const stuck = await broken(settingsWrite("kakao_flow_"), () => say(fx, ask.names[0]), how);
-    has(stuck.text, ["저장하지 못해 아무것도 바꾸지 않았어요.", "‘이번 달 정산 완료’를 다시 보내 주세요."], `K-3 확인을 닫지 못함(${label})`);
+    has(stuck.text, ["저장하지 못해 아무것도 바꾸지 않았어요.", "‘12월 정산 완료’를 다시 보내 주세요."], `K-3 확인을 닫지 못함(${label})`);
     eq([marked(fx), !!settingValue(fx, undoKey())], [[], false], `K-3 확인을 닫지 못했으면 표시하지 않는다(${label})`);
   }
   // 누른 일이 기록을 읽는 사이 다른 기기에서 ‘취소’ 했다.
@@ -431,9 +431,9 @@ await scene("K-5 단톡방", async (fx) => {
   const first = await say(fx, "@말해가계부 정산", { room: ROOM });
   has(first.text, "79,000", "K-5 방의 정산 답");
   // V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’(카카오 기본 단추)가 끝에 하나 더 붙는다.
-  eq(first.names, ["이번 달 정산 완료", "다른 방에서도 쓰기"], "K-5 방의 정산 답 단추");
+  eq(first.names, ["12월 정산 완료", "다른 방에서도 쓰기"], "K-5 방의 정산 답 단추");
   const pressed = async (name, options) => say(fx, `@말해가계부 ${name}`, { room: ROOM, ...options });
-  const replies = [first, await pressed("이번 달 정산 완료")];
+  const replies = [first, await pressed("12월 정산 완료")];
   has(replies[1].text, "미정산 8건 · 390,000원", "K-5 방에서 되묻는 글");
   hasNot(replies[1].text, "가계부: ", "K-5 방에는 가계부가 하나라 어느 가계부인지 적지 않는다");
   memberTalks(fx, "admin");
@@ -452,7 +452,7 @@ await scene("K-5 단톡방", async (fx) => {
   }
   const long = await pressed("정산");
   ok(long.bubbles.length === 2 && long.bubbles[0].length > 400 && long.bubbles[1].startsWith("돈을 다 주고받았나요?"), `K-5 긴 정산 답 뒤의 카드(${long.bubbles.map((bubble) => bubble.length)}: ${long.bubbles[1]})`);
-  eq(long.names, ["이번 달 정산 완료", "다른 방에서도 쓰기"], "K-5 뒤 카드의 단추(V22.9.176: 그 단추가 붙어도 카드 제목은 그대로)");
+  eq(long.names, ["12월 정산 완료", "다른 방에서도 쓰기"], "K-5 뒤 카드의 단추(V22.9.176: 그 단추가 붙어도 카드 제목은 그대로)");
 });
 
 // ── K-6 ─────────────────────────────────────────────────────────────

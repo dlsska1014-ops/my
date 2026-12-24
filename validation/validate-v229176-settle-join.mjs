@@ -47,8 +47,9 @@ const NOTICE = "환급(돌려받은 돈)은 이 정산에서 빼지 않아요. �
 const JOIN = { label: "나도 정산", action: "message", messageText: "나도 정산" };
 const INVITE = { label: "다른 방에서도 쓰기", action: "invite" };
 const INVITE_TITLE = "다른 모임 방에서도 쓸 수 있어요";
-const SETTLE_DONE = { label: "이번 달 정산 완료", action: "message", messageText: "이번 달 정산 완료" };
-const UNSETTLED = { label: "이번 달 미정산 내역", action: "message", messageText: "이번 달 미정산 내역" };
+// V22.9.185: 단추는 이번 달도 달 이름으로 보낸다(달이 바뀐 뒤 누른 앞 답의 단추가 새 달을 완료로 묻지 않게). 아래 글의 [이번 달 …] 은 그 단추를 가리킨다.
+const SETTLE_DONE = { label: "12월 정산 완료", action: "message", messageText: "12월 정산 완료" };
+const UNSETTLED = { label: "12월 미정산 내역", action: "message", messageText: "12월 미정산 내역" };
 // 재검토 P2-③·④: 들어왔을 때의 일만 말하고(‘눌러 … 들어오면’ — 눌러도 들어오지 못하는 사람이 있다), 달이 바뀐 뒤에 보낼 말에는 연도를 적는다(‘12월 정산’ 은 한 해 뒤 12월에 그해를 계산한다).
 const SOLO_JOIN_LINE = "함께 쓴 분이 아래 ‘나도 정산’을 눌러 이 방 가계부에 들어오면, 이번 달 정산을 바로 나눠서 알려 드려요.";
 const soloMonthLine = (month) => `달이 바뀐 뒤에는 ‘${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월 정산’이라고 보내야 이 달을 계산해요.`;

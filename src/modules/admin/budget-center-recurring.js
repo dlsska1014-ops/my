@@ -347,7 +347,7 @@ async function handleRecurringSave(request, env) {
     const otherPickableV229169 = safeArray(applied.otherMemberIds).some((id) => spenderEligibleAsJob(members, id));
     // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남는다 — 하나를 지워 달라는 안내다.
     const monthEndAppliedV229169 = monthEndV229169 === "applied" || monthEndV229169 === "deduplicated";
-    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : "recurring_saved";
+    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : inserted && applied.recordedThisMonthV229185 ? "recurring_saved_month_recorded" : "recurring_saved";
     const savedTo = addQueryToUrl(returnTo, toRecurringScreen ? { msg: savedCode, added: addedId } : { msg: savedCode });
     return redirectResponse(toRecurringScreen ? `${savedTo.replace(/#.*$/, "")}#rp-${encodeURIComponent(addedId)}` : savedTo);
   } catch (err) {

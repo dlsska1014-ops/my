@@ -48,7 +48,7 @@ const SETTLE_CARD_TEXT = "함께 쓴 돈은 같은 가계부에 기록하면 정
 const TOGETHER_CARD_TEXT = "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
 // 1:1 의 [단톡방에 초대하기] 카드: 제목 없이 글과 그 단추 하나(두 곳 같은 꼴 — 글과 표식만 다르다).
 const inviteCard = (mark, description) => ({ textCard: { description, buttons: [link(mark)], buttonLayout: "vertical" } });
-const SETTLE_DONE = msg("이번 달 정산 완료");
+const SETTLE_DONE = msg("12월 정산 완료"); // V22.9.185: 단추는 이번 달도 달 이름으로
 const OFF = { KAKAO_INVITE_BUTTON_DISABLED: "1" };
 const KEEP_GLOBALS = new Set(["__AB_QA_FIXED_NOW_MS", "__AB_CATEGORY_TABLE_ABSENT_UNTIL"]);
 function resetIsolateState() {

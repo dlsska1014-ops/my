@@ -13,7 +13,9 @@ import {
 import {
   canWriteMyHousehold, householdChoiceLabelV229118, memberRecordChangeError,
 } from "../my/access-control.js";
-import { budgetCenterSummary, budgetStatusLabel, budgetSummary } from "../domain/budgets.js";
+import {
+  budgetCategoryScope, budgetCenterSummary, budgetStatusLabel, budgetSummary,
+} from "../domain/budgets.js";
 import {
   isOutgoingRecurringRule, knownSpenderMembers, monthSpendingOutlook, pendingRecurringRules,
 } from "../domain/spending-outlook.js";
@@ -21,7 +23,6 @@ import {
   ACCOUNTBOOK_GOALS_JS_ASSET_PATH, LEDGER_KIT_CSS_ASSET_PATH, REPORT_CSS_ASSET_PATH,
 } from "../assets/asset-registry.js";
 import { monthObservation } from "../domain/analytics.js";
-import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate, validMonth } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -54,7 +55,7 @@ function buildBudgetAlertPolishModel({ month, selectedHousehold = null, rows = [
   const rate = totalBudget ? Math.round((spent / totalBudget) * 100) : 0;
   const projectedRate = totalBudget && forecastExpense != null ? Math.round(forecastExpense / totalBudget * 100) : null;
   const pendingState = !recurringAvailable ? "unavailable" : !sameMonth ? "deferred" : "complete";
-  const inBudget = (category) => budget.basis !== "category" || budget.categoryAlerts.some(b => safeArray(b.categories).includes(normalizeText(category || "기타")));
+  const inBudget = budgetCategoryScope(budgets).includes; // V22.9.185 L10: 예산 화면과 같은 판정 하나를 쓴다
   const activeRecurring = recurringAvailable ? recurring.filter((r) => isOutgoingRecurringRule(r) && inBudget(r.category)) : null;
   // V22.9.79 V78 S-2: 반영 대기는 홈 ‘앞으로 나갈 돈’과 같은 판정(pendingRecurringRules: 그 달 표식 또는 그 달 기록이 있으면 반영됨)이다.
   // 예전에는 표식(last_applied_month)만 봐서, 표식 저장이 늦은 달에는 이미 기록된 고정지출을 한 건 더 셌다.

@@ -163,10 +163,11 @@ async function fetchObservationMonthRows(env, householdId, month) {
 
 // V22.9.79 V78 S-2: 그 달 고정지출 반영 표식(raw_text recurring:<규칙 id>:<달>)이 달린 기록만 좁게 읽는다. 홈·예산 알림과 같은
 // ‘반영됨’ 판정(그 달 표식 또는 그 달 기록)을 그 달 기록 전체 없이 하려는 화면(/reserve-plans)이 쓴다. 실패하면 던진다.
+// V22.9.185 L7: 그달에 실제로 기록된 금액·날짜·구분·분류·결제수단도 함께 읽는다(같은 줄 — 조회 수는 그대로).
 async function fetchRecurringMarkerRows(env, householdId = "", month = "") {
   if (!householdId || !validMonth(month)) return [];
   const params = new URLSearchParams();
-  params.set("select", "raw_text");
+  params.set("select", "raw_text,amount,transaction_date,type,category,payment_method");
   params.set("household_id", `eq.${householdId}`);
   params.set("transaction_date", `gte.${month}-01`);
   params.append("transaction_date", `lt.${nextMonthStart(month)}`);
@@ -259,8 +260,19 @@ function budgetCategoryNames(category = "", explicit = null) {
   return [...new Set([key, ...(legacy ? LEGACY_CATEGORY_SPLITS[legacy].map(normalizeText) : [])])];
 }
 
+// V22.9.185 L10: 예산 이름과 기록의 분류 이름은 빈칸·대소문자만 다르면 같은 분류로 견준다 — ‘생활 용품’ 으로 적힌 지출이 ‘생활용품’ 예산에 잡히지 않고 ‘예산 밖’ 이 됐다(사용자 분류 이름이 겹치는지 볼 때의
+// 열쇠 settings/categories-keywords.js userCategoryNameKeyV229171 과 같은 규칙). 똑같은 이름의 예산 줄이 따로 있으면 예전처럼 그 줄에서만 센다.
+const budgetNameKeyV229185 = (name = "") => normalizeText(name).replace(/\s+/g, "").toLowerCase();
+// 이름으로 예산 줄(budgetSummary 의 categoryAlerts) 찾기: 똑같은 이름 → 다듬은 이름 → 빈칸·대소문자만 다른 이름 → 그 이름을 함께 세는 줄.
+function findBudgetRowV229185(alerts = [], name = "") {
+  const list = safeArray(alerts), key = normalizeText(name), loose = budgetNameKeyV229185(name);
+  return list.find((b) => b.category === name) || list.find((b) => normalizeText(b.category) === key)
+    || list.find((b) => budgetNameKeyV229185(b.category) === loose) || list.find((b) => safeArray(b.categories).includes(key)) || null;
+}
+
 function budgetCategoryMatches(category = "", transactionCategory = "") {
-  return budgetCategoryNames(category).includes(normalizeText(transactionCategory || "기타"));
+  const key = budgetNameKeyV229185(transactionCategory || "기타");
+  return budgetCategoryNames(category).some((name) => budgetNameKeyV229185(name) === key);
 }
 
 // V22.9.79 V76 W-7: 예산과 견주는 지출의 범위(어느 분류가 예산 안인가)를 한 함수로 정한다. budgetSummary(예산 화면·홈·카카오)와
@@ -277,11 +289,12 @@ function budgetCategoryScope(budgets = []) {
   const explicitCategories = new Set(categoryBudgets.map((b) => normalizeText(b.category)));
   const groups = categoryBudgets.map((b) => ({ budget: b, categories: budgetCategoryNames(b.category, explicitCategories) }));
   const covered = new Set(groups.flatMap((group) => group.categories));
+  const coveredKeys = new Set([...covered].map(budgetNameKeyV229185));
   const basis = categoryBudgetTotal ? "category" : "total";
   return {
     basis, covered, groups, categoryBudgetTotal, explicitTotalBudget,
     totalBudget: categoryBudgetTotal || explicitTotalBudget,
-    includes: (category) => basis !== "category" || covered.has(normalizeText(category || "기타")),
+    includes: (category) => basis !== "category" || coveredKeys.has(budgetNameKeyV229185(category || "기타")),
   };
 }
 
@@ -294,6 +307,14 @@ function budgetSummary(rows = [], budgets = [], { refundDeductions = [] } = {}) 
   for (const r of expenseRows) {
     const c = normalizeText(r.category || "기타");
     byCategory[c] = (byCategory[c] || 0) + Number(r.amount || 0);
+  }
+  // V22.9.185 L10: 예산 줄과 빈칸·대소문자만 다른 이름으로 적힌 지출은 그 줄에 넣는다(카드·사용 내역·예산 밖 합계가 같은 목록을 쓴다).
+  if (basis === "category") for (const name of Object.keys(byCategory)) {
+    if (covered.has(name)) continue;
+    const key = budgetNameKeyV229185(name), same = scope.groups.filter((group) => group.categories.some((own) => budgetNameKeyV229185(own) === key));
+    if (!same.length) continue;
+    covered.add(name);
+    for (const group of same) group.categories.push(name);
   }
   // V22.9.80 V76 M-7: 연결한 환불(refundDeductions, 플래그가 켜진 화면만 넘긴다)을 원지출 분류의 사용액에서 뺀다.
   // 분류 사용액은 0 아래로 내리지 않고, 지출 합계는 refundDeductionApplied 규칙(지출보다 큰 환불은 남는 몫을 수입으로)이다.
@@ -462,9 +483,7 @@ function budgetAlertText(rows = [], budgets = [], category = "") {
   // Returns a short staged alert string for the *saved category* (or total fallback).
   // Empty when under 80% — we only surface 주의/초과 as an alert.
   const summary = budgetSummary(rows, budgets);
-  const catBudget = summary.categoryAlerts.find(b => b.category === category)
-    || summary.categoryAlerts.find(b => normalizeText(b.category) === normalizeText(category))
-    || summary.categoryAlerts.find(b => b.categories.includes(normalizeText(category)));
+  const catBudget = findBudgetRowV229185(summary.categoryAlerts, category);
   let name = "", info = null;
   if (catBudget) { name = catBudget.category; info = budgetStageInfo(catBudget.spent, catBudget.budget); }
   else {
@@ -481,9 +500,7 @@ function budgetAlertText(rows = [], budgets = [], category = "") {
 
 function budgetFeedbackLine(rows = [], budgets = [], category = "") {
   const summary = budgetSummary(rows, budgets);
-  const categoryBudget = summary.categoryAlerts.find(b => b.category === category)
-    || summary.categoryAlerts.find(b => normalizeText(b.category) === normalizeText(category))
-    || summary.categoryAlerts.find(b => b.categories.includes(normalizeText(category)));
+  const categoryBudget = findBudgetRowV229185(summary.categoryAlerts, category);
   if (categoryBudget) {
     const budget = Number(categoryBudget.budget || 0);
     const spent = Number(categoryBudget.spent || 0);
@@ -607,14 +624,12 @@ function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { ref
   const summary = budgetSummary(list, budgets, { refundDeductions: deductions });
   const name = String(category || "").trim() || "기타";
   const key = normalizeText(name);
-  const own = summary.categoryAlerts.find((b) => b.category === name)
-    || summary.categoryAlerts.find((b) => normalizeText(b.category) === key)
-    || summary.categoryAlerts.find((b) => b.categories.includes(key)) || null;
+  const own = findBudgetRowV229185(summary.categoryAlerts, name);
   // V22.9.162(Codex 처음 검토 P1): 쓴 돈·건수에 드는 이름. 같은 이름의 분류별 예산 줄이 이 분류를 덮으면 그 줄의 이름들(‘남은예산’ 과 같은 값 — 옛 ‘외식’ 예산 줄은
   // 배달·편의점까지 센다, V22.9.79 D-4)이고, 그 밖(예산 없음·전체 예산만·상위 분류 예산·이 분류를 덮지 않는 예산)은 거래의 실제 분류 — 그 분류가 묶음 분류(식비·
   // 교통/차량 등 — LEGACY_CATEGORY_SPLITS)면 그 아래 분류까지 — 만 더한다. 예전에는 예산 줄을 펼치는 규칙(budgetCategoryNames)을 거래 누적에도 써, 예산이 없는
   // 달의 ‘외식’ 이 배달까지 더해 ‘외식 35,000원 · 2건’(외식 12,000원 1건)이 됐다.
-  const ownRow = own && normalizeText(own.category) === key;
+  const ownRow = own && budgetNameKeyV229185(own.category) === budgetNameKeyV229185(name);
   const names = ownRow ? [...own.categories] : kakaoTransactionCategoryNamesV229162(name);
   const byCategory = Object.create(null), counts = Object.create(null), labels = Object.create(null);
   for (const row of list) {

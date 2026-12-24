@@ -287,10 +287,10 @@ const pinNorm = (text) => norm(text).replace(/V22\.9\.15[67]-(?:ADMIN-SCOPE|TREA
 // 다른 화면이나 요약·도움말·기록 답에 붙으면 앞 판의 값과 달라져 잡힌다. 그 단추를 보내면 무엇을 하는지는 validate-v229173-settled-bulk 의 K-1 이 본다.
 const settledPage = (text) => withoutSettledPartsV229173(text);
 const SETTLE_ASKS = new Set(["정산", "이번 달 정산", "11월 정산"]);
-const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "이번 달 정산 완료") : undefined;
+const settleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(text, "11월 정산 완료") : undefined; // V22.9.185: 단추는 이번 달도 달 이름으로(이 장면의 달 = 11월)
 // V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’ 단추 하나가 더 붙는다(글·DB 호출 수는 그대로). 방의 ‘정산’ 두 장면만 그 단추를 먼저 뗀 뒤(withoutInviteButtonV229176 —
 // 딱 하나여야 한다) 위와 같이 견준다. 1:1 답과 방의 요약·도움말·기록 답에 그 단추가 붙으면 앞 판의 값과 달라져 잡힌다. 어디에 붙는지는 validate-v229176-settle-join 이 본다.
-const roomSettleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(withoutInviteButtonV229176(text), "이번 달 정산 완료") : undefined;
+const roomSettleReply = (ask) => SETTLE_ASKS.has(ask) ? (text) => withoutSettleButtonV229173(withoutInviteButtonV229176(text), "11월 정산 완료") : undefined;
 const sha16 = (text) => createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const byteLen = (text) => Buffer.byteLength(String(text), "utf8");
 const pinOf = (r, strip = (text) => text) => { const body = pinNorm(strip(r.text)); return `${r.status}|${r.location}|${r.calls.length}|${byteLen(body)}|${sha16(body)}`; };

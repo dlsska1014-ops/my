@@ -4129,6 +4129,7 @@ const ACCOUNTBOOK_WORKER = {
       const auditCleanup = await cleanupTransactionAuditRetentionV22995(env);
       run.cleanup = mergeScheduledCleanupV22995(run.cleanup, auditCleanup);
       if (auditCleanup.error) run.errors.push(`cleanup:${auditCleanup.error}`);
+      await cleanupKakaoEditRowsV229185(env); // V22.9.185 L1: 기한이 지난 카카오 되살리기 자료·수정 창(떼어 둔 몫이 남을 때만, 던지지 않는다)
       rememberOpsEvent({ kind: "scheduled", severity: "info", path: "/cron/recurring/apply", method: "SCHEDULED", detail: firstError ? "recurring auto apply + free reports + nlu retention completed with errors" : "recurring auto apply + free reports + nlu retention completed" });
       // N-18: 아래에서 던질 실행은 error, 단계 하나라도 덜 끝났거나 정리가 실패하면 partial. 기록 저장은 실패해도 던지지 않는다.
       run.status = firstError ? "error" : (run.recurring?.ok === false || run.budgets?.ok === false || run.reports?.ok === false || run.cleanup?.error) ? "partial" : "ok";
@@ -19958,6 +19959,19 @@ async function addPaymentAsset(env, householdId = "", data = {}) {
   });
 }
 
+// V22.9.185 L3: ‘상세 정보 수정’ 폼이 그려질 때의 값(숨은 칸 was). 저장할 때 이 값과 같은 칸은 사용자가 고친 것이 아니라서 보내지 않은 것으로 본다 — 두 창을 열어 두고 한 창에서 잔액을 고친 뒤
+// 다른 창에서 메모만 저장하면 잔액·이름이 옛값으로 되돌아갔다(순자산도). 칸이 없거나 깨졌으면 예전처럼 온 칸을 모두 쓴다.
+function paymentAssetFormWasV229185(asset = {}) {
+  return JSON.stringify({ name: String(asset.name || ""), kind: String(asset.kind || ""), issuer: String(asset.issuer || ""), memo: String(asset.memo || ""), balance: normalizePaymentAssetAmount(asset.balance), include: asset.include_in_asset !== false });
+}
+function paymentAssetChangedV229185(patch = {}, raw = null) {
+  let was = null;
+  try { was = JSON.parse(String(raw || "")); } catch (_) {}
+  if (!was || typeof was !== "object" || Array.isArray(was)) return patch;
+  const same = (field, value) => (field === "balance" ? Number(was.balance) === Number(value) : field === "include_in_asset" ? was.include === value : typeof was[field] === "string" && was[field] === String(value));
+  return Object.fromEntries(Object.entries(patch).filter(([field, value]) => !same(field, value)));
+}
+
 async function updatePaymentAsset(env, householdId = "", id = "", patch = {}) {
   return withPaymentAssetWriteLease(env, householdId, async () => {
     const current = await fetchPaymentAssets(env, householdId, { strict: true });
@@ -20372,7 +20386,7 @@ async function handlePaymentAssetUpdate(request, env) {
     patch.include_in_asset = form.getAll("include_in_asset").includes("on");
   }
   try {
-    const result = await updatePaymentAsset(env, householdId, id, patch);
+    const result = await updatePaymentAsset(env, householdId, id, mode === "balance" ? patch : paymentAssetChangedV229185(patch, form.get("was")));
     if (!result.ok) return redirectResponse(paymentMethodsLocation(month, householdId, { err: result.error || "payment_asset_update_failed" }));
     const successMessage = mode === "balance" ? "payment_asset_balance_updated" : "payment_asset_updated";
     return redirectResponse(paymentMethodsLocation(month, householdId, { msg: result.snapshotOk ? successMessage : `${successMessage}_snapshot_deferred` }));
@@ -20881,6 +20895,37 @@ function recurringDayInMonthLabelV229149(rule, lastDay = 31) {
   return wanted >= 31 || day < wanted ? `${day}일(말일)` : `${day}일`;
 }
 
+// V22.9.185 L7: 그달에 실제로 기록된 몫(반영 표식 recurring:<규칙 id>:<달> 이 달린 기록). 규칙을 나중에 고치면 지난달 화면까지 지금 금액·날짜로 ‘기록됨’ 이라 해,
+// 12월 5일에 12,345원으로 나간 보험료가 1월에 25일·22,222원으로 고친 뒤 12월 화면에서 ‘25일 22,222원 기록됨’ 이 됐다(실제 거래는 그대로).
+function recurringRecordedMapV229185(rows = [], month = "") {
+  const map = new Map(), head = "recurring:", tail = `:${month}`;
+  for (const row of safeArray(rows)) {
+    const text = String(row?.raw_text || "");
+    if (!text.startsWith(head) || !text.endsWith(tail)) continue;
+    const id = text.slice(head.length, -tail.length), amount = Math.round(Number(row.amount)), day = Number(String(row.transaction_date || "").slice(8, 10));
+    if (id && amount > 0 && day >= 1 && !map.has(id)) map.set(id, { amount, day, type: row.type === "income" ? "income" : "expense", category: String(row.category || ""), payment_method: String(row.payment_method || "") });
+  }
+  return map;
+}
+// 지난달 화면의 줄·합계·흐름 막대: 기록된 몫이 지금 규칙과 다르면 기록된 값으로 보인다. 고치기 칸은 늘 지금 규칙(current)이다.
+function recurringAsRecordedV229185(rule, recorded, lastDay) {
+  if (!recorded) return rule;
+  const sameDay = recurringDueDayV229149(rule, lastDay) === recorded.day, type = rule.type === "income" ? "income" : "expense";
+  if (sameDay && type === recorded.type && Math.round(Number(rule.amount) || 0) === recorded.amount && String(rule.category || "") === recorded.category && String(rule.payment_method || "") === recorded.payment_method) return rule;
+  return { ...rule, amount: recorded.amount, type: recorded.type, category: recorded.category || rule.category, payment_method: recorded.payment_method, day_of_month: sameDay ? rule.day_of_month : recorded.day, current: rule };
+}
+// 줄 아래 한마디: 지난달이면 지금 규칙, 이번 달·다음 달이면 다르게 기록된 몫. 같으면 빈 글이다.
+function recurringRecordedNoteV229185(rule, recorded, { month = "", thisMonth = "", lastDay = 31 } = {}) {
+  const now = rule.current || rule;
+  if (!recorded) return "";
+  const nowType = now.type === "income" ? "income" : "expense", nowAmount = Math.round(Number(now.amount) || 0);
+  const otherType = nowType !== recorded.type, otherAmount = nowAmount !== recorded.amount || otherType, otherDay = recurringDueDayV229149(now, lastDay) !== recorded.day;
+  if (!otherAmount && !otherDay) return "";
+  const kind = (type) => (otherType ? `${type === "income" ? "수입" : "지출"} ` : "");
+  if (month < thisMonth) return `지금은 매달 ${recurringDayLabelV229149(now.day_of_month)} ${kind(nowType)}${numberWithCommas(nowAmount)}원`;
+  return `${month === thisMonth ? "이번 달" : `${Number(month.slice(5, 7))}월`}은 ${otherDay ? `${recorded.day}일에 ` : ""}${otherAmount ? `${kind(recorded.type)}${numberWithCommas(recorded.amount)}원으로 ` : ""}기록됐어요`;
+}
+
 // 규칙을 만든 달(KST). 지난달 화면에서 그 뒤에 만든 규칙을 ‘기록 안 됨’ 으로 세지 않으려고 쓴다. 모르면 빈 문자열(예전처럼 센다).
 function recurringCreatedMonthV229149(rule) {
   const at = Date.parse(String(rule?.created_at || ""));
@@ -21083,7 +21128,7 @@ function renderRecurringFoundV229149({ asked = false, failed = false, candidates
   }).join("")}</ul>`);
 }
 
-function renderRecurringListV229149({ rules = [], unavailable = false, canManage = false, month = "", householdId = "", spenders = [], paymentNames = [], stateOf, addedId = "", appliedCount = 0, thisMonth = "", lastDay = 31, spenderOk = (rule) => recurringSpenderEligible(spenders, rule.user_id) } = {}) {
+function renderRecurringListV229149({ rules = [], unavailable = false, canManage = false, month = "", householdId = "", spenders = [], paymentNames = [], stateOf, addedId = "", appliedCount = 0, thisMonth = "", lastDay = 31, spenderOk = (rule) => recurringSpenderEligible(spenders, rule.user_id), recorded = new Map() } = {}) {
   const monthNo = Number(month.slice(5, 7));
   // 휴대폰에서는 새 항목 칸이 목록 아래에 있다 — 목록 머리의 ‘+ 추가’가 그 칸으로 데려가 이름 칸에 초점을 둔다(PC 는 칸이 옆에 보여 숨긴다).
   const jump = canManage && !unavailable ? `<a class="rp2AddJump" href="#add-recurring" data-rp2-addjump><span aria-hidden="true">+</span> 추가</a>` : "";
@@ -21102,14 +21147,16 @@ function renderRecurringListV229149({ rules = [], unavailable = false, canManage
     const warn = spenderOk(rule) ? "" : `<small class="rp2Warn">${word} 확인 필요 · ${word}가 활성 참여자(소유자·관리자·구성원)가 아니어서 자동·수동 반영에서 건너뜁니다. 수정에서 ${word}를 다시 고르세요.</small>`;
     // 방금 추가한 줄(서버가 확인한 added — 저장 결과이고 10분 안에 만든 규칙)에는 글자로 ‘방금 추가’ 를 단다(읽는 프로그램도 듣는다).
     const isNew = addedId && String(rule.id) === String(addedId);
-    const inner = `<span class="rp2Day${income ? " is-in" : ""}">${dayBadge}</span><span class="rp2Main"><b>${escapeHtml(name)}${isNew ? `<span class="rp2NewTag">방금 추가</span>` : ""}</b><small>${income ? "수입" : "지출"} · ${escapeHtml(rule.category || (income ? "기타수입" : "기타"))}${rule.payment_method ? ` · ${escapeHtml(rule.payment_method)}` : ""}</small>${warn}</span><span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(rule.amount)}원</strong><em class="rp2State is-${state.key}">${escapeHtml(state.text)}</em></span>`;
+    const note = recurringRecordedNoteV229185(rule, recorded.get(String(rule.id)), { month, thisMonth, lastDay });
+    const now = rule.current || rule; // 지난달 줄은 기록된 값이고, 고치기 칸·‘같은 이름’ 알림은 지금 규칙이다(V22.9.185 L7)
+    const inner = `<span class="rp2Day${income ? " is-in" : ""}">${dayBadge}</span><span class="rp2Main"><b>${escapeHtml(name)}${isNew ? `<span class="rp2NewTag">방금 추가</span>` : ""}</b><small>${income ? "수입" : "지출"} · ${escapeHtml(rule.category || (income ? "기타수입" : "기타"))}${rule.payment_method ? ` · ${escapeHtml(rule.payment_method)}` : ""}</small>${note ? `<small>${escapeHtml(note)}</small>` : ""}${warn}</span><span class="rp2Side"><strong class="rp2Amt${income ? " is-in" : ""}">${income ? "+" : "-"}${numberWithCommas(rule.amount)}원</strong><em class="rp2State is-${state.key}">${escapeHtml(state.text)}</em></span>`;
     // 새 항목 칸이 같은 이름을 알아보는 값(빈칸 없이 소문자) — 같은 이름을 또 넣으면 둘 다 매달 기록되니 넣기 전에 알린다(화면 스크립트).
     const nameKey = String(name === "-" ? "" : name).toLowerCase().replace(/\s+/g, "");
-    const sum = `매달 ${recurringDayLabelV229149(rule.day_of_month)} ${numberWithCommas(rule.amount)}원`;
+    const sum = `매달 ${recurringDayLabelV229149(now.day_of_month)} ${numberWithCommas(now.amount)}원`;
     const attrs = `class="rp2Item${isNew ? " is-new" : ""}" id="rp-${escapeHtml(rule.id)}" data-rp2-state="${state.key}"${nameKey ? ` data-rp2-key="${escapeHtml(nameKey)}" data-rp2-sum="${escapeHtml(sum)}"` : ""} style="--i:${Math.min(index, 8)}"`;
     if (!canManage) return `<li ${attrs}><div class="rp2Row">${inner}</div></li>`;
     const del = `<form method="post" action="/admin/recurring/delete" class="rp2Del" onsubmit="return confirm('이 ${income ? "고정 수입" : "고정지출"} 항목을 삭제할까요? 이미 기록된 거래는 삭제되지 않습니다.')"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="id" value="${escapeHtml(rule.id)}"/><button class="danger rp2DelBtn" type="submit">삭제</button></form>`;
-    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`${isNew ? "방금 추가 · " : ""}${recurringDayInMonthLabelV229149(rule, lastDay)} ${name} ${income ? "+" : "-"}${numberWithCommas(rule.amount)}원 ${state.text} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span></summary><div class="rp2Edit">${renderRecurringItemFormV229149({ row: rule, householdId, month, spenders, paymentNames, key: `e${index}` })}${del}</div></details></li>`;
+    return `<li ${attrs}><details class="rp2Fold"><summary class="rp2Row" aria-label="${escapeHtml(`${isNew ? "방금 추가 · " : ""}${recurringDayInMonthLabelV229149(rule, lastDay)} ${name} ${income ? "+" : "-"}${numberWithCommas(rule.amount)}원 ${state.text}${note ? ` · ${note}` : ""} · 눌러서 고치기`)}">${inner}<span class="rp2Chev" aria-hidden="true"></span></summary><div class="rp2Edit">${renderRecurringItemFormV229149({ row: now, householdId, month, spenders, paymentNames, key: `e${index}` })}${del}</div></details></li>`;
   }).join("");
   const apply = canManage ? `<form method="post" action="/admin/recurring/apply" class="rp2Apply"><input type="hidden" name="household_id" value="${escapeHtml(householdId)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><button type="submit" class="rp2Ghost secondary">${month === thisMonth ? "이번 달분 지금 기록하기" : `${Number(month.slice(0, 4))}년 ${monthNo}월분 기록하기`}${appliedCount ? ` (${numberWithCommas(appliedCount)}건 반영됨)` : ""}</button><p class="rp2Fine">지정일 전에 넣고 싶을 때 누르세요(기록 날짜는 지정일). 같은 달에 여러 번 눌러도 이미 반영된 항목은 다시 들어가지 않습니다.</p></form>` : `<p class="rp2Fine">매달 자동 기록의 추가·반영·삭제는 가계부 소유자·관리자만 할 수 있습니다.</p>`;
   return `<section class="rp2Card rp2List rp2Lit" id="fixed" aria-labelledby="rp2ListTitle">${head}<ul class="rp2Rows">${rows}</ul>${apply}</section>`;
@@ -21203,7 +21250,8 @@ function recurringFeedbackV229149({ code = "", isError = false, addedRule = null
   // 다른 참여자 이름의 같은 기록이 있으면(recurring_saved_other_recorded) ‘추가했어요’ 아래에 그 안내를 함께 둔다 — 추가 결과 한 줄로 바꾸면 이 경고가 사라졌다.
   const base = budgetPlanMessage(code) || formatMessage(code);
   // V22.9.169 R-1: 그 기록을 남긴 분을 지출자로 고를 수 없을 때의 안내(recurring_saved_other_recorded_keep)도 같은 자리다.
-  const note = code === "recurring_saved_other_recorded" || code === "recurring_saved_other_recorded_keep" || code === "recurring_saved_other_recorded_applied" ? `<small class="rp2ToastNote">${escapeHtml(String(base).replace(/^정기 항목을 저장했어요\.\s*/, ""))}</small>` : "";
+  // V22.9.185: 이름·금액이 같은 기록이 있어 이번 달 몫을 넣지 않는다는 안내(recurring_saved_month_recorded)도 같은 자리다.
+  const note = ["recurring_saved_other_recorded", "recurring_saved_other_recorded_keep", "recurring_saved_other_recorded_applied", "recurring_saved_month_recorded"].includes(code) ? `<small class="rp2ToastNote">${escapeHtml(String(base).replace(/^정기 항목을 저장했어요\.\s*/, ""))}</small>` : "";
   const text = addedRule ? `추가했어요 · <b>${escapeHtml(addedRule.memo || addedRule.category || "정기 항목")}</b> 매달 ${escapeHtml(recurringDayLabelV229149(addedRule.day_of_month))} ${addedRule.type === "income" ? "+" : ""}${numberWithCommas(addedRule.amount)}원${note}` : base;
   return wrap(`<div class="ok rp2Toast" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><span>${text}</span></div>`);
 }
@@ -21266,7 +21314,9 @@ async function handleReservePlansPage(request, env, url) {
   const recurring = safeArray(recurringRows);
   const recurringExpense = recurring.filter((r) => r.type !== "income").reduce((a, r) => a + Number(r.amount || 0), 0);
   const recurringIncome = recurring.filter((r) => r.type === "income").reduce((a, r) => a + Number(r.amount || 0), 0);
-  const appliedMarkers = recurringMarkerSet(safeArray(await markerRowsPromise));
+  const markerRows = safeArray(await markerRowsPromise);
+  const appliedMarkers = recurringMarkerSet(markerRows);
+  const recorded = recurringRecordedMapV229185(markerRows, month);
   const appliedThisMonth = (rule) => recurringRuleAppliedInMonth(rule, month, appliedMarkers);
   const recurringApplied = recurring.filter(appliedThisMonth).length;
   const dashboard = reserveDashboard(plans);
@@ -21316,7 +21366,8 @@ async function handleReservePlansPage(request, env, url) {
   // 지난달은 지금의 지출자 자격을 묻지 않는다 — 그달에는 기록할 수 있던 사람이 그 뒤에 나갔어도 그달 몫은 ‘기록 안 됨’ 이다(목록의 ‘지출자 확인 필요’ 는
   // 규칙을 고치라는 안내라 그대로 둔다).
   const stateOf = (rule) => recurringRuleStateV229149(rule, { month, thisMonth, todayDay, lastDay, applied: appliedThisMonth(rule), eligible: month < thisMonth || spenderOk(rule), existed: existedIn(rule) });
-  const sortedRules = recurring.slice().sort((a, b) => recurringDueDayV229149(a, 31) - recurringDueDayV229149(b, 31) || Number(b.type === "income") - Number(a.type === "income") || String(a.memo || "").localeCompare(String(b.memo || ""), "ko"));
+  // V22.9.185 L7: 지난달은 그달에 기록된 값으로 줄 세우고 더한다. 이번 달·다음 달은 지금 규칙(매달 나가는 돈)이고, 다르게 기록된 몫은 목록 줄에 적는다.
+  const sortedRules = (month < thisMonth ? recurring.map((rule) => recurringAsRecordedV229185(rule, recorded.get(String(rule.id)), lastDay)) : recurring.slice()).sort((a, b) => recurringDueDayV229149(a, 31) - recurringDueDayV229149(b, 31) || Number(b.type === "income") - Number(a.type === "income") || String(a.memo || "").localeCompare(String(b.memo || ""), "ko"));
   // 요약·흐름 막대에 세는 규칙: 금액이 있고, 이번 달·다음 달은 켜 둔 규칙(홈 정기 카드와 같은 기준), 지난달은 그달 기록이 있거나(지금 꺼 두었어도 —
   // 그달에는 나간 돈이다) 켜 둔 채 그달에 이미 있던 규칙이다. 예전에는 지금 꺼 둔 규칙을 지난달 요약에서도 빼, 그달 기록이 있는데 ‘기록됨’ 수가 모자랐다.
   const ruleOff = (r) => r?.is_active === false || String(r?.is_active) === "false";
@@ -21336,7 +21387,7 @@ async function handleReservePlansPage(request, env, url) {
   // 오래된 줄을 ‘방금 추가’ 로 보이게 하거나 요약 숫자를 굴리지 못한다(V149 Codex 검토). 만든 시각(created_at — 표의 기본값 now(), 늘 있다)이 없거나
   // 앞날이면 믿지 않는다 — 예전에는 시각을 모르면 따랐고 앞날 시각도 ‘10분 안’ 으로 셌다(V149 Codex 재검토). DB 와 Worker 시계가 조금 어긋나도 되게 2분은 둔다.
   const addedId = String(url.searchParams.get("added") || "").trim();
-  const addedFromSave = ["recurring_saved", "recurring_saved_other_recorded", "recurring_saved_other_recorded_keep", "recurring_saved_other_recorded_applied", "recurring_registered"].includes(String(url.searchParams.get("msg") || "")) && !url.searchParams.get("err");
+  const addedFromSave = ["recurring_saved", "recurring_saved_other_recorded", "recurring_saved_other_recorded_keep", "recurring_saved_other_recorded_applied", "recurring_saved_month_recorded", "recurring_registered"].includes(String(url.searchParams.get("msg") || "")) && !url.searchParams.get("err");
   const addedCandidate = addedId && addedFromSave ? recurring.find((r) => String(r.id) === addedId) || null : null;
   const addedAgo = Date.now() - Date.parse(String(addedCandidate?.created_at || ""));
   const addedRule = addedCandidate && Number.isFinite(addedAgo) && addedAgo >= -2 * 60 * 1000 && addedAgo <= 10 * 60 * 1000 ? addedCandidate : null;
@@ -21354,7 +21405,7 @@ async function handleReservePlansPage(request, env, url) {
   const heroHtml = renderRecurringHeroV229149({ month, householdId, thisMonth, unavailable: recurringUnavailable, rulesOn: railRules, rulesOut: heroOutRules, outTotal: heroOutTotal, inTotal: heroInTotal, appliedOf: appliedThisMonth, stateOf, lastDay, todayDay, added: addedRule && railRules.includes(addedRule) ? addedRule : null, offCount, laterCount });
   const foundHtml = canFind ? renderRecurringFoundV229149({ asked: findAsked, failed: findAsked && (candidateRows === null || recurringUnavailable), candidates, householdId, month, tries: Number(url.searchParams.get("retry")) || 0, capped: Array.isArray(candidateRows) && candidateRows.length >= 6000 }) : "";
   const addHtml = canManage ? `<section class="rp2Card rp2Add rp2Lit" id="add-recurring" aria-labelledby="rp2AddTitle"><h2 id="rp2AddTitle">새 정기 항목</h2><p class="rp2Lead">이름·금액·날짜 세 가지면 됩니다. ${recurringUnavailable ? "목록을 불러오지 못했으니 새로고침해 이미 있는 항목인지 먼저 확인해 주세요." : "그날이 되면 그달 기록에 한 번 들어갑니다."}</p>${renderRecurringItemFormV229149({ householdId, month, spenders: recurringMembers, defaultSpender, paymentNames, todayDay: month === thisMonth ? todayDay : 1 })}<datalist id="rp2IncomeCategoryList">${RECURRING_INCOME_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</datalist></section>` : "";
-  const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk });
+  const listHtml = renderRecurringListV229149({ rules: sortedRules, unavailable: recurringUnavailable, canManage, month, householdId, spenders: recurringMembers, paymentNames, stateOf, addedId: addedRule ? addedId : "", appliedCount: recurringApplied, thisMonth, lastDay, spenderOk, recorded });
   const gridHtml = foundHtml || addHtml ? `<div class="rp2Grid">${foundHtml}${listHtml}${addHtml}</div>` : listHtml;
   // V22.9.151: 일정 칸의 요약 세 값은 한 줄 띠로(값은 예전과 같다), 목록은 ‘매달 자동 기록’ 과 같은 줄 문법으로, 추가·고치기는 같은 칸 모양의 폼으로.
   const scheduleSumHtml = `<dl class="rs2Sum"><div><dt>이번 달 납부 일정</dt><dd><b>${numberWithCommas(monthDueTotal)}원</b>${monthDueIncome ? `<small class="is-in">이번 달 정기수입 +${numberWithCommas(monthDueIncome)}원 · 순액 ${monthDueNet >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(monthDueNet))}원</small>` : ""}${monthDueOut.length ? `<small>${numberWithCommas(monthDueOut.length)}건 · ${escapeHtml(monthDueOut.slice(0, 2).map((st) => st.plan?.name || "").filter(Boolean).join(", "))}${monthDueOut.length > 2 ? " 외" : ""}</small>` : `<small>이번 달 나갈 항목 없음</small>`}</dd></div><div><dt>월 준비 권장액</dt><dd><b>${numberWithCommas(dashboard.monthlyReserveTotal)}원</b>${dashboard.monthlyIncomeTotal ? `<small class="is-in">정기수입 월 환산 +${numberWithCommas(dashboard.monthlyIncomeTotal)}원 · 순액 ${dashboard.monthlyNetTotal >= 0 ? "+" : "-"}${numberWithCommas(Math.abs(dashboard.monthlyNetTotal))}원</small>` : ""}</dd></div><div><dt>준비 알림</dt><dd><b>${numberWithCommas(dashboard.upcomingExpense.length)}건</b>${dashboard.upcomingIncome.length ? `<small class="is-in">입금 예정 ${numberWithCommas(dashboard.upcomingIncome.length)}건</small>` : ""}</dd></div></dl>`;
@@ -22261,6 +22312,8 @@ function isBackupExportColumns(columns = []) {
 
 // V22.9.79 감사 E-11: 카드 명세서의 ‘결제방법’ 열에는 결제수단이 아니라 일시불·할부 같은 결제 방식이 적힌다. 이 값을 결제수단 이름으로 쓰면
 // 결제수단별 통계에 ‘일시불’이 한 갈래로 생긴다. 이런 말만 적힌 칸은 결제수단으로 읽지 않는다(‘이용카드’ 열이 있으면 그 값을 쓴다).
+// V22.9.185: 이 앱이 내보낸 백업의 결제수단 칸은 사람이 적은 값 그대로다. 예전에는 ‘일시불 (국민카드)’·‘3개월 할부’ 로 적은 기록을 백업에서 되가져오면
+// 결제수단이 빈 채로 저장됐다(카드값 합계에서도 빠졌다). 백업 표는 거르지 않는다.
 const IMPORT_INSTALLMENT_LABEL = /^(?:일시불(?:\s*\([^)]*\))?|할부|무이자(?:\s*할부)?|\d{1,2}\s*개월(?:\s*(?:무이자\s*)?할부)?|할부\s*\d{1,2}\s*개월?|\d{1,2}\s*회\s*할부)$/;
 function isInstallmentLabel(value) {
   return IMPORT_INSTALLMENT_LABEL.test(String(value ?? "").trim());
@@ -22995,7 +23048,7 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     obj[key] = value;
     const local = moneyField && column.local;
     if (["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(field)) obj.__context.push(value);
-    if (field && !["ignore", "time"].includes(field) && String(value).trim() && !(field === "payment" && isInstallmentLabel(value))) {
+    if (field && !["ignore", "time"].includes(field) && String(value).trim() && !(field === "payment" && backup !== true && isInstallmentLabel(value))) {
       if (local || !obj.__canonical[field]) {
         obj.__canonical[field] = String(value).trim();
         if (field === "date") dateIndex = index;
@@ -27501,10 +27554,12 @@ function computeCardUsageMap(assets = [], rows = []) {
   const usage = Object.create(null);
   for (const c of cards) usage[c.id] = { count: 0, amount: 0 };
   if (!cards.length) return usage;
+  // V22.9.185 L9: 결제수단이 카드가 아닌 자산의 이름과 똑같으면 그 자산의 것이다 — 카드 ‘토스’ 와 페이 ‘토스페이’ 를 함께 등록하면 ‘토스페이’ 로 낸 돈이 카드값에도 들었다(‘신한’ 과 ‘신한통장’ 도).
+  const others = new Set(safeArray(assets).filter((a) => paymentAssetKindMeta(a.kind).group !== "card").map((a) => normalizeText(a.name || "")).filter(Boolean));
   for (const r of safeArray(rows)) {
     if (String(r.type) === "income") continue;
     const pm = normalizeText(r.payment_method || "");
-    if (!pm) continue;
+    if (!pm || others.has(pm)) continue;
     // V22.9.109 G-4(Gemini ④): 어떻게 맞았는지를 먼저 본다 — 이름 일치 > 이름 포함 > 발급사(2자 이상 + ‘카드’) 순. 같은 단계 안에서는 더 긴
     // 이름(더 구체적인 카드)이 이기고 그것도 같으면 목록 앞 카드다. 예전에는 단계와 무관하게 이름 길이만 비교해(`nm.length >= bestLen`) 이름으로
     // 정확히 맞은 ‘신한카드 Mr.Life’ 가 발급사로만 맞은 더 긴 이름의 ‘신한카드 Deep Dream’ 에 졌고, 길이가 같으면 목록 뒤 카드가 가져갔다.
@@ -27641,7 +27696,7 @@ function renderPaymentAssetRow(a, ctx = {}) {
   const kindOptions = PAYMENT_ASSET_KIND_CATALOG.map((k) => `<option value="${k.kind}"${k.kind === a.kind ? " selected" : ""}>${k.icon} ${escapeHtml(k.label)}</option>`).join("");
   const quickForm = isCard ? "" : `<form class="quickBal" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="balance"/><label>지금 잔액${isLoan ? " (남은 원금)" : ""}<input name="balance" inputmode="numeric" value="${Math.round(Number(a.balance || 0))}"/></label><button type="submit">잔액 저장</button></form>`;
   const cardLink = a.kind === "credit_card" && ctx.cardBenefitsEnabled ? `<a class="cardCalcLink" href="/card-benefits?month=${encodeURIComponent(ctx.month)}&household_id=${encodeURIComponent(ctx.householdId)}">이 카드 혜택·실적 계산 →</a>` : "";
-  return `<details class="assetRow${excluded ? " excluded" : ""}"><summary>${summaryInner}<span class="chev">▾</span></summary><div class="rowBody">${quickForm}${cardLink}<details class="editBox"><summary>상세 정보 수정</summary><form class="editGrid" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="edit"/><label>이름<input name="name" required value="${escapeHtml(a.name)}"/></label><label>종류<select name="kind">${kindOptions}</select></label><label>은행·발급사<input name="issuer" value="${escapeHtml(a.issuer || "")}" list="assetIssuerList"/></label><label>잔액·평가액<input name="balance" inputmode="numeric" value="${normalizePaymentAssetAmount(a.balance)}"/></label><label>메모<input name="memo" value="${escapeHtml(a.memo || "")}"/></label><label class="chk"><input type="checkbox" name="include_in_asset" value="on"${a.include_in_asset !== false ? " checked" : ""}/> 자산 합계에 포함</label><button type="submit">수정 저장</button></form></details><form class="delForm" method="post" action="/admin/payment-asset/delete" onsubmit="return confirm('이 자산 항목을 삭제할까요?')">${hidden}<button class="delBtn" type="submit">삭제</button></form></div></details>`;
+  return `<details class="assetRow${excluded ? " excluded" : ""}"><summary>${summaryInner}<span class="chev">▾</span></summary><div class="rowBody">${quickForm}${cardLink}<details class="editBox"><summary>상세 정보 수정</summary><form class="editGrid" method="post" action="/admin/payment-asset/update">${hidden}<input type="hidden" name="mode" value="edit"/><input type="hidden" name="was" value="${escapeHtml(paymentAssetFormWasV229185(a))}"/><label>이름<input name="name" required value="${escapeHtml(a.name)}"/></label><label>종류<select name="kind">${kindOptions}</select></label><label>은행·발급사<input name="issuer" value="${escapeHtml(a.issuer || "")}" list="assetIssuerList"/></label><label>잔액·평가액<input name="balance" inputmode="numeric" value="${normalizePaymentAssetAmount(a.balance)}"/></label><label>메모<input name="memo" value="${escapeHtml(a.memo || "")}"/></label><label class="chk"><input type="checkbox" name="include_in_asset" value="on"${a.include_in_asset !== false ? " checked" : ""}/> 자산 합계에 포함</label><button type="submit">수정 저장</button></form></details><form class="delForm" method="post" action="/admin/payment-asset/delete" onsubmit="return confirm('이 자산 항목을 삭제할까요?')">${hidden}<button class="delBtn" type="submit">삭제</button></form></div></details>`;
 }
 
 function renderAssetGroupCards(assets = [], ctx = {}) {
@@ -27706,7 +27761,9 @@ async function handlePaymentMethodsPage(request, env, url) {
   };
   const householdOptions = households.map((h) => `<option value="${escapeHtml(h.id)}" data-household-name="${escapeHtml(householdChoiceLabelV229118(h, households) || h.name || "가계부")}"${h.id === householdId ? " selected" : ""}>${escapeHtml(householdChoiceLabelV229118(h, households) || h.name)}</option>`).join("");
   const rows = await fetchAdminRows(env, { month, householdId, type: "all" });
-  const assets = await fetchPaymentAssets(env, householdId);
+  // V22.9.185 L9: 자산 목록은 엄격하게 읽는다. 읽지 못한 것을 빈 목록으로 보면 ‘현재 순자산 0원 · 아직 등록된 자산이 없어요’ 라 했다(있는 자산이 지워진 것처럼 보인다).
+  const assetsRead = await fetchPaymentAssets(env, householdId, { strict: true }).catch(() => null);
+  const assetsUnread = assetsRead === null, assets = assetsRead || [];
   const history = await fetchAssetHistory(env, householdId);
   const totals = computePaymentAssetTotals(assets);
   const usageMap = computeCardUsageMap(assets, rows);
@@ -27726,7 +27783,8 @@ async function handlePaymentMethodsPage(request, env, url) {
   const prevKey = Object.keys(history).sort().filter((m) => m < nowMonth).pop() || "";
   const prev = prevKey ? history[prevKey] : null;
   let deltaHtml;
-  if (prev) {
+  if (assetsUnread) deltaHtml = `<p class="heroDelta flat" role="alert">자산 목록을 불러오지 못했어요. 새로고침해 다시 확인해 주세요.</p>`;
+  else if (prev) {
     const diff = totals.netWorth - prev.net_worth;
     const pctBase = Math.abs(prev.net_worth);
     const pct = pctBase > 0 ? Math.round((Math.abs(diff) / pctBase) * 1000) / 10 : null;
@@ -27747,7 +27805,7 @@ async function handlePaymentMethodsPage(request, env, url) {
   const ctx = { month, householdId, usageMap, prefill, canManage, cardBenefitsEnabled: cardPerformanceEnabled(env) };
   const groupsHtml = renderAssetGroupCards(assets, ctx);
   const unregistered = Object.values(methods).filter((m) => m.name !== "미지정" && normalizeText(m.name) && !findPaymentAssetForMethod(m.name, assets));
-  const unregChips = canManage ? unregistered.map((m) => `<a class="preset warn" href="${escapeHtml(paymentMethodsLocation(month, householdId, { add_name: m.name, add_kind: guessAssetKindFromMethodName(m.name) }))}#add">＋ ${escapeHtml(m.name)} 등록</a>`).join("") : "";
+  const unregChips = canManage && !assetsUnread ? unregistered.map((m) => `<a class="preset warn" href="${escapeHtml(paymentMethodsLocation(month, householdId, { add_name: m.name, add_kind: guessAssetKindFromMethodName(m.name) }))}#add">＋ ${escapeHtml(m.name)} 등록</a>`).join("") : "";
   const pmDrill = `/app?month=${encodeURIComponent(month)}${householdId ? `&household_id=${encodeURIComponent(householdId)}` : ""}`;
   const methodRows = Object.values(methods).sort((a, b) => b.expense - a.expense).map((m) => {
     const matchedAsset = findPaymentAssetForMethod(m.name, assets);
@@ -27755,6 +27813,8 @@ async function handlePaymentMethodsPage(request, env, url) {
     const nameCell = m.name === "미지정" ? escapeHtml(m.name) : `<a style="color:#1d4ed8;text-decoration:none;font-weight:600" href="${escapeHtml(`${pmDrill}&payment_method=${encodeURIComponent(m.name)}&feed=all`)}#feed">${escapeHtml(m.name)}</a>`;
     const status = m.name === "미지정"
       ? `<span class="note">결제수단 없이 기록된 거래</span>`
+      : assetsUnread
+      ? `<span class="note">확인 불가</span>`
       : isRegistered
         ? `<span class="badge okb">${escapeHtml(matchedAsset.name)} 연결</span>`
         : canManage
@@ -27763,10 +27823,12 @@ async function handlePaymentMethodsPage(request, env, url) {
     // V22.9.124: 좁은 화면에서 줄마다 카드로 쌓을 때(셸 CSS .abStackTable) 칸 위에 머리글이 보이게 data-label 을 단다.
     return `<tr><td data-label="결제수단">${nameCell}</td><td data-label="지출 건수">${numberWithCommas(m.count)}건</td><td data-label="지출">${numberWithCommas(m.expense)}원</td><td data-label="수입">${numberWithCommas(m.income)}원</td><td data-label="상태">${status}</td></tr>`;
   }).join("") || `<tr><td colspan="5">${escapeHtml(monthLabel)} 결제수단 데이터가 없습니다.</td></tr>`;
-  const summarySections = assets.length
+  const summarySections = assetsUnread
+    ? `<section class="card"><h2>자산 목록을 불러오지 못했어요</h2><p class="note">등록한 자산이 지워진 것은 아니에요. 새로고침해 목록이 보이는지 확인한 뒤 추가하거나 고쳐 주세요.</p></section>`
+    : assets.length
     ? `${donutHtml ? `<section class="card"><h2>자산 구성</h2>${donutHtml}</section>` : ""}<section class="card"><h2>순자산 추이</h2>${trendSvg ? `<div class="trendWrap">${trendSvg}</div>` : `<p class="note">아직 지난달 기록이 없습니다. 잔액을 저장할 때마다 이번 달 순자산이 자동 기록되고, 다음 달부터 막대 그래프로 추이를 보여드립니다.</p>`}</section>${groupsHtml}`
     : `<section class="card assetEmptyState"><div class="assetEmptyMain"><span class="assetEmptyMark" aria-hidden="true">＋</span><div><h2>아직 등록된 자산이 없어요</h2><p class="note">통장이나 카드 하나만 등록해도 순자산과 월별 변화를 확인할 수 있습니다.</p></div>${canManage ? `<a class="emptyCta" href="#add">첫 자산 등록하기</a>` : ""}</div>${canManage ? `<div class="presetRow compactPresets"><span>예시로 시작</span>${renderAssetQuickPresets(month, householdId, 3)}</div>` : `<p class="note">자산 등록은 가계부 소유자/관리자만 할 수 있습니다.</p>`}</section>`;
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>자산·결제수단</title><style>${PAYMENT_METHODS_PAGE_STYLE}</style></head><body>${renderUnifiedNav("payment-methods", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h) => h.id === householdId) || {}), households) || (households.find((h) => h.id === householdId) || {}).name, role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><p class="heroLabel">현재 순자산</p><div class="heroNet">${numberWithCommas(totals.netWorth)}원</div>${deltaHtml}<div class="heroChips"><span>자산 ${numberWithCommas(totals.assetTotal)}원</span><span>부채 ${numberWithCommas(totals.liabilityTotal)}원</span><span>${escapeHtml(monthLabel)} 카드 결제 ${numberWithCommas(cardUsageTotal)}원</span>${creditCardUsageTotal > 0 ? `<span class="dim">미결제 신용카드 반영 시 약 ${numberWithCommas(totals.netWorth - creditCardUsageTotal)}원</span>` : ""}</div><form class="filters" method="get" action="/payment-methods"><label class="srOnly" for="assetHousehold">가계부</label><select id="assetHousehold" name="household_id">${householdOptions}</select><label class="srOnly" for="assetMonth">조회 월</label><input id="assetMonth" type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section>${msg ? `<div class="ok" role="status">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error" role="alert">${formatMessage(err)}</div>` : ""}${summarySections}${renderAssetAddSection(ctx)}<section class="card"><h2>${escapeHtml(monthLabel)} 결제수단별 흐름</h2>${unregChips ? `<div class="unregBox"><b>미등록 결제수단 ${numberWithCommas(unregistered.length)}개</b><p>거래에 나온 결제수단을 자산으로 등록하면 카드 사용액 계산과 자산 요약이 더 정확해집니다.</p><div class="presetRow">${unregChips}</div></div>` : ""}<div class="tableWrap abStackWrap" tabindex="0" aria-label="결제수단별 흐름 표"><table class="abStackTable"><thead><tr><th>결제수단</th><th>지출 건수</th><th>지출</th><th>수입</th><th>상태</th></tr></thead><tbody>${methodRows}</tbody></table></div></section><section class="card"><h2>카드 실적·결제수단 참고 글</h2><p class="note">전월 실적을 채울 때의 손익분기와 계좌 현금흐름은 공개 계산표에서 직접 계산해 볼 수 있습니다. 카드 공제 문턱을 넘긴 뒤의 결제수단 점검은 정리 글로 읽을 수 있습니다.</p><p class="abLinkRow"><a href="/card-income-deduction-basics">카드 소득공제와 11~12월 결제수단</a> · <a href="/card-spending-threshold">카드 전월 실적 손익 계산표</a> · <a href="/cash-flow-table">계좌 범위 현금흐름 계산표</a></p></section></main></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>자산·결제수단</title><style>${PAYMENT_METHODS_PAGE_STYLE}</style></head><body>${renderUnifiedNav("payment-methods", { month, householdId, householdName: householdChoiceLabelV229118((households.find((h) => h.id === householdId) || {}), households) || (households.find((h) => h.id === householdId) || {}).name, role: String(selected?.role || "") })}<main class="wrap"><section class="hero"><p class="heroLabel">현재 순자산</p><div class="heroNet">${assetsUnread ? "확인 불가" : `${numberWithCommas(totals.netWorth)}원`}</div>${deltaHtml}${assetsUnread ? "" : `<div class="heroChips"><span>자산 ${numberWithCommas(totals.assetTotal)}원</span><span>부채 ${numberWithCommas(totals.liabilityTotal)}원</span><span>${escapeHtml(monthLabel)} 카드 결제 ${numberWithCommas(cardUsageTotal)}원</span>${creditCardUsageTotal > 0 ? `<span class="dim">미결제 신용카드 반영 시 약 ${numberWithCommas(totals.netWorth - creditCardUsageTotal)}원</span>` : ""}</div>`}<form class="filters" method="get" action="/payment-methods"><label class="srOnly" for="assetHousehold">가계부</label><select id="assetHousehold" name="household_id">${householdOptions}</select><label class="srOnly" for="assetMonth">조회 월</label><input id="assetMonth" type="month" name="month" value="${escapeHtml(month)}"/><button type="submit">조회</button></form></section>${msg ? `<div class="ok" role="status">${formatMessage(msg)}</div>` : ""}${err ? `<div class="error" role="alert">${formatMessage(err)}</div>` : ""}${summarySections}${assetsUnread ? "" : renderAssetAddSection(ctx)}<section class="card"><h2>${escapeHtml(monthLabel)} 결제수단별 흐름</h2>${unregChips ? `<div class="unregBox"><b>미등록 결제수단 ${numberWithCommas(unregistered.length)}개</b><p>거래에 나온 결제수단을 자산으로 등록하면 카드 사용액 계산과 자산 요약이 더 정확해집니다.</p><div class="presetRow">${unregChips}</div></div>` : ""}<div class="tableWrap abStackWrap" tabindex="0" aria-label="결제수단별 흐름 표"><table class="abStackTable"><thead><tr><th>결제수단</th><th>지출 건수</th><th>지출</th><th>수입</th><th>상태</th></tr></thead><tbody>${methodRows}</tbody></table></div></section><section class="card"><h2>카드 실적·결제수단 참고 글</h2><p class="note">전월 실적을 채울 때의 손익분기와 계좌 현금흐름은 공개 계산표에서 직접 계산해 볼 수 있습니다. 카드 공제 문턱을 넘긴 뒤의 결제수단 점검은 정리 글로 읽을 수 있습니다.</p><p class="abLinkRow"><a href="/card-income-deduction-basics">카드 소득공제와 11~12월 결제수단</a> · <a href="/card-spending-threshold">카드 전월 실적 손익 계산표</a> · <a href="/cash-flow-table">계좌 범위 현금흐름 계산표</a></p></section></main></body></html>`);
 }
 
 async function buildProductionOpsAudit(env) {
@@ -28810,7 +28872,7 @@ function buildBudgetAlertPolishModel({ month, selectedHousehold = null, rows = [
   const rate = totalBudget ? Math.round((spent / totalBudget) * 100) : 0;
   const projectedRate = totalBudget && forecastExpense != null ? Math.round(forecastExpense / totalBudget * 100) : null;
   const pendingState = !recurringAvailable ? "unavailable" : !sameMonth ? "deferred" : "complete";
-  const inBudget = (category) => budget.basis !== "category" || budget.categoryAlerts.some(b => safeArray(b.categories).includes(normalizeText(category || "기타")));
+  const inBudget = budgetCategoryScope(budgets).includes; // V22.9.185 L10: 예산 화면과 같은 판정 하나를 쓴다
   const activeRecurring = recurringAvailable ? recurring.filter((r) => isOutgoingRecurringRule(r) && inBudget(r.category)) : null;
   // V22.9.79 V78 S-2: 반영 대기는 홈 ‘앞으로 나갈 돈’과 같은 판정(pendingRecurringRules: 그 달 표식 또는 그 달 기록이 있으면 반영됨)이다.
   // 예전에는 표식(last_applied_month)만 봐서, 표식 저장이 늦은 달에는 이미 기록된 고정지출을 한 건 더 셌다.
@@ -31469,7 +31531,7 @@ async function handleSettlementSummaryPage(request, env, url) {
     : settlementError
       ? `<div class="error">정산 상태를 저장하지 못했습니다. 확인 체크와 관리 권한을 확인해 주세요.</div>`
       : "";
-  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button>${keepAll}</form></section>${treasurerCard}${marks ? `${statusCard}<section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people, extraHidden: keepAll })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원${!showAll && settled.done.length ? ` (정산 완료한 ${settledCountTextV229173(settled.done)} 뺌)` : ""}<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><span id="settlementComplete" style="scroll-margin-top:84px"></span><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete && completeBlocked ? `<p class="note">${completeBlocked}</p>` : canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label>${completeHint}<button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${unlistedNote}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section>` : marksFailedCard}</main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
+  return htmlResponse(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="robots" content="noindex,nofollow"/><title>${escapeHtml(appName(env))} · 고급 정산</title><style>*{box-sizing:border-box}body{margin:0;background:#f7f8fb;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif}.wrap{max-width:1120px;margin:0 auto;padding:16px}.hero,.card{background:#fff;border:1px solid #e8edf4;border-radius:24px;padding:20px;margin:12px 0;box-shadow:0 12px 30px rgba(15,23,42,.055)}.hero{background:linear-gradient(135deg,#111827,var(--ab12-action,#0f766e));color:#fff}.hero p{color:#ccfbf1;line-height:1.6}.filters{display:grid;grid-template-columns:1fr 150px 160px 100px;gap:8px}.filters select,.filters input,.filters button,.weight input{height:44px;border:1px solid #d1d5db;border-radius:14px;background:#fff;padding:0 11px;font:inherit}.filters button,button{background:#111827;color:#fff;border:0;font-weight:1000}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.metric{background:#fff;border:1px solid #e8edf4;border-radius:19px;padding:15px}.metric span{display:block;color:#64748b;font-size:12px;font-weight:900}.metric b{display:block;font-size:23px;margin-top:4px}.tableWrap{overflow:auto;border:1px solid #e8edf4;border-radius:18px}table{width:100%;border-collapse:collapse;min-width:680px}td,th{border-bottom:1px solid #e8edf4;padding:10px;text-align:left;font-size:13px}.plus{color:#166534;font-weight:700}.minus{color:#b91c1c;font-weight:700}.zero{color:#64748b;font-weight:1000}.weightGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}.weight{display:grid;gap:5px;border:1px solid #e5e7eb;border-radius:16px;padding:11px}.weight span{font-weight:1000}.weight small{color:#64748b}.itemGrid{display:grid;gap:9px;margin:10px 0}.itemSplit{border:1px solid #e5e7eb;border-radius:17px;padding:13px}.itemSplit span{display:block;color:#64748b;font-size:12px;margin-top:4px}.checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.checks label{background:#f8fafc;border-radius:999px;padding:7px 10px;font-size:12px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;border-radius:13px;padding:0 12px;text-decoration:none;color:#fff!important;cursor:pointer}.light{background:#eff6ff!important;color:#1e3a8a!important}.note,.copy,.ok,.error{border-radius:16px;padding:12px;line-height:1.6}.note,.copy{background:#f8fafc;border:1px solid #e5e7eb;color:#475467;overflow-wrap:anywhere}.ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46}.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}.muted{color:#64748b;line-height:1.6}.complete{display:grid;gap:8px}.complete input[type=text]{width:100%;border:1px solid #cbd5e1;border-radius:14px;padding:11px;font:inherit}@media(max-width:760px){.wrap{padding:12px}.filters{grid-template-columns:1fr}.btn,button{width:100%;margin:4px 0}.checks{display:grid}.hero h1{font-size:25px}}</style></head><body>${renderUnifiedNav("settlement", { month, householdId: selected.id, householdName: householdChoiceLabelV229118(selected, access.households) || selected.name, role: String(selected.role || "") })}<main class="wrap">${message}${error}${refundParts?.flashHtml || ""}<section class="hero"><h1>고급 정산</h1><p>${escapeHtml(selected.name || "가계부")} · 동일, 비율, 인원수, 품목별 참여자 중 실제 모임 규칙에 맞는 방식을 선택하세요.</p><form class="filters" method="get" action="/settlement-summary"><select name="household_id">${opts}</select><input type="month" name="month" value="${escapeHtml(month)}"/><select name="mode" aria-label="정산 방식">${modeOptions}</select><button type="submit">조회</button>${keepAll}</form></section>${treasurerCard}${marks ? `${statusCard}<section class="card"><h2>${escapeHtml(modeLabel)} 설정</h2><p class="abLinkRow">${refundLink}</p><p class="note">${refundNotice}</p>${renderSettlementConfig({ mode, members, rows, weights, itemParticipants, month, householdId: selected.id, people: model.people, extraHidden: keepAll })}</section>${refundParts?.sectionHtml || ""}<section class="grid"><div class="metric"><span>정산 대상 지출</span><b>${numberWithCommas(model.totalExpense)}원</b></div><div class="metric"><span>참여자</span><b>${numberWithCommas(model.participantCount)}명</b></div><div class="metric"><span>평균 부담</span><b>${numberWithCommas(model.share)}원</b></div><div class="metric"><span>지출 건수</span><b>${numberWithCommas(model.itemCount)}건</b></div><div class="metric"><span>송금 제안</span><b>${numberWithCommas(model.transfers.length)}건</b></div>${refundParts?.metricHtml || ""}</section>${model.unknownPaid ? `<section class="card"><div class="error">지출자 미지정 ${numberWithCommas(model.unknownPaid)}원은 정산에서 제외했습니다. 기록 화면에서 지출자를 지정한 뒤 다시 계산하세요.</div></section>` : ""}<section class="card"><h2>참여자별 정산</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>참여자</th><th>낸 금액</th><th>부담액</th><th>정산 상태</th></tr></thead><tbody>${renderSettlementRows(model)}</tbody></table></div></section><section class="card"><h2>송금 횟수를 줄인 제안</h2><div class="tableWrap abStackWrap"><table class="abStackTable"><thead><tr><th>보낼 사람</th><th>받을 사람</th><th>금액</th></tr></thead><tbody>${renderTransferRows(model.transfers)}</tbody></table></div><p class="muted">받을 금액과 보낼 금액을 큰 순서로 맞춰 불필요한 교차 송금을 줄였습니다. 실제 송금 전에 참여자와 금액을 확인하세요.</p></section><section class="card"><h2>공유 문구</h2><div class="copy" id="settlementCopy">${escapeHtml(selected.name || "가계부")} ${escapeHtml(month)} 정산<br/>${refundNotice}<br/>방식: ${escapeHtml(modeLabel)}<br/>총 지출: ${numberWithCommas(model.totalExpense)}원${settled.done.length ? (showAll ? `<br/>※ 정산 완료한 ${settledCountTextV229173(settled.done)}까지 넣은 참고용 계산이에요. 이미 주고받은 돈이 들어 있어요.` : ` (정산 완료한 ${settledCountTextV229173(settled.done)} 뺌)`) : ""}<br/>참여자: ${numberWithCommas(model.participantCount)}명<br/><br/>${escapeHtml(transferText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copySettlement">문구 복사</button><a class="btn light" href="/app?month=${encodeURIComponent(month)}&household_id=${encodeURIComponent(selected.id)}#quick">기록 추가</a></p></section><section class="card"><h2>정산 완료·이력</h2><span id="settlementComplete" style="scroll-margin-top:84px"></span><p class="note">${refundNotice} 완료 이력은 저장 당시 일반 정산 결과입니다. 과거 이력은 다시 계산하거나 변경하지 않습니다.</p>${canComplete && completeBlocked ? `<p class="note">${completeBlocked}</p>` : canComplete ? `<form class="complete" method="post" action="/my/settlement/save"><input type="hidden" name="household_id" value="${escapeHtml(selected.id)}"/><input type="hidden" name="month" value="${escapeHtml(month)}"/><input type="hidden" name="mode" value="${escapeHtml(mode)}"/>${completionHidden}<input type="text" name="note" placeholder="예: 7월 여행 정산 완료" maxlength="160"/><label><input type="checkbox" name="confirmed" value="yes" required/> ${refundParts?.confirmText || "참여자와 환급 미리보기 계산이 포함되지 않은 금액을 확인했고 완료 이력으로 저장합니다."}</label>${completeHint}<button type="submit">정산 완료로 저장</button></form>` : `<p class="note">소유자·관리자가 완료 상태를 저장할 수 있습니다.</p>`}${unlistedNote}${renderSettlementHistory(history)}</section><section class="card"><h2>공동 생활비·정산 참고 계산표</h2><p class="note">소득·이용량·합의 비율 비교나 중도 입퇴거 일할 계산이 필요할 때 공개 계산표에서 바로 비교할 수 있습니다.</p><p><a class="btn light" href="/shared-living-cost-rules">공동 생활비 4가지 분담 계산표</a><a class="btn light" href="/roommate-shared-ledger">중도 입퇴거 일할 계산표</a><a class="btn light" href="/group-accountbook">공동 가계부·모임 정산 가이드</a></p></section>` : marksFailedCard}</main><script>(function(){var b=document.getElementById('copySettlement'),box=document.getElementById('settlementCopy');if(!b||!box)return;b.addEventListener('click',function(){var text=box.innerText;var done=function(){b.textContent='복사됨';};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done);else{window.prompt('복사하세요',text);}});})();</script></body></html>`);
 }
 
 async function handleMeetingArchiveGuidePage(request, env, url) {
@@ -40481,6 +40543,12 @@ function recurringCronBudgetStop(err) {
   return String(err?.code || "") === "supabase_subrequest_budget_before_dispatch" || /supabase_subrequest_budget_before_dispatch/.test(safeError(err));
 }
 
+// V22.9.185: 저장소가 이 요청만이 아니라 모두를 거절하는 상태다(인증 401·403, 전송량·요금 한도 402, 너무 잦은 요청 429). 그 규칙의 값이 틀려 거절된 것(400·409·422)과
+// 다르다 — 예전에는 이것도 ‘확실히 거절된 규칙’ 으로 처리해 끝난 것으로 쳤다. 말일 규칙은 다음 날 실행이 지난달 몫을 다시 보지 않아 그 달 지출이 말없이 빠졌다.
+function recurringStorageRefusedAllV229185(err) {
+  return /^Supabase (?:401|402|403|429)\b/.test(safeError(err) || "");
+}
+
 function recurringCronInList(values = []) {
   return `(${values.map((value) => `"${String(value).split("\"").join("")}"`).join(",")})`;
 }
@@ -40726,6 +40794,8 @@ async function runRecurringAutoApplyUnlocked(env, opts = {}) {
               if (recurringCronBudgetStop(rowError)) { halted = "budget"; break; }
               if (isUncertainStorageWrite(rowError)) { stats.failed++; report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`); halted = "error"; break; }
               if (isUniqueConstraintError(rowError)) { stats.deduplicated++; confirmed.push(item.rule); continue; }
+              // V22.9.185: 저장소가 모두를 거절하면 여기서 멈추고 남긴다(결과를 모르는 저장과 같다 — 다음 실행이 지난달 몫까지 이어서 넣는다).
+              if (recurringStorageRefusedAllV229185(rowError)) { stats.failed++; report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`); halted = "error"; break; }
               stats.failed++; done.add(String(item.rule.id));
               report(`${item.row.household_id}:${String(item.rule.id || "")}:${safeError(rowError)}`);
             }
@@ -41263,6 +41333,24 @@ async function cleanupTransactionAuditRetentionV22995(env = {}) {
   } catch (err) {
     report("audit_retention_error", `${phase}:${scheduledRunErrorCode(err)}`);
     return { ...result, ok: false, error: "audit_cleanup_failed", audit_more: true };
+  }
+}
+
+// V22.9.185 L1: 카카오에서 지운 기록의 되살리기 자료(24시간)와 수정 창(몇 분)은 그 사람이 다시 지우거나 고칠 때만 바뀌어, 다시 쓰지 않는 사람의 지운 기록 내용이 설정 표에 기한 없이 남았다.
+// 마지막으로 쓴 지 사흘이 지난 줄(둘 다 이미 기한이 지난 것)을 매일 예약 실행의 정리 단계에서 한 번에 지운다. 감사 정리의 떼어 둔 몫에서 한 번이 남을 때만 하고(모자라면 다음 날),
+// 실패는 운영 이벤트(warn)만 남긴다 — 실행 전체를 일부 처리로 올리지 않는다.
+const KAKAO_EDIT_ROWS_KEEP_DAYS_V229185 = 3;
+async function cleanupKakaoEditRowsV229185(env = {}) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
+  const budget = env.__AB_DB_BUDGET;
+  if (budget && Number(budget.used || 0) + 1 > Number(budget.limit || 0)) return false;
+  const quoted = (text) => encodeURIComponent(`"${text}"`), cutoff = new Date(qaFixedNowMs() - KAKAO_EDIT_ROWS_KEEP_DAYS_V229185 * 86400000).toISOString();
+  try {
+    await supabase(env, `/rest/v1/accountbook_settings?or=(key.like.${quoted("kakao_edit_undo_v4:%")},key.like.${quoted("kakao_edit_v4:%")})&updated_at=lt.${encodeURIComponent(cutoff)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    return true;
+  } catch (err) {
+    rememberOpsEvent({ kind: "kakao_edit_rows_cleanup_failed", severity: "warn", path: "/cron/kakao-edit-rows", method: "SCHEDULED", detail: scheduledRunErrorCode(err) });
+    return false;
   }
 }
 
@@ -46261,7 +46349,7 @@ async function handleMyRecurringSave(request, env) {
     // V22.9.169 R-1(Codex 재검토 P2): 지출자를 고치라는 안내는 그 사람을 고를 수 있음을 확인했을 때만이다 — 참여자를 읽지 못하면 고치라고 하지 않는 안내다
     // (예전에는 읽기가 실패하면 조회 전용인 사람을 지출자로 고치라고 했다). 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남으므로
     // 하나를 지워 달라는 안내다(recurring_saved_other_recorded_applied). 참여자 읽기는 이 안내가 필요할 때만 한 번이다(이 옛 길은 만들 때 참여자를 읽지 않는다).
-    let savedMsgV229169 = "recurring_saved";
+    let savedMsgV229169 = applied.recordedThisMonthV229185 ? "recurring_saved_month_recorded" : "recurring_saved";
     if (applied.otherMemberRecorded) {
       savedMsgV229169 = "recurring_saved_other_recorded_keep";
       if (monthEndV229169 === "applied" || monthEndV229169 === "deduplicated") savedMsgV229169 = "recurring_saved_other_recorded_applied";
@@ -46334,7 +46422,12 @@ async function markRecurringAppliedIfRecordedThisMonth(env, householdId, row, ro
     info.otherMemberRecorded = !recorded && strict.length > 0;
     info.otherMemberIds = info.otherMemberRecorded ? [...new Set(strict.map((item) => String(item.user_id || "")).filter(Boolean))] : [];
   }
-  if (recorded) row.last_applied_month = thisMonth;
+  // V22.9.185: 이번 달 몫을 넣지 않는다는 것을 저장 안내가 알린다(recurring_saved_month_recorded). 예전에는 말이 없어, 이름·금액이 같은 다른 지출(카드가 다른 두 보험료
+  // 등)을 새로 등록한 사람은 첫 달이 빠진 줄 몰랐다 — 화면은 ‘모두 기록했어요’ 라고 했다. 판정은 그대로다(같은 지출이 두 번 들어가지 않는 쪽).
+  if (recorded) {
+    row.last_applied_month = thisMonth;
+    if (info && typeof info === "object") info.recordedThisMonthV229185 = true;
+  }
   return recorded;
 }
 
@@ -47573,10 +47666,23 @@ function householdScreenRowsLogicV229154(hid = "") {
     // V22.9.184: 월급날 기준 보기 줄(payday-view:v1:<가계부>:<사용자> — my/payday-view-v229184.js)도 같다.
     ...["cursor:v1", "home-layout:v1", "settled-marks:v1", "bulk-undo:v1", "payday-view:v1"].map((prefix) => `key.like.${encodeURIComponent(postgrestQuotedValueV22979(`${prefix}:${hid}:%`))}`),
     roomReauthHouseholdRowsLogicV229154(hid),
+    // V22.9.185 L1: 이 가계부의 기록을 고치던 카카오 수정 창(kakao_edit_v4:<대화>:<사람> — 값에 기록 내용·금액과 가계부 번호)도 지운다. 지운 기록의 되살리기 자료는 다른 가계부의
+    // 몫이 함께 들어 있을 수 있어 아래 sweepDeletedHouseholdRowsV229154 가 이 가계부 몫만 뺀다.
+    `and(key.like.${encodeURIComponent(postgrestQuotedValueV22979("kakao_edit_v4:%"))},value.like.${encodeURIComponent(postgrestQuotedValueV22979(`%"householdId":"${hid}"%`))})`,
     // V22.9.157 총무 정산의 스위치·기본값 줄(값에 사용자 id) — 정확히 같은 키(eq)라 와일드카드가 없다. 같은 DELETE 한 번에 들어 호출 수는 그대로다.
     // V22.9.183 매달 같은 예산의 두 줄도 같은 방식이다(남으면 예약 실행이 ‘지운 가계부’ 로 보고 치운다).
     ...[treasurerSwitchKeyV229157(hid), treasurerDefaultsKeyV229157(hid), ...Object.values(monthlyBudgetKeysV229183(hid))].map((key) => `key.eq.${encodeURIComponent(postgrestQuotedValueV22979(key))}`),
   ].filter(Boolean).join(",");
+}
+
+// V22.9.185 L1: 카카오 되살리기 자료(kakao_edit_undo_v4: — 지운 기록 최대 10건의 내용·금액)에서 지운 가계부의 몫을 뺀 값. 그 가계부 몫이 없으면 null(고치지 않는다), 남는 몫이
+// 없으면 빈 값이다. 예전에는 가계부를 영구 삭제해도 그 사람이 다음에 카톡에서 기록을 지울 때까지 남았다(처리방침 = 가계부 데이터는 영구 삭제할 때까지).
+function kakaoUndoWithoutHouseholdV229185(value = "", hid = "") {
+  let saved = null;
+  try { saved = JSON.parse(String(value || "")); } catch (_) { return null; }
+  const items = kakaoEditUndoItemsV4(saved), left = items.filter((item) => String(item?.row?.household_id || "") !== hid);
+  if (left.length === items.length) return null;
+  return left.length ? JSON.stringify({ mark: saved.mark, items: left, expires_at: saved.expires_at }) : "";
 }
 
 // V22.9.154 재검토 #6·#8: 지운 가계부를 가리키는 줄의 정리(가계부 잠금 밖) — 삭제 직후(purgeHouseholdData)와 관리 화면 ‘남은 줄 정리’
@@ -47612,13 +47718,16 @@ async function sweepDeletedHouseholdRowsV229154(env, hid = "", pending = new Set
   }
   // V22.9.37 감사 H5: 참여자마다 선택 상태를 읽고 지우던 왕복(참여자 수에 비례)을 조회 한 번·upsert 한 번으로 줄인다.
   // purge RPC 가 같은 행을 지우므로 여기서는 늦게 남은 행만 비운다.
+  // V22.9.185 L1: 같은 조회·같은 저장 한 번에 카카오 되살리기 자료에서 이 가계부 몫을 뺀다(호출 수는 그대로).
   try {
-    const selections = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?key=like.${encodeURIComponent("kakao_selected_household_v2251:*")}&value=eq.${encodeURIComponent(hid)}&select=key&order=key.asc`, { maxRows: 1000 });
+    const quoted = (text) => encodeURIComponent(postgrestQuotedValueV22979(text));
+    const found = await fetchPostgrestRows(env, `/rest/v1/accountbook_settings?or=(and(key.like.${quoted("kakao_selected_household_v2251:%")},value.eq.${quoted(hid)}),and(key.like.${quoted("kakao_edit_undo_v4:%")},value.like.${quoted(`%${hid}%`)}))&select=key,value&order=key.asc`, { maxRows: 1000 });
+    const selections = found.map((row) => ({ key: String(row.key || ""), value: String(row.key || "").startsWith("kakao_edit_undo_v4:") ? kakaoUndoWithoutHouseholdV229185(row.value, hid) : "" })).filter((row) => row.value !== null);
     if (selections.length) {
       await supabase(env, "/rest/v1/accountbook_settings?on_conflict=key", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(selections.map((row) => ({ key: String(row.key || ""), value: "" }))),
+        body: JSON.stringify(selections),
       });
     }
   } catch (err) {
@@ -48522,10 +48631,11 @@ async function fetchObservationMonthRows(env, householdId, month) {
 
 // V22.9.79 V78 S-2: 그 달 고정지출 반영 표식(raw_text recurring:<규칙 id>:<달>)이 달린 기록만 좁게 읽는다. 홈·예산 알림과 같은
 // ‘반영됨’ 판정(그 달 표식 또는 그 달 기록)을 그 달 기록 전체 없이 하려는 화면(/reserve-plans)이 쓴다. 실패하면 던진다.
+// V22.9.185 L7: 그달에 실제로 기록된 금액·날짜·구분·분류·결제수단도 함께 읽는다(같은 줄 — 조회 수는 그대로).
 async function fetchRecurringMarkerRows(env, householdId = "", month = "") {
   if (!householdId || !validMonth(month)) return [];
   const params = new URLSearchParams();
-  params.set("select", "raw_text");
+  params.set("select", "raw_text,amount,transaction_date,type,category,payment_method");
   params.set("household_id", `eq.${householdId}`);
   params.set("transaction_date", `gte.${month}-01`);
   params.append("transaction_date", `lt.${nextMonthStart(month)}`);
@@ -48618,8 +48728,19 @@ function budgetCategoryNames(category = "", explicit = null) {
   return [...new Set([key, ...(legacy ? LEGACY_CATEGORY_SPLITS[legacy].map(normalizeText) : [])])];
 }
 
+// V22.9.185 L10: 예산 이름과 기록의 분류 이름은 빈칸·대소문자만 다르면 같은 분류로 견준다 — ‘생활 용품’ 으로 적힌 지출이 ‘생활용품’ 예산에 잡히지 않고 ‘예산 밖’ 이 됐다(사용자 분류 이름이 겹치는지 볼 때의
+// 열쇠 settings/categories-keywords.js userCategoryNameKeyV229171 과 같은 규칙). 똑같은 이름의 예산 줄이 따로 있으면 예전처럼 그 줄에서만 센다.
+const budgetNameKeyV229185 = (name = "") => normalizeText(name).replace(/\s+/g, "").toLowerCase();
+// 이름으로 예산 줄(budgetSummary 의 categoryAlerts) 찾기: 똑같은 이름 → 다듬은 이름 → 빈칸·대소문자만 다른 이름 → 그 이름을 함께 세는 줄.
+function findBudgetRowV229185(alerts = [], name = "") {
+  const list = safeArray(alerts), key = normalizeText(name), loose = budgetNameKeyV229185(name);
+  return list.find((b) => b.category === name) || list.find((b) => normalizeText(b.category) === key)
+    || list.find((b) => budgetNameKeyV229185(b.category) === loose) || list.find((b) => safeArray(b.categories).includes(key)) || null;
+}
+
 function budgetCategoryMatches(category = "", transactionCategory = "") {
-  return budgetCategoryNames(category).includes(normalizeText(transactionCategory || "기타"));
+  const key = budgetNameKeyV229185(transactionCategory || "기타");
+  return budgetCategoryNames(category).some((name) => budgetNameKeyV229185(name) === key);
 }
 
 // V22.9.79 V76 W-7: 예산과 견주는 지출의 범위(어느 분류가 예산 안인가)를 한 함수로 정한다. budgetSummary(예산 화면·홈·카카오)와
@@ -48636,11 +48757,12 @@ function budgetCategoryScope(budgets = []) {
   const explicitCategories = new Set(categoryBudgets.map((b) => normalizeText(b.category)));
   const groups = categoryBudgets.map((b) => ({ budget: b, categories: budgetCategoryNames(b.category, explicitCategories) }));
   const covered = new Set(groups.flatMap((group) => group.categories));
+  const coveredKeys = new Set([...covered].map(budgetNameKeyV229185));
   const basis = categoryBudgetTotal ? "category" : "total";
   return {
     basis, covered, groups, categoryBudgetTotal, explicitTotalBudget,
     totalBudget: categoryBudgetTotal || explicitTotalBudget,
-    includes: (category) => basis !== "category" || covered.has(normalizeText(category || "기타")),
+    includes: (category) => basis !== "category" || coveredKeys.has(budgetNameKeyV229185(category || "기타")),
   };
 }
 
@@ -48653,6 +48775,14 @@ function budgetSummary(rows = [], budgets = [], { refundDeductions = [] } = {}) 
   for (const r of expenseRows) {
     const c = normalizeText(r.category || "기타");
     byCategory[c] = (byCategory[c] || 0) + Number(r.amount || 0);
+  }
+  // V22.9.185 L10: 예산 줄과 빈칸·대소문자만 다른 이름으로 적힌 지출은 그 줄에 넣는다(카드·사용 내역·예산 밖 합계가 같은 목록을 쓴다).
+  if (basis === "category") for (const name of Object.keys(byCategory)) {
+    if (covered.has(name)) continue;
+    const key = budgetNameKeyV229185(name), same = scope.groups.filter((group) => group.categories.some((own) => budgetNameKeyV229185(own) === key));
+    if (!same.length) continue;
+    covered.add(name);
+    for (const group of same) group.categories.push(name);
   }
   // V22.9.80 V76 M-7: 연결한 환불(refundDeductions, 플래그가 켜진 화면만 넘긴다)을 원지출 분류의 사용액에서 뺀다.
   // 분류 사용액은 0 아래로 내리지 않고, 지출 합계는 refundDeductionApplied 규칙(지출보다 큰 환불은 남는 몫을 수입으로)이다.
@@ -48821,9 +48951,7 @@ function budgetAlertText(rows = [], budgets = [], category = "") {
   // Returns a short staged alert string for the *saved category* (or total fallback).
   // Empty when under 80% — we only surface 주의/초과 as an alert.
   const summary = budgetSummary(rows, budgets);
-  const catBudget = summary.categoryAlerts.find(b => b.category === category)
-    || summary.categoryAlerts.find(b => normalizeText(b.category) === normalizeText(category))
-    || summary.categoryAlerts.find(b => b.categories.includes(normalizeText(category)));
+  const catBudget = findBudgetRowV229185(summary.categoryAlerts, category);
   let name = "", info = null;
   if (catBudget) { name = catBudget.category; info = budgetStageInfo(catBudget.spent, catBudget.budget); }
   else {
@@ -48840,9 +48968,7 @@ function budgetAlertText(rows = [], budgets = [], category = "") {
 
 function budgetFeedbackLine(rows = [], budgets = [], category = "") {
   const summary = budgetSummary(rows, budgets);
-  const categoryBudget = summary.categoryAlerts.find(b => b.category === category)
-    || summary.categoryAlerts.find(b => normalizeText(b.category) === normalizeText(category))
-    || summary.categoryAlerts.find(b => b.categories.includes(normalizeText(category)));
+  const categoryBudget = findBudgetRowV229185(summary.categoryAlerts, category);
   if (categoryBudget) {
     const budget = Number(categoryBudget.budget || 0);
     const spent = Number(categoryBudget.spent || 0);
@@ -48966,14 +49092,12 @@ function kakaoCategoryUsageV229162(rows = [], budgets = [], category = "", { ref
   const summary = budgetSummary(list, budgets, { refundDeductions: deductions });
   const name = String(category || "").trim() || "기타";
   const key = normalizeText(name);
-  const own = summary.categoryAlerts.find((b) => b.category === name)
-    || summary.categoryAlerts.find((b) => normalizeText(b.category) === key)
-    || summary.categoryAlerts.find((b) => b.categories.includes(key)) || null;
+  const own = findBudgetRowV229185(summary.categoryAlerts, name);
   // V22.9.162(Codex 처음 검토 P1): 쓴 돈·건수에 드는 이름. 같은 이름의 분류별 예산 줄이 이 분류를 덮으면 그 줄의 이름들(‘남은예산’ 과 같은 값 — 옛 ‘외식’ 예산 줄은
   // 배달·편의점까지 센다, V22.9.79 D-4)이고, 그 밖(예산 없음·전체 예산만·상위 분류 예산·이 분류를 덮지 않는 예산)은 거래의 실제 분류 — 그 분류가 묶음 분류(식비·
   // 교통/차량 등 — LEGACY_CATEGORY_SPLITS)면 그 아래 분류까지 — 만 더한다. 예전에는 예산 줄을 펼치는 규칙(budgetCategoryNames)을 거래 누적에도 써, 예산이 없는
   // 달의 ‘외식’ 이 배달까지 더해 ‘외식 35,000원 · 2건’(외식 12,000원 1건)이 됐다.
-  const ownRow = own && normalizeText(own.category) === key;
+  const ownRow = own && budgetNameKeyV229185(own.category) === budgetNameKeyV229185(name);
   const names = ownRow ? [...own.categories] : kakaoTransactionCategoryNamesV229162(name);
   const byCategory = Object.create(null), counts = Object.create(null), labels = Object.create(null);
   for (const row of list) {
@@ -61145,7 +61269,7 @@ async function handleRecurringSave(request, env) {
     const otherPickableV229169 = safeArray(applied.otherMemberIds).some((id) => spenderEligibleAsJob(members, id));
     // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어갔으면 지출자를 고쳐도 두 기록이 남는다 — 하나를 지워 달라는 안내다.
     const monthEndAppliedV229169 = monthEndV229169 === "applied" || monthEndV229169 === "deduplicated";
-    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : "recurring_saved";
+    const savedCode = inserted && applied.otherMemberRecorded ? (monthEndAppliedV229169 ? "recurring_saved_other_recorded_applied" : otherPickableV229169 ? "recurring_saved_other_recorded" : "recurring_saved_other_recorded_keep") : inserted && applied.recordedThisMonthV229185 ? "recurring_saved_month_recorded" : "recurring_saved";
     const savedTo = addQueryToUrl(returnTo, toRecurringScreen ? { msg: savedCode, added: addedId } : { msg: savedCode });
     return redirectResponse(toRecurringScreen ? `${savedTo.replace(/#.*$/, "")}#rp-${encodeURIComponent(addedId)}` : savedTo);
   } catch (err) {
@@ -65552,6 +65676,8 @@ function formatMessageText(msg) {
     recurring_saved_other_recorded_keep: "정기 항목을 저장했어요. 이번 달 같은 금액·내용의 기록이 다른 참여자 이름으로 있어요. 이 항목의 이번 달 자동 반영은 그대로 진행되니, 같은 거래이면 자동 반영된 뒤 두 기록 가운데 하나를 지워 주세요.",
     // V22.9.169 R-1(Codex 재검토 P2): 말일에 저장 직후 이번 달 몫이 이미 들어간 때 — 지출자를 고쳐도 두 기록이 남는다.
     recurring_saved_other_recorded_applied: "정기 항목을 저장했어요. 이번 달 몫은 바로 반영됐는데, 같은 금액·내용의 기록이 다른 참여자 이름으로도 있어요. 같은 거래이면 두 기록 가운데 하나를 지워 주세요.",
+    // V22.9.185: 이름·금액이 같은 이번 달 기록이 있어 새 항목의 이번 달 몫을 넣지 않을 때.
+    recurring_saved_month_recorded: "정기 항목을 저장했어요. 이번 달에는 이름과 금액이 같은 기록이 이미 있어 이번 달 몫은 넣지 않아요. 다른 거래이면 이번 달 것만 직접 기록해 주세요.",
     account_reauth_verified: "본인 확인이 끝났어요. 5분 안에 카카오 로그인 연결을 진행해 주세요.",
     // V22.9.152: 카카오 계정으로 본인 확인(로그인 이름·비밀번호를 정하는 길)을 마친 뒤. 예전에는 위 문장(비밀번호로 확인한 뒤 카카오를 잇는 길)을 같이 써
     // 1번 칸의 ‘2번에서 정하세요’ 와 어긋났다.
@@ -77460,7 +77586,9 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
             quickReplies: [["연결하기", "연결하기"], ["아니요", "아니요"]],
           }, {
             text: [
-              `연결 질문을 닫았어요. 이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요.` : "연결 전이라 저장되지 않아요."}`,
+              // V22.9.185: 질문을 닫게 한 말(기록일 수 있다)은 저장하지 않았다고 알린다 — 예전에는 ‘계속 … 저장돼요’ 만 나가 방금 보낸 것도 저장된 줄 알기 쉬웠다.
+              "연결 질문을 닫았어요. 방금 보낸 내용은 저장하지 않았어요.",
+              `이 단톡방의 기록은 ${currentName ? `계속 ‘${currentName}’ 가계부에 저장돼요. 기록하려면 같은 내용을 다시 보내 주세요.` : "연결 전이라 저장되지 않아요."}`,
               `‘${targetName || "새"}’ 가계부로 ${currentName ? "바꾸려면" : "연결하려면"} ‘가계부전환’을 눌러 주세요.`,
             ].join("\n"),
             quickReplies: [["가계부전환", "가계부전환"], ["기록방법", "기록방법"]],
@@ -77488,22 +77616,31 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     }
     const all = await fetchUserHouseholds(env, user.id);
     const ids = safeArray(state.data?.household_ids).map(String);
-    const candidates = all.filter((h) => ids.includes(String(h.id)) && !["pending", "blocked"].includes(String(h.role || "member")));
+    // V22.9.185: 번호는 목록을 보여 줄 때의 차례(household_ids)로 푼다. 예전에는 지금 목록에서 다시 세어, 그 사이 웹에서 나갔거나 없어진 가계부가 앞에 있으면
+    // [2. 캠핑모임] 단추가 셋째 가계부를 골랐다(이후 기록이 다른 가계부에 쌓인다). 없어진 자리의 번호는 아무것도 고르지 않고 새 목록으로 다시 묻는다.
+    const activeById = new Map(all.filter((h) => !["pending", "blocked"].includes(String(h.role || "member"))).map((h) => [String(h.id), h]));
+    const slots = ids.map((id) => activeById.get(id) || null);
+    const candidates = slots.filter(Boolean);
+    // 목록을 다시 보일 때는 번호가 새로 매겨진다 — 자리가 빠졌으면 그 차례를 함께 적는다(그대로면 쓰지 않는다).
+    const relistV229185 = async (patch = null) => {
+      if (!patch && candidates.length === ids.length) return;
+      await saveKakaoFlowState(env, user.id, payload, { ...state, data: { ...safeObject(state.data), household_ids: candidates.map((h) => h.id), ...safeObject(patch) } });
+    };
     if (!candidates.length) {
       await clearKakaoFlowState(env, user.id, payload);
       return { text: "선택하려던 가계부가 삭제되었거나 권한이 변경됐어요. ‘시작’을 입력해 현재 목록을 다시 확인해 주세요.", quickReplies: [["시작", "시작"]] };
     }
-    const chosen = parseKakaoHouseholdChoice(utterance, candidates);
+    const chosen = parseKakaoHouseholdChoice(utterance, slots);
     // V22.9.76 감사 D-6: 같은 이름의 가계부가 여럿이면 묻지 않고 첫 번째를 고르던 것을, 역할·만든 날을 붙인 목록에서 번호로 고르게 한다.
     if (chosen?.ambiguous) {
+      await relistV229185();
       return {
         text: [`‘${chosen.name}’ 이름의 가계부가 ${chosen.count}개예요. 어느 가계부인지 번호로 골라 주세요.`, "", ...kakaoHouseholdListLines(candidates)].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
       };
     }
     if (!chosen && isInviteCommand(utterance)) {
-      const nextState = { ...state, data: { ...safeObject(state.data), action: "invite" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: "invite" });
       return {
         text: ["초대코드를 확인할 가계부를 먼저 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -77513,8 +77650,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
       // V22.9.63 감사(단톡방 1): 단톡방에서 시작한 연결 선택이 "가계부 바꾸기" 같은 말에 1:1 선택으로 바뀌어, 방에서 고른 가계부가
       // 개인 대화의 선택 가계부가 되고 "이후 기록은 이 가계부 기준"이라는 틀린 안내가 나갔다. 방에서는 연결(bind)만 있다(V22.9.37 H2).
       const roomChoice = !!(state.data?.group_key || getKakaoBotGroupKey(payload));
-      const nextState = { ...state, data: { ...safeObject(state.data), action: roomChoice ? "bind" : "select" } };
-      await saveKakaoFlowState(env, user.id, payload, nextState);
+      await relistV229185({ action: roomChoice ? "bind" : "select" });
       return {
         text: [roomChoice ? "이 단톡방에 연결할 가계부를 선택해 주세요." : "사용할 가계부를 선택해 주세요.", "", ...kakaoHouseholdListLines(candidates), "", "번호 또는 가계부 이름을 입력해 주세요."].join("\n"),
         quickReplies: [...kakaoHouseholdChoiceQuickReplies(candidates), kakaoQr("취소", "취소")].filter(Boolean),
@@ -77523,6 +77659,7 @@ async function handlePreHouseholdGuidedFlow(env, { utterance, user, payload, nic
     if (!chosen) {
       // V22.9.159(제보 점검 2026-12-05 — K3 ②): 고르는 중 온 기록 말은 어느 가계부에도 쓰지 않는다. 저장하지 않았다고 알리고 같은 목록을 다시 보인다
       // (예전에는 ‘가계부를 찾지 못했어요’ 만 나가 기록이 버려진 줄 몰랐다). 고르기 실패로 세지 않는다 — 두 번째 기록에 선택이 멈추지 않는다.
+      await relistV229185();
       if (recordLike) {
         const text = [KAKAO_CHOICE_NOT_SAVED_V229159, "", ...kakaoHouseholdListLines(candidates)].join("\n");
         markKakaoNluOutcomeV229148(env, "flow_question", text);
@@ -85926,15 +86063,16 @@ function kakaoBulkMonthNumberV229173(month = "") {
   const short = `${Number(month.slice(5, 7))}월`;
   return kakaoBulkMonthV229173(short) === month ? short : `${month.slice(0, 4)}년${short}`;
 }
-const kakaoBulkMonthWordV229173 = (month = "") => (month === currentMonthKst() ? "이번 달" : kakaoBulkMonthNumberV229173(month));
 // 단톡방 단추는 이름(14자 이하)을 그대로 보낸다. 그보다 긴 말은 단추로 내지 않는다.
 function kakaoBulkButtonsV229173(words = []) {
   return words.filter((word) => word && word.length <= 14).map((word) => [word, word]);
 }
-const kakaoSettleDoneWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month)} 정산 완료`;
-const kakaoUnsettledWordV229173 = (month) => `${kakaoBulkMonthWordV229173(month)} 미정산 내역`;
+// V22.9.185 L8: 단추는 이번 달도 ‘12월 정산 완료’ 처럼 달 이름으로 보낸다. 예전의 [이번 달 정산 완료] 는 12월 31일 답에 남은 것을 1월 1일에 누르면 1월을 완료로 물었다(표시한 뒤 1월
+// 지출이 다음 정산에서 빠졌다). 사람이 ‘이번 달 정산 완료’ 라고 치는 길은 그대로다.
+const kakaoSettleDoneWordV229173 = (month) => `${kakaoBulkMonthNumberV229173(month)} 정산 완료`;
+const kakaoUnsettledWordV229173 = (month) => `${kakaoBulkMonthNumberV229173(month)} 미정산 내역`;
 // 그 달 정산을 다시 보는 말(‘정산’·‘11월 정산’). 지난 달에 한 일 뒤에 ‘정산’ 을 권하면 이번 달이 나온다.
-const kakaoSettlementWordV229173 = (month = "") => (!month || month === currentMonthKst() ? "정산" : `${kakaoBulkMonthWordV229173(month)} 정산`);
+const kakaoSettlementWordV229173 = (month = "") => (!month || month === currentMonthKst() ? "정산" : `${kakaoBulkMonthNumberV229173(month)} 정산`);
 const kakaoBulkButtonMonthV229173 = (text = "") => kakaoBulkMonthV229173(kakaoBulkNamedTextV229173(text).match(/^(?:\d{4}년)?\d{1,2}월/)?.[0] || "");
 
 // 승인 단추의 이름(14자까지). 정산 완료는 달과 건수, 지출자 바꾸기는 달과 누구→누구를 넣는다: 대화에 남은 앞 카드의 단추가 지금 확인을 승인하지 않게. 긴 이름은 앞 두 글자만 쓴다.
@@ -85973,7 +86111,7 @@ const kakaoBulkStaleReplyV229173 = (note, month = "", word = kakaoSettlementWord
 
 // 정산 답(정산 명령과 ‘지난달 정산 완료했어?’). 소유자·관리자에게는 그 달을 정산 완료로 표시하는 단추를 단다.
 // V22.9.176(단톡방만 — 1:1 답은 그대로):
-//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [이번 달 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
+//  · 아직 혼자 쓰는 방의 이번 달 정산(settlement.joinWord)에는 [나도 정산] 을 단다. 그때 [12월 정산 완료] 는 내지 않는다 — 혼자 표시해 두면 나중에 들어온 사람의 정산에서
 //    그 기록이 빠진다(‘이번 달 정산 완료’ 라고 치는 길은 그대로다).
 //  · 둘 이상이 나누는 방의 정산 답에는 맨 아래에 [다른 방에서도 쓰기] 를 단다(물은 사람이 누구든). 운영 변수로 끌 수 있다(response-builders.js kakaoInviteButtonOnV229176).
 // V22.9.178: range(기간 정산 — simple-commands.js parseKakaoSettleRangeV229178)를 받으면 그 기간 정산 답이다. 완료 단추는 그 기간의 완료 말이고(14자에 들 때만 — 아니면 답 글이

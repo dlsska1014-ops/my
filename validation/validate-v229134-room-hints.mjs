@@ -500,10 +500,10 @@ await scene("1:1 채팅의 없는 번호", async (fx) => {
 });
 
 // ── S-1. 정산 답 ─────────────────────────────────────────────────────────
-// V22.9.173: 방의 소유자·관리자가 부르면 ‘이번 달 정산 완료’ 단추가 붙는다. 400자를 넘는 답은 글 말풍선이 그대로이고 단추만 든 카드가 뒤따른다 — 정산 글은 첫 말풍선으로 본다.
+// V22.9.173: 방의 소유자·관리자가 부르면 그 달 ‘정산 완료’ 단추가 붙는다. 400자를 넘는 답은 글 말풍선이 그대로이고 단추만 든 카드가 뒤따른다 — 정산 글은 첫 말풍선으로 본다.
 const settleBubble = (reply) => reply.bubbles[0] || "";
 // V22.9.176: 둘 이상이 나누는 방의 정산 답에는 ‘다른 방에서도 쓰기’ 가 끝에 하나 더 붙는다(카드 제목은 그대로).
-const settleButtonAfter = (reply) => reply.bubbles.length === 2 && reply.bubbles[1] === "돈을 다 주고받았나요?" && reply.buttons.join("|") === "이번 달 정산 완료|다른 방에서도 쓰기";
+const settleButtonAfter = (reply) => reply.bubbles.length === 2 && reply.bubbles[1] === "돈을 다 주고받았나요?" && /^\d{1,2}월 정산 완료\|다른 방에서도 쓰기$/.test(reply.buttons.join("|")); // V22.9.185: 단추는 이번 달도 달 이름으로
 await scene("2026-11-20 의 정산", async (fx) => {
   const room = key("room-settle"), A = key("a"), B = key("b"), C = key("c");
   await say(fx, "저녁 10만원", { user: A, room });

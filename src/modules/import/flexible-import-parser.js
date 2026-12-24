@@ -415,6 +415,8 @@ function isBackupExportColumns(columns = []) {
 
 // V22.9.79 감사 E-11: 카드 명세서의 ‘결제방법’ 열에는 결제수단이 아니라 일시불·할부 같은 결제 방식이 적힌다. 이 값을 결제수단 이름으로 쓰면
 // 결제수단별 통계에 ‘일시불’이 한 갈래로 생긴다. 이런 말만 적힌 칸은 결제수단으로 읽지 않는다(‘이용카드’ 열이 있으면 그 값을 쓴다).
+// V22.9.185: 이 앱이 내보낸 백업의 결제수단 칸은 사람이 적은 값 그대로다. 예전에는 ‘일시불 (국민카드)’·‘3개월 할부’ 로 적은 기록을 백업에서 되가져오면
+// 결제수단이 빈 채로 저장됐다(카드값 합계에서도 빠졌다). 백업 표는 거르지 않는다.
 const IMPORT_INSTALLMENT_LABEL = /^(?:일시불(?:\s*\([^)]*\))?|할부|무이자(?:\s*할부)?|\d{1,2}\s*개월(?:\s*(?:무이자\s*)?할부)?|할부\s*\d{1,2}\s*개월?|\d{1,2}\s*회\s*할부)$/;
 function isInstallmentLabel(value) {
   return IMPORT_INSTALLMENT_LABEL.test(String(value ?? "").trim());
@@ -1149,7 +1151,7 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     obj[key] = value;
     const local = moneyField && column.local;
     if (["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(field)) obj.__context.push(value);
-    if (field && !["ignore", "time"].includes(field) && String(value).trim() && !(field === "payment" && isInstallmentLabel(value))) {
+    if (field && !["ignore", "time"].includes(field) && String(value).trim() && !(field === "payment" && backup !== true && isInstallmentLabel(value))) {
       if (local || !obj.__canonical[field]) {
         obj.__canonical[field] = String(value).trim();
         if (field === "date") dateIndex = index;
