@@ -1012,11 +1012,19 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
 // 기존 ‘고치는 말’ 안내(저장 직전 looksLikeKakaoChangeRequest)와 같은 글. 안전망 ① 도 이 글로 답한다.
 const KAKAO_CHANGE_REQUEST_TEXT_V229120 = "기록을 고치거나 지우려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’으로 번호를 본 뒤 이렇게 보내 주세요.\n수정 01번 금액 5000\n삭제 01번\n방금 기록이라면 ‘방금 5000원으로 바꿔줘’·‘방금 삭제’로 돼요.\n\n새로 적는 거라면 ‘커피 5000원’처럼 보내 주세요.";
 // V22.9.185: 바꿀 금액이 분명한 말(‘아까 5000원 아니고 6000원이야’)이면 예시를 그 금액으로 적고, 방금 기록의 금액을 바꾸는 단추를 앞에 둔다(누를 때까지 아무것도 바뀌지 않는다).
-// V22.9.186 K4: 내용을 적은 말(‘점심 9000원 아니고 8000원’)이면 단추와 예가 ‘방금 점심 8000 수정’ 이다 — 바로 앞 기록이 점심일 때만 고친다. 날짜 말이 있으면(‘어제 점심 8000원으로 수정’) 방금 기록의 단추를 두지 않는다.
+// V22.9.186 K4: 내용을 적은 말(‘점심 9000원 아니고 8000원’)이면 단추와 예가 ‘방금 점심 8000 수정’ 이다 — 바로 앞 기록이 점심일 때만 고친다. 날짜 말이 있거나(‘어제 점심 8000원으로 수정’ — 그날 번호로 안내한다)
+// 내용을 명령에 실을 수 없으면 방금 기록의 단추도 ‘방금 …원으로 바꿔줘’ 도 적지 않는다 — 그 명령은 바로 앞 기록이 무엇이든 고친다.
+// 만든 명령은 다시 읽어 이름과 금액이 그대로일 때만 쓴다(‘메모’ 처럼 칸 이름으로 읽히는 내용은 다른 칸을 바꾼다 — Codex 검토 P1-01).
+function kakaoLatestFixV229186(text = "", amount = 0) {
+  const made = kakaoFixLatestCommandV229186(text, amount), read = made.command ? parseKakaoEditCommandV4(made.command) : null;
+  return read && read.latest && !read.multi && read.namedWord === made.name && read.rest === `금액 ${amount}` ? made : { ...made, command: "" };
+}
 function kakaoChangeRequestPartsV229185(text = "") {
-  const amount = kakaoFixTargetV229185(text), command = amount ? kakaoFixLatestCommandV229186(text, amount) : "", replies = [...(command ? [["방금 기록 고치기", command]] : []), ["오늘기록", "오늘기록"]];
+  const amount = kakaoFixTargetV229185(text), { command, name, day } = amount ? kakaoLatestFixV229186(text, amount) : { command: "", name: "", day: false };
   const said = amount ? KAKAO_CHANGE_REQUEST_TEXT_V229120.replaceAll("5000", () => String(amount)) : KAKAO_CHANGE_REQUEST_TEXT_V229120;
-  return { text: command.endsWith("수정") ? said.replace(/‘방금 \d+원으로 바꿔줘’/, () => `‘${command}’`) : said, quickReplies: replies };
+  if (command || !(name || day)) return { text: command.endsWith("수정") ? said.replace(/‘방금 \d+원으로 바꿔줘’/, () => `‘${command}’`) : said, quickReplies: [...(command ? [["방금 기록 고치기", command]] : []), ["오늘기록", "오늘기록"]] };
+  const head = day ? kakaoEditDayPrefixV4(quickInputDate(text, formatDate(nowKstDate()))) : "", list = head ? `${head}기록` : "오늘기록";
+  return { text: said.replace("‘오늘기록’", () => `‘${list}’`).replace("\n수정 01번", () => `\n${head}수정 01번`).replace("\n삭제 01번", () => `\n${head}삭제 01번`).replace(/\n방금 기록이라면[^\n]*/, ""), quickReplies: [[list, list]] };
 }
 function kakaoChangeRequestReply(text = "") {
   const parts = kakaoChangeRequestPartsV229185(text);
@@ -3948,12 +3956,13 @@ function kakaoSplitLineV229185(rows = [], parts = null, today = "") {
 function kakaoGuardNewV229185(text, rows, today) {
   const typed = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(kakaoGuardNormV229120(text));
   if (!typed && rows.length === 1 && kakaoFixLikeV229185(text)) {
-    const amount = Math.round(Number(rows[0].amount)), command = kakaoFixLatestCommandV229186(text, amount), fix = command.endsWith("수정") ? command : `방금 ${amount}원으로 바꿔줘`; // V22.9.186 K4
+    const amount = Math.round(Number(rows[0].amount)), { command } = kakaoLatestFixV229186(text, amount), fix = command.endsWith("수정") ? command : `방금 ${amount}원으로 바꿔줘`; // V22.9.186 K4
     const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어|거|것|건|꺼|이거|그거)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
     // 지난 날짜를 적은 말(‘어제 점심 8000원으로’)은 그날 기록에서 고친다 — ‘방금’ 도 ‘오늘기록’ 도 그 기록이 아닐 수 있다.
     const day = command ? "" : kakaoEditDayPrefixV4(rows[0].transaction_date);
     if (day) return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘${day}기록’ 으로 번호를 본 뒤 ‘${day}수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${day}${fresh}’ 처럼 보내 주세요.`, quickReplies: [[`${day}기록`, `${day}기록`]] };
-    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [...(command ? [["방금 기록 고치기", command]] : []), ["오늘기록", "오늘기록"]] };
+    if (!command) return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["오늘기록", "오늘기록"]] };
+    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", command], ["오늘기록", "오늘기록"]] };
   }
   const instead = kakaoInsteadRowV229185(rows, text);
   if (instead) {

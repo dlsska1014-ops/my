@@ -1022,7 +1022,7 @@ async function resolveKakaoEditTargetRowV4(env, { household, user, kakaoUserKey 
     if (stale) {
       return { row: null, seq: 0, dailyLimit: Number(rows.dailyLimit || 0), ambiguousText: kakaoLatestStaleTextV229167(target.latestWord, row, seqIn(rows, row), kakaoLatestStaleActionV229167(target), Number(rows.dailyLimit || 0)) };
     }
-    return { row, rows, seq: seqIn(rows, row), dailyLimit: Number(rows.dailyLimit || 0) };
+    return { row, rows, recent, seq: seqIn(rows, row), dailyLimit: Number(rows.dailyLimit || 0) };
   }
   const found = await findDailyKakaoRowBySeq(env, household.id, user.id, kakaoUserKey, target.date, target.seq);
   // V22.9.135 N-2: 번호를 찾지 못한 답이 쓰도록 그날 가계부 기록 수를 함께 돌려준다(같은 읽기에서 센 값).
@@ -1391,6 +1391,25 @@ function kakaoEditNamesRowV4(row = {}, word = "") {
   return !!memo && (memo.includes(said) || said.includes(memo));
 }
 
+// V22.9.186 K4: ‘방금 점심 8000 수정’ 은 바로 앞 기록의 내용이 그 말과 같을 때만 고친다 — 들어 있기만 한 이름(‘커피’ 와 ‘커피머신’)은 다른 기록일 수 있다. 끝의 조사와 ‘값’ 은 뗀 것도 본다.
+function kakaoSameNameV229186(row = {}, word = "") {
+  const said = compact(word), memo = compact(row?.memo || "");
+  return !!memo && (memo === said || memo === said.replace(/(?:값|은|는|이|가|을|를)$/, ""));
+}
+// 고칠 수 없으면 답할 글과 단추, 고쳐도 되면 null. 같은 이름의 내 기록이 그날(또는 오늘 저장한 것 가운데) 둘 이상이면 어느 것인지 모른다 — 대화에 남은 옛 단추가 새 기록을 덮어쓰지 않게 번호로 고르게 한다.
+// 바로 앞 기록은 아니지만 같은 이름이 그날 하나면 그 번호를 알려 준다. 이미 읽은 두 목록만 본다(DB 를 더 부르지 않는다).
+function kakaoLatestNamedChoiceV229186({ row, rows = [], recent = [], seq = 0 }, target = {}, { userId = "", kakaoUserKey = "" } = {}) {
+  const word = target.namedWord, today = formatDate(nowKstDate()), mine = (item) => isKakaoRowOwnedByRequesterV2254(item, userId, kakaoUserKey) && kakaoSameNameV229186(item, word);
+  const listed = rows.flatMap((item, index) => (mine(item) ? [{ item, seq: index + 1 }] : []));
+  const others = recent.filter((item) => mine(item) && kakaoSavedDayV229186(item) === today && !listed.some((entry) => String(entry.item.id) === String(item.id))).map((item) => ({ item, seq: 0 }));
+  const same = [...listed, ...others], command = (entry) => `${kakaoEditDayPrefixV4(entry.item.transaction_date)}수정 ${twoDigitSeq(entry.seq)}번 ${target.rest}`, look = ["오늘기록", "오늘기록"];
+  if (kakaoSameNameV229186(row, word) && same.length <= 1) return null;
+  if (!same.length) return { text: [kakaoRowLabel(row, seq), `보낸 내용(‘${word}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, command({ item: row, seq }), "다른 기록이면 ‘오늘기록’ 으로 번호를 봐 주세요."].join("\n"), quickReplies: [look] };
+  const shown = same.slice(0, 5), usable = shown.filter((entry) => entry.seq >= 1 && entry.seq <= 99);
+  return { text: [...shown.map((entry) => kakaoRowLabel(entry.item, entry.seq)), same.length > 1 ? `‘${word}’ 기록이 ${same.length}건이라 고치지 않았어요. 고칠 기록의 번호로 보내 주세요.` : "바로 앞에 적은 기록이 아니라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.", ...(usable.length ? [command(usable[usable.length - 1])] : [])].join("\n"), quickReplies: [...usable.slice(-3).map((entry) => [command(entry), command(entry)]), look] };
+}
+const kakaoSavedDayV229186 = (row = {}) => { const at = new Date(row?.created_at || ""); return Number.isNaN(at.getTime()) ? "" : new Date(at.getTime() + 32400000).toISOString().slice(0, 10); };
+
 async function handleKakaoEditCommandV4(env, ctx) {
   const { utterance, household, user, kakaoUserKey, payload, origin } = ctx;
   const raw = normalizeText(utterance);
@@ -1701,7 +1720,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.185 N23: 값까지 적은 번호 고치기(‘수정 02번 금액 5000’)는 바로 바뀌고 금액은 되돌릴 수 없다 — 지우기 전 번호로 센 말인지 함께 읽어 본다(복구 목록 한 번, 읽지 못하면 바꾸지 않는다).
     // 값 없는 ‘수정 02번’ 은 그 기록을 보여 주고 묻는 창이라 보지 않는다.
     const undoRead = !editTarget.latest && !editTarget.nowNumberV229185 && editTarget.rest ? readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => undefined) : null;
-    const { row, rows, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, editTarget);
+    const { row, rows, recent, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, editTarget);
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (undoRead && await undoRead === undefined) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
     const shifted = undoRead ? kakaoShiftedByUndoV229185(await undoRead, kakaoShiftContextV229185(ctx, { rows, date: editTarget.date, seq })) : null;
@@ -1715,9 +1734,12 @@ async function handleKakaoEditCommandV4(env, ctx) {
       return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), "기록은 그대로예요. 바꾸려면 이렇게 보내 주세요.", `${Number(seq) >= 1 ? `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${twoDigitSeq(seq)}번` : "방금"} 내용 점심`].join("\n"));
     }
     // V22.9.93 Q-62: 말한 내용이 그 번호의 기록이 아니면 고치지 않는다(‘3번 버스 1400원으로’ 가 3번 김밥 기록의 금액을 덮어썼다. 금액은 ‘복구’ 로 되돌릴 수 없다).
-    if (editTarget.namedWord && !kakaoEditNamesRowV4(row, editTarget.namedWord)) {
+    if (editTarget.namedWord && editTarget.latest) {
+      const choice = kakaoLatestNamedChoiceV229186({ row, rows, recent, seq }, editTarget, { userId: user.id, kakaoUserKey }); // V22.9.186 K4: ‘방금 점심 8000 수정’
+      if (choice) return kakaoEditRowReplyV229148(env, "handled", choice.text, choice.quickReplies);
+    } else if (editTarget.namedWord && !kakaoEditNamesRowV4(row, editTarget.namedWord)) {
       const shown = twoDigitSeq(seq);
-      return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${shown}번 ${editTarget.rest}`, ...(editTarget.latest ? ["다른 기록이면 ‘오늘기록’ 으로 번호를 봐 주세요."] : [])].join("\n"), editTarget.latest ? [["오늘기록", "오늘기록"]] : undefined); // V22.9.186 K4: ‘방금 점심 8000 수정’
+      return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}수정 ${shown}번 ${editTarget.rest}`].join("\n"));
     }
     return startKakaoEditFlowV4(env, ctx, { row, seq, rest: editTarget.rest, dailyLimit, directed: editTarget.directed, bareNumber, latest: !!editTarget.latest });
   }

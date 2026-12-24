@@ -99,7 +99,7 @@ export async function runScenes({ check, assert }, scenes) {
         if (after.settled !== before.settled) changes.push("정산 표시");
         const got = `${changes.join(" ＋ ") || "-"} ‖ ${bareReply(reply.text.split("\n")[0])} ‖ ${reply.nlu}${reply.status === 200 ? "" : ` ${reply.status}`}`;
         check(() => assert(got === step.slice(cut + 3), `${got} (바람 ${step.slice(cut + 3)})`), `${way} ${scene.name}: ‘${send}’`);
-        if (room) check(() => assert(reply.buttons.every((button) => !button.say || (button.say === button.label && button.label.length <= 14)), JSON.stringify(reply.buttons)), `${way} ${scene.name}: ‘${send}’ 답의 단추 이름 = 보낼 말(14자 안)`);
+        if (room) check(() => assert(reply.buttons.every((button) => (button.say || button.label) === button.label && button.label.length <= 14), JSON.stringify(reply.buttons)), `${way} ${scene.name}: ‘${send}’ 답의 단추 이름 = 보낼 말(14자 안)`);
       }
     } finally { Date.now = realNow; resetIsolate(); }
   })));

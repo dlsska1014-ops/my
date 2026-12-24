@@ -749,8 +749,17 @@ function kakaoNowEditCommandV229185(text = "", date = "", seq = 0) {
   return `${kakaoEditDayPrefixV4(date)}지금 수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 && !kakaoDateEditRestV229185(text) ? ` ${said}` : ""}`;
 }
 
+// V22.9.186 K4: 되묻는 답의 단추 ‘방금 점심 8000 수정’(방금 + 내용 + 숫자 + 수정, 이 꼴만). 지우기·칸 이름보다 먼저 읽는다 — ‘메모장’·‘지우개’ 처럼 칸 이름이나 지우는 말로 시작하는 내용이 다른 뜻이 되지 않게(Codex 검토 P1-01).
+// 내용이 칸 이름 그대로이거나(‘방금 금액 8000 수정’) 기록을 가리키는 말이거나(‘방금 거 8000 수정’) 번호면 예전처럼 읽는다. 바로 앞 기록의 내용이 그 말일 때만 고친다(edit-flow-v4.js handleKakaoEditCommandV4).
+function parseKakaoLatestNamedFixV229186(raw = "") {
+  const m = /^방금 (\S(?:.{0,18}\S)?) (\d{2,9}) 수정$/.exec(raw);
+  if (!m || isExactKakaoEditFieldStart(m[1]) || /^(?:거래|내역|거|것|건|꺼|기록|입력)(?:을|를|은|는|이|가)?(?:\s|$)|^\d{1,3}\s?번/.test(m[1])) return null;
+  return { seq: 0, latest: true, latestWord: "방금", date: formatDate(nowKstDate()), prefix: "", dateError: "", rest: `금액 ${Number(m[2])}`, multi: false, namedWord: m[1], directed: true };
+}
+
 function parseKakaoEditCommandV4(text = "") {
-  const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said);
+  const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said), namedFix = parseKakaoLatestNamedFixV229186(said);
+  if (namedFix) return namedFix;
   if (!raw || parseKakaoDeleteCommandV4(raw) || parseKakaoRestoreCommandV4(raw)) return null;
   const { body, prefix, date: explicitDate, dateError } = splitKakaoEditDatePrefixV4(raw);
   let seq = 0;
@@ -784,8 +793,7 @@ function parseKakaoEditCommandV4(text = "") {
   const multi = spoken && !fieldFirst && /\s\d{1,2}\s*번(?=\s|$)/.test(rest);
   const found = !spoken || fieldFirst || multi || KAKAO_EDIT_TWO_AMOUNTS.test(rest) || KAKAO_WHOLE_AMOUNT_V4.test(rest) ? null : rest.match(KAKAO_NAMED_AMOUNT_V4);
   const named = found && isKakaoClearAmount(found[1]) ? found : null;
-  // V22.9.186 K4: 되묻는 답의 단추 ‘방금 점심 8000 수정’(내용 + 숫자 + 수정, 이 꼴만)은 읽는다 — 바로 앞 기록의 내용이 점심일 때만 고친다(edit-flow-v4.js 가 namedWord 를 견준다). ‘방금 커피 5000원으로 수정’ 은 예전처럼 안내한다.
-  if (named && latest && !/^방금 \S(?:.{0,18}\S)? \d{2,9} 수정$/.test(raw)) return null;
+  if (named && latest) return null;
   const namedWord = named ? rest.slice(0, rest.lastIndexOf(named[1])).trim() : "";
   if (named) rest = `금액 ${named[1].trim()}`;
   // ‘로’ 는 고치는 말이 있을 때만 조사다(Q-70, edit-state-machine 의 stripKakaoEditDirection).

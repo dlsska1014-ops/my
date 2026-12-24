@@ -66,7 +66,7 @@ function kakaoAskWordFormsV229185(word = "") {
   });
 }
 // 한 기록이 그 꼴에 맞는가 — 내용·분류·결제수단에서 찾는다(여러 건을 한 번에 적은 원문은 보지 않는다 — 다른 기록의 말이 들어 있다). 한 글자는 낱말의 머리에서만 맞춘다(‘술’ 이
-// ‘미술학원’ 에 맞지 않게). V22.9.186 K6: 결제수단을 물은 말(‘카드 얼마 썼어’·‘현금으로 얼마 썼어’)은 그 결제수단으로 낸 기록이 있으면 그것만 센다 — 현금으로 산 ‘카드지갑’ 까지 더했다.
+// ‘미술학원’ 에 맞지 않게). V22.9.186 K6: 결제수단을 물은 말(‘카드 얼마 썼어’·‘현금으로 얼마 썼어’)은 그 결제수단으로 낸 기록이 있으면 그것만 센다 — 현금으로 산 ‘카드지갑’ 까지 더했다. ‘카드로·현금으로’ 처럼 낸 길을 물은 말은 없어도 0원이다.
 const KAKAO_ASK_PAY_V229186 = /(?:카드|페이|현금|계좌이체|이체|체크|토스|상품권|지역화폐)$/;
 function kakaoAskRowHasV229185(row = {}, form = {}, paidOnly = false) {
   const fields = (paidOnly ? [row.payment_method] : [row.memo, row.category, row.payment_method]).map((value) => normalizeText(String(value || "")).toLowerCase());
@@ -101,6 +101,8 @@ function kakaoAskTargetCountV229185(rows = [], ask = {}, { names = new Map(), us
     // 분류 이름과 같은 말이라도(‘택시’) 그 분류의 기록이 없으면 그 말이 든 기록을 센다 — 택시를 교통으로 적어 온 가계부에 ‘택시 0원’ 이라고 답하지 않는다.
     const own = name ? ofCategory(name) : null;
     if (own?.rows.length) return own;
+    const last = forms.at(-1).label;
+    if (KAKAO_ASK_PAY_V229186.test(last) && /로(?:는|만|도)?$/.test(word)) return { label: last, category: "", rows: pool.filter((row) => kakaoAskRowHasV229185(row, forms.at(-1), true)) };
     for (const form of forms) {
       const paid = KAKAO_ASK_PAY_V229186.test(form.label) ? pool.filter((row) => kakaoAskRowHasV229185(row, form, true)) : [];
       const rows = paid.length ? paid : pool.filter((row) => kakaoAskRowHasV229185(row, form));
