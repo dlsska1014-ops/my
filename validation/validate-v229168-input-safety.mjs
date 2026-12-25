@@ -916,8 +916,8 @@ const WEB_REFUND = "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 �
 await run("자산·웹 빠른 입력", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   check(() => eq([MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET, AB_CATEGORY_RULES_ASSET_PATH],
-    ["/assets/mobile-home-shell-v229185.js", "/assets/mobile-home-v229185.js", "/assets/accountbook-budget-preview-v229185.js", "/assets/ab-category-rules-v229167.js"],
-    "자산 주소: 홈 셸·홈 스크립트는 V22.9.181 과 V22.9.185, 예산 저장 띠는 V22.9.185 에서 다시 올렸고(날짜·금액 읽기), 분류 규칙 자산은 그대로"), "자산");
+    ["/assets/mobile-home-shell-v229186.js", "/assets/mobile-home-v229186.js", "/assets/accountbook-budget-preview-v229185.js", "/assets/ab-category-rules-v229167.js"],
+    "자산 주소: 홈 셸·홈 스크립트는 V22.9.181·185·186, 예산 저장 띠는 V22.9.185 에서 다시 올렸고(날짜·금액 읽기), 분류 규칙 자산은 그대로"), "자산");
   const fresh = {};
   for (const path of [MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET]) {
     fresh[path] = await assetText(path);

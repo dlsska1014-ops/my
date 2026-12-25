@@ -56,9 +56,9 @@ import {
 } from "./budget-buttons-v229181.js";
 import {
   kakaoCommaAfterManV229185, kakaoDoubleCountV229185, kakaoEulReulV229185, kakaoFarDayV229185,
-  kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoLostAmountV229185,
-  kakaoMoneyBackV229185, kakaoNotYetV229185, kakaoNthWeekV229185, kakaoNumberReadV229185,
-  kakaoOtherDayV229185,
+  kakaoFixLatestCommandV229186, kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185,
+  kakaoLostAmountV229185, kakaoMoneyBackV229185, kakaoNotYetV229185, kakaoNthWeekV229185,
+  kakaoNumberReadV229185, kakaoOtherDayV229185,
 } from "./plain-talk-v229185.js";
 import {
   KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
@@ -181,7 +181,9 @@ function isStrongKakaoTransactionInput(text = "", parsedList = []) {
     .replace(/\s+/g, " ")
     .trim();
   // 금액만 보낸 단계형 답변(예: 100만원)은 빠른 거래 경로로 보내지 않습니다. V22.9.93 Q-81: ‘5000정도’·‘5000쯤’ 의 끝맺음도 내용이 아니다(수정 중인 답이 새 기록이 됐다).
-  return /[가-힣A-Za-z]{2,}/.test(remainder.replace(/^(?:에|이요|요|이에요|예요|입니다|임|(?:정도|쯤|가량)(?:이?요|입니다|이에요|예요)?)$/, ""));
+  // V22.9.186: ‘1번 12000정도’·‘1번은 12000입니다’ 처럼 번호로 고치는 말에 ‘원’ 없이 끝말이 붙은 것은 ‘1번 12000원’ 과 같게 본다(앞 판에서 1번을 고치지 않고 새 기록이 됐다). ‘3번 버스 1500쯤’ 은 기록이다.
+  const numbered = kakaoWonCountV229186(folded) > kakaoWonCountV229186(raw) && parseKakaoEditCommandV4(kakaoEditInputTextV4(raw))?.seq ? remainder.replace(KAKAO_NUMBERED_TAIL_V229186, "") : remainder;
+  return /[가-힣A-Za-z]{2,}/.test(numbered.replace(/^(?:에|이요|요|이에요|예요|입니다|임|(?:정도|쯤|가량)(?:이?요|입니다|이에요|예요)?)$/, ""));
 }
 
 // V22.9.63 감사(1:1 2): 가계부가 없는 사람의 첫 기록 자동 준비는 "밥 4500원", "물 1000원"처럼 한 글자 내용도 받는다. 강한 입력
@@ -1012,9 +1014,19 @@ function kakaoGuardNotRecordV229120(text, rows, today) {
 // 기존 ‘고치는 말’ 안내(저장 직전 looksLikeKakaoChangeRequest)와 같은 글. 안전망 ① 도 이 글로 답한다.
 const KAKAO_CHANGE_REQUEST_TEXT_V229120 = "기록을 고치거나 지우려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’으로 번호를 본 뒤 이렇게 보내 주세요.\n수정 01번 금액 5000\n삭제 01번\n방금 기록이라면 ‘방금 5000원으로 바꿔줘’·‘방금 삭제’로 돼요.\n\n새로 적는 거라면 ‘커피 5000원’처럼 보내 주세요.";
 // V22.9.185: 바꿀 금액이 분명한 말(‘아까 5000원 아니고 6000원이야’)이면 예시를 그 금액으로 적고, 방금 기록의 금액을 바꾸는 단추를 앞에 둔다(누를 때까지 아무것도 바뀌지 않는다).
+// V22.9.186 K4: 내용을 적은 말(‘점심 9000원 아니고 8000원’)이면 단추와 예가 ‘방금 점심 8000 수정’ 이다 — 바로 앞 기록이 점심일 때만 고친다. 날짜 말이 있거나(‘어제 점심 8000원으로 수정’ — 그날 번호로 안내한다)
+// 내용을 명령에 실을 수 없으면 방금 기록의 단추도 ‘방금 …원으로 바꿔줘’ 도 적지 않는다 — 그 명령은 바로 앞 기록이 무엇이든 고친다.
+// 만든 명령은 다시 읽어 이름과 금액이 그대로일 때만 쓴다(‘메모’ 처럼 칸 이름으로 읽히는 내용은 다른 칸을 바꾼다 — Codex 검토 P1-01).
+function kakaoLatestFixV229186(text = "", amount = 0) {
+  const made = kakaoFixLatestCommandV229186(text, amount), read = made.command ? parseKakaoEditCommandV4(made.command) : null;
+  return read && read.latest && !read.multi && read.namedWord === made.name && read.rest === `금액 ${amount}` ? made : { ...made, command: "" };
+}
 function kakaoChangeRequestPartsV229185(text = "") {
-  const amount = kakaoFixTargetV229185(text), replies = [["오늘기록", "오늘기록"]];
-  return amount ? { text: KAKAO_CHANGE_REQUEST_TEXT_V229120.replaceAll("5000", () => String(amount)), quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ...replies] } : { text: KAKAO_CHANGE_REQUEST_TEXT_V229120, quickReplies: replies };
+  const amount = kakaoFixTargetV229185(text), { command, name, day } = amount ? kakaoLatestFixV229186(text, amount) : { command: "", name: "", day: false };
+  const said = amount ? KAKAO_CHANGE_REQUEST_TEXT_V229120.replaceAll("5000", () => String(amount)) : KAKAO_CHANGE_REQUEST_TEXT_V229120;
+  if (command || !(name || day)) return { text: command.endsWith("수정") ? said.replace(/‘방금 \d+원으로 바꿔줘’/, () => `‘${command}’`) : said, quickReplies: [...(command ? [["방금 기록 고치기", command]] : []), ["오늘기록", "오늘기록"]] };
+  const head = day ? kakaoEditDayPrefixV4(quickInputDate(text, formatDate(nowKstDate()))) : "", list = head ? `${head}기록` : "오늘기록";
+  return { text: said.replace("‘오늘기록’", () => `‘${list}’`).replace("\n수정 01번", () => `\n${head}수정 01번`).replace("\n삭제 01번", () => `\n${head}삭제 01번`).replace(/\n방금 기록이라면[^\n]*/, ""), quickReplies: [[list, list]] };
 }
 function kakaoChangeRequestReply(text = "") {
   const parts = kakaoChangeRequestPartsV229185(text);
@@ -3946,9 +3958,13 @@ function kakaoSplitLineV229185(rows = [], parts = null, today = "") {
 function kakaoGuardNewV229185(text, rows, today) {
   const typed = KAKAO_GUARD_EXPLICIT_TYPE_V229126.test(kakaoGuardNormV229120(text));
   if (!typed && rows.length === 1 && kakaoFixLikeV229185(text)) {
-    const amount = Math.round(Number(rows[0].amount)), fix = `방금 ${amount}원으로 바꿔줘`;
+    const amount = Math.round(Number(rows[0].amount)), { command } = kakaoLatestFixV229186(text, amount), fix = command.endsWith("수정") ? command : `방금 ${amount}원으로 바꿔줘`; // V22.9.186 K4
     const memo = String(rows[0].memo || "").trim(), fresh = `${memo && memo !== String(rows[0].category || "") && !/^(?:방금|아까|아|어|거|것|건|꺼|이거|그거)(?:\s|$)/.test(memo) ? memo : "커피"} ${amount}원`;
-    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", `방금 금액 ${amount}`], ["오늘기록", "오늘기록"]] };
+    // 지난 날짜를 적은 말(‘어제 점심 8000원으로’)은 그날 기록에서 고친다 — ‘방금’ 도 ‘오늘기록’ 도 그 기록이 아닐 수 있다.
+    const day = command ? "" : kakaoEditDayPrefixV4(rows[0].transaction_date);
+    if (day) return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘${day}기록’ 으로 번호를 본 뒤 ‘${day}수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${day}${fresh}’ 처럼 보내 주세요.`, quickReplies: [[`${day}기록`, `${day}기록`]] };
+    if (!command) return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["오늘기록", "오늘기록"]] };
+    return { kind: "edit", text: `고치려는 말로 보여서 새 기록으로 저장하지 않았어요.\n방금 적은 기록이면 ‘${fix}’\n다른 기록이면 ‘오늘기록’ 으로 번호를 본 뒤 ‘수정 01번 금액 ${amount}’\n새로 적는 거라면 ‘${fresh}’ 처럼 보내 주세요.`, quickReplies: [["방금 기록 고치기", command], ["오늘기록", "오늘기록"]] };
   }
   const instead = kakaoInsteadRowV229185(rows, text);
   if (instead) {
@@ -4058,7 +4074,40 @@ function kakaoRecordGuardV229120(utterance, parsedList, today = formatDate(nowKs
   // V22.9.185: 고치려는 말·번호를 읽은 금액·돌아온 돈(kakaoGuardNewV229185)도 그 앞 판정이 모두 받지 않은 말에만 쓴다.
   return kakaoGuardHeadLineV229141(text, rows, today) || kakaoGuardMoreV229126(text, rows) || kakaoGuardNewV229153(text, rows, today) || kakaoGuardNewV229159(text, rows, probe)
     || kakaoGuardNewV229164(text, rows, today) || kakaoGuardNewV229165(text, rows) || kakaoGuardNewV229166(text, rows, today) || kakaoGuardNewV229167(text, rows, today)
-    || kakaoGuardNewV229168(text, rows, today) || kakaoGuardNewV229176(text, rows) || kakaoGuardNewV229185(text, rows, today);
+    || kakaoGuardNewV229168(text, rows, today) || kakaoGuardNewV229176(text, rows) || kakaoGuardNewV229185(text, rows, today) || kakaoGuardAsWonV229186(text, rows, today, probe);
+}
+// V22.9.186 K2: V22.9.185 부터 해석기는 끝말이 붙은 수(‘43500쯤’·‘5000임’·‘9000요’)에 ‘원’ 을 끼워 읽는데, 위 판정들은 받은 글(‘원’ 이 없는 글)만 보아 ‘원’ 으로 적으면 되묻던 말을 저장했다 —
+// ‘마트 43500쯤 (과일 20000, 고기 23500)’ 이 합계까지 세 건, ‘알바비가 300000쯤 들어와서 치킨 20000’ 의 받은 돈이 지출, ‘방금 거 5000쯤’ 이 새 기록이었다. 끝말을 ‘원’ 으로 바꾼 글로 한 번 더 본다.
+// 끼운 것이 없는 글(‘5만원쯤’ 처럼 ‘원’ 이 있는 글 포함)은 앞 판 그대로다. 고치는 명령·예산 명령 꼴이면 그 일을 하지 않고 저장하지 않았다고만 답한다(명령을 넓혀 읽지 않는다).
+// 읽은 금액이 하나라도 다르면(‘점심 8702임, 커피 3000임’·‘4500쯤 커피 3000쯤 빵’ 은 앞 금액이 말없이 빠지고, ‘5000원짜리 커피 4500임’ 은 두 건이 됐다) 금액을 원 단위로 적어 달라고 한다.
+const KAKAO_LOOSE_TAIL_V229186 = "(?:이?요|이?에요|예요|입니다|임|쯤|정도|가량)";
+// ‘말고·아니고’ 앞의 어림 금액은 해석기가 끼우지 않는다(‘15000쯤 말고 9000원’ — 앞 판이 맞게 저장하던 말). 뒤의 금액에도 ‘원’ 이 없으면 앞 판들이 묻던 말이라 여기서는 끼워 본다. 이음말이 붙은 것(‘15000임이랑’)도 같다. ‘1인 15000쯤에 4명 60000쯤’ 의 앞은 값이라 두고 총액 하나로 읽는다.
+const KAKAO_LOOSE_BEFORE_V229186 = new RegExp(`(\\d)${KAKAO_LOOSE_TAIL_V229186}(?=\\s?(?:말[고구]|아니|아닙|아냐|대신|빼고|제외|제하고|중에서?\\s|중\\s|가운데)|(?:에서|이?랑|하고|과|와)\\s|에\\s(?!\\d)|이야)`, "g");
+const KAKAO_LOOSE_END_V229186 = new RegExp(`(\\d)원${KAKAO_LOOSE_TAIL_V229186}(?![가-힣A-Za-z0-9])`, "g");
+// 들어온 돈의 이름에 조사가 붙으면(‘급여가 2000000쯤 나옴’·‘보너스가 50000쯤 생겨서’) 해석기가 지출로 읽는다 — 앞 판들은 ‘원’ 이 없어 저장하지 않던 말이라 어느 쪽인지 묻는다. ‘입금돼서·생겨서’ 는 이름을 보지 않는다.
+const KAKAO_LOOSE_CAME_V229186 = /(?:(?:급여|월급|주급|일당|알바비|수당|보너스|상여금?|성과급|인센티브|용돈|세뱃돈|환[급불]금?|배당금?|지원금|장려금|보조금|장학금|상금|당첨금|연금|퇴직금|보험금|캐시백|페이백|이자|정산금?|판매금|부업비|외주비|강의료|원고료|곗돈|리워드)(?:을|를|이|가|은|는|도)?\s?)?(\d[\d,]*)원\s?(나[와왔옴]|생[겨겼김]|받[아았은고음]|입금\s?[돼되됐됨])/g;
+const KAKAO_NUMBERED_TAIL_V229186 = new RegExp(`(?:(?<=(?:^|\\s)\\d{1,3}\\s?번)[은을])?\\s${KAKAO_LOOSE_TAIL_V229186}(?:이?요|입니다|이에요|예요)?$`);
+const kakaoWonCountV229186 = (value) => value.split("원").length;
+function kakaoGuardAsWonV229186(text, rows, today, probe = null) {
+  if (!/\d(?:이?[요에예]|입|임|씀|썼|냄|냈|나|쯤|정|가)/.test(text)) return null;
+  const folded = foldInputWidth(text), count = kakaoWonCountV229186(folded), cut = { kind: "amount_cut", text: KAKAO_CUT_AMOUNT_TEXT_V229181 };
+  if (count <= kakaoWonCountV229186(text)) return null;
+  if (kakaoWonCountV229186(foldInputWidth(text, false, true)) > count) return cut;
+  const won = folded.replace(KAKAO_LOOSE_BEFORE_V229186, "$1원").replace(KAKAO_LOOSE_END_V229186, "$1원").replace(/(\d원)(?:씀|썼(?:어요?|음|다|습니다)|냄|냈(?:어요?|음|다|습니다)|나옴|나왔(?:어요?|음|다|습니다))(?=\s?[(:])/g, "$1").replace(/(\d원)(?=[씀썼냄냈]|나[옴왔])/g, "$1 "); // ‘마트 43500씀 (과일 20000, 고기 23500)’ 은 총액과 내역이다
+  const command = kakaoCommandGuardV229181(won).kind;
+  if (command) return { kind: "command", text: kakaoCommandGuardTextV229181(command), quickReplies: kakaoCommandGuardQuickRepliesV229181(command) };
+  const again = parseMultipleTransactions(won, {});
+  // ‘3번 버스 1500쯤’·‘7번가피자 18000임’ 은 ‘원’ 으로 적은 것처럼 기록이고, ‘1번 12000정도’ 는 번호로 고치는 말이다.
+  if ((kakaoRecordChangeCommandV229126(won) && !isStrongKakaoTransactionInput(won, again)) || looksLikeKakaoChangeRequest(kakaoEditInputTextV4(won))) return { kind: "edit", ...kakaoChangeRequestPartsV229185(won) };
+  if (again.blocked?.message === "transaction_type_confirmation_required") return kakaoGuardTypeConflictReplyV229126(text, rows, "plain");
+  for (const m of won.matchAll(KAKAO_LOOSE_CAME_V229186)) {
+    if ((/^\d/.test(m[0]) && !/^[입생]/.test(m[2])) || !rows.some((row) => row.type === "expense" && Math.round(Number(row.amount) || 0) === Number(m[1].replace(/,/g, "")))) continue;
+    return kakaoGuardTypeConflictReplyV229126(text, rows, "plain");
+  }
+  // ‘알바비 80000쯤 들어옴 점심 9000쯤’ 의 점심처럼, 따로 적으면 지출인데 앞의 받은 말 때문에 수입이 된 기록이 있으면 묻는다.
+  if (again.some((row, i) => i > 0 && row.type === "income" && parseMultipleTransactions(`${row.memo} ${Math.round(Number(row.amount) || 0)}원`, {})[0]?.type === "expense")) return kakaoGuardTypeConflictReplyV229126(text, rows, "plain");
+  const asked = kakaoRecordGuardV229120(won, again, today, probe), read = (list) => list.map((row) => `${row.type} ${Math.round(Number(row.amount) || 0)}`).sort().join();
+  return asked || (read(again) !== read(rows) ? cut : null);
 }
 
 // V22.9.141 (V140:P-5 — 운영자 2026-11-22 ‘추천대로’): 여러 줄 글의 첫 줄이 금액 없는 머리말이면, 그 줄의 날짜 말·받은 돈 말을 해석기가 쓰지 않았는지 본다.

@@ -29,8 +29,8 @@ const KAKAO_ASK_ALL_V229185 = new Set(["가족", "식구", "우리집", "우리�
 // 사람 이름 뒤의 조사와 다른 낱말 뒤의 조사는 다르다(‘민지랑’ 은 민지가 쓴 돈이 아니다). 자리·수단을 나타내는 조사는 늘 떼고, 낱말 끝 글자일 수 있는 조사(‘오이’·‘고기는’)는 그대로
 // 찾아 없을 때만 뗀다.
 const KAKAO_ASK_PERSON_JOSA_V229185 = /(?:씨가|씨는|씨도|님이|님은|님도|이가|이는|이도|은|는|이|가|도|만|씨|님)$/;
-const KAKAO_ASK_PLACE_JOSA_V229185 = /(?:에다가|에다|에서만|에서는|에서|에게|에만|에는|에|으로만|으로|한테)$/;
-const KAKAO_ASK_SOFT_JOSA_V229185 = /(?:이랑|랑|하고|로만|로|은|는|이|가|도|만|을|를|엔)$/;
+const KAKAO_ASK_PLACE_JOSA_V229185 = /(?:에다가|에다|에서만|에서는|에서도|에서|에게는|에게도|에게|에만|에는|에도|에|으로만|으로는|으로도|으로|한테는|한테도|한테)$/;
+const KAKAO_ASK_SOFT_JOSA_V229185 = /(?:이랑|랑|하고|로만|로는|로도|로|은|는|이|가|도|만|을|를|엔)$/;
 const kakaoAskKeyV229185 = (value) => normalizeText(String(value || "")).replace(/\s+/g, "").toLowerCase();
 const kakaoAskNameV229185 = (value) => kakaoAskKeyV229185(value).replace(/[^\p{L}\p{N}]/gu, "");
 function kakaoAskPhraseV229185(token) {
@@ -66,9 +66,10 @@ function kakaoAskWordFormsV229185(word = "") {
   });
 }
 // 한 기록이 그 꼴에 맞는가 — 내용·분류·결제수단에서 찾는다(여러 건을 한 번에 적은 원문은 보지 않는다 — 다른 기록의 말이 들어 있다). 한 글자는 낱말의 머리에서만 맞춘다(‘술’ 이
-// ‘미술학원’ 에 맞지 않게).
-function kakaoAskRowHasV229185(row = {}, form = {}) {
-  const fields = [row.memo, row.category, row.payment_method].map((value) => normalizeText(String(value || "")).toLowerCase());
+// ‘미술학원’ 에 맞지 않게). V22.9.186 K6: 결제수단을 물은 말(‘카드 얼마 썼어’·‘현금으로 얼마 썼어’)은 그 결제수단으로 낸 기록이 있으면 그것만 센다 — 현금으로 산 ‘카드지갑’ 까지 더했다. ‘카드로·현금으로’ 처럼 낸 길을 물은 말은 없어도 0원이다.
+const KAKAO_ASK_PAY_V229186 = /(?:카드|페이|현금|계좌이체|이체|체크|토스|상품권|지역화폐)$/;
+function kakaoAskRowHasV229185(row = {}, form = {}, paidOnly = false) {
+  const fields = (paidOnly ? [row.payment_method] : [row.memo, row.category, row.payment_method]).map((value) => normalizeText(String(value || "")).toLowerCase());
   return safeArray(form.keys).some((key) => key.length > 1 ? fields.some((field) => field.replace(/\s+/g, "").includes(key)) : fields.some((field) => field.split(/[\s/·,()]+/).some((part) => part.startsWith(key))));
 }
 // 그 기간의 지출(rows)에서 대상만 센다. names = 사람 id → 이름(정산·요약과 같은 이름), categoryOf = 낱말이 기본 분류 이름이면 그 이름을 돌려주는 함수(부르는 곳이 정한다).
@@ -100,20 +101,27 @@ function kakaoAskTargetCountV229185(rows = [], ask = {}, { names = new Map(), us
     // 분류 이름과 같은 말이라도(‘택시’) 그 분류의 기록이 없으면 그 말이 든 기록을 센다 — 택시를 교통으로 적어 온 가계부에 ‘택시 0원’ 이라고 답하지 않는다.
     const own = name ? ofCategory(name) : null;
     if (own?.rows.length) return own;
-    for (const form of forms) { const rows = pool.filter((row) => kakaoAskRowHasV229185(row, form)); if (rows.length) return { label: form.label, category: "", rows }; }
-    return own || { label: forms[0].label, category: "", rows: [] };
+    const last = forms.at(-1).label;
+    if (KAKAO_ASK_PAY_V229186.test(last) && /로(?:는|만|도)?$/.test(word)) return { label: last, category: "", rows: pool.filter((row) => kakaoAskRowHasV229185(row, forms.at(-1), true)), paidOnly: true };
+    for (const form of forms) {
+      const paid = KAKAO_ASK_PAY_V229186.test(form.label) ? pool.filter((row) => kakaoAskRowHasV229185(row, form, true)) : [];
+      const rows = paid.length ? paid : pool.filter((row) => kakaoAskRowHasV229185(row, form));
+      if (rows.length) return { label: form.label, category: "", rows };
+    }
+    return own || { label: forms[KAKAO_ASK_PAY_V229186.test(forms.at(-1).label) ? forms.length - 1 : 0].label, category: "", rows: [] };
   };
-  let matched = pool, category = "", hints = [], label = "";
+  let matched = pool, category = "", hints = [], label = "", paidOnly = false;
   if (words.length) {
     const whole = words.length > 1 ? categoryOf(words.join(" ")) : "";
     const parts = whole ? [ofCategory(whole)] : words.map(pick);
     matched = parts[0].rows.filter((row) => parts.every((part) => part.rows.includes(row)));
     category = parts.length === 1 ? parts[0].category : "";
     label = parts.map((part) => part.label).join(" ");
+    paidOnly = parts.length === 1 && !!parts[0].paidOnly;
     // 여러 낱말을 함께 만족하는 기록이 없으면 낱말마다 따로 센 금액을 알린다(두 낱말까지) — 낱말을 말없이 버리고 세지 않는다.
     if (!matched.length && parts.length > 1) hints = parts.filter((part) => part.rows.length).slice(0, 2).map((part) => ({ label: part.label, spent: sum(part.rows), count: part.rows.length }));
   }
-  return { who, label, category, hints, words: words.length, rows: matched, spent: sum(matched), count: matched.length, total: sum(expenses), totalCount: expenses.length, onlyMine: !!ask.me && !words.length && pool.length === expenses.length };
+  return { who, label, category, hints, paidOnly, words: words.length, rows: matched, spent: sum(matched), count: matched.length, total: sum(expenses), totalCount: expenses.length, onlyMine: !!ask.me && !words.length && pool.length === expenses.length };
 }
 // 답 글: 첫 줄 = 물은 것의 금액·건수, 최근 세 건, 끝 줄 = 그 기간 전체 지출(예전 답의 숫자). 오늘 뒤 날짜로 미리 적은 금액은 요약처럼 괄호로 알린다.
 function kakaoAskTargetTextV229185(found = {}, { label = "이번 달", today = "", ahead = false, refundOn = false } = {}) {
@@ -126,7 +134,7 @@ function kakaoAskTargetTextV229185(found = {}, { label = "이번 달", today = "
   if (found.count > 3) recent.push(`외 ${found.count - 3}건`);
   return [
     `📊 ${label} ${name} ${won(found.spent)} · ${found.count}건${later ? ` (오늘 뒤 날짜 ${won(later)} 포함)` : ""}`,
-    ...(found.count || !found.label || found.category ? [] : [found.words > 1 ? "그 말이 모두 든 지출이 없어요(내용·분류·결제수단에서 찾았어요)." : "내용·분류·결제수단에 그 말이 든 지출이 없어요."]),
+    ...(found.count || !found.label || found.category ? [] : [found.words > 1 ? "그 말이 모두 든 지출이 없어요(내용·분류·결제수단에서 찾았어요)." : found.paidOnly ? `결제수단이 ‘${found.label}’ 인 지출이 없어요.` : "내용·분류·결제수단에 그 말이 든 지출이 없어요."]),
     ...(found.hints.length ? [`낱말마다 따로 찾으면 ${found.hints.map((hint) => `‘${hint.label}’ ${won(hint.spent)} · ${hint.count}건`).join(", ")}이에요.`] : []),
     ...recent,
     `${label} 전체 지출: ${won(found.total)} · ${found.totalCount}건`,
