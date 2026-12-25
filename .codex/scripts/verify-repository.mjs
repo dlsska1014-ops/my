@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_186.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_187.sha256",
 );
 const validationScripts = [
   ["V22.9.187 첫 10분(기록 없는 방의 첫 카드·예시보기·가계부 만들기 말, 첫 기록 답 두 말풍선과 [하나 더 기록], 이미 있는 방의 둘째 분, 쓸 수 없는 방, 이어지는 말, 메뉴의 [기록하기]와 관제 이름, 새 방의 첫 말 쉰여섯, 끄는 변수, 읽기 실패·늦음·저장 실패, DB 호출 수, 카카오 규칙, 1:1 은 그대로)", "validation/validate-v229187-first-minutes.mjs"],
@@ -581,7 +581,8 @@ function run(command, args, label) {
 // V22.9.184: 월급날 기준 보기 검사 둘(validate-v229184-*)과 추적표 V184 항목이 더해지고, 첫 화면·글 목록·글 둘의 수정일을 보는 검사를 고친 날로 맞추고, 소비 분석 화면을 보는 검사 셋을 전환 줄에 맞췄다. 하한 = 하네스 두 모드 172,147 / 172,139 중 작은 값.
 // V22.9.185: 평소 말·대화 흐름·웹 고침 검사 셋(validate-v229185-*)과 추적표 V185 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 51개의 기대값을 고쳤다. 하한 = 하네스 두 모드 182,769 / 182,761 중 작은 값.
 // V22.9.186: 평소 말을 바로잡은 검사(validate-v229186-plain-fix)와 추적표 V186 항목이 더해지고, 새 자산 주소와 바뀐 답에 맞춰 옛 검사 25개를 고쳤다. 하한 = 하네스 두 모드 190,189 / 190,181 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 190181;
+// V22.9.187: 첫 10분과 읽기 고침의 검사 둘(validate-v229187-*)과 추적표 V187 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 50개를 고쳤다. 하한 = 하네스 두 모드 197,062 / 197,054 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 197054;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
