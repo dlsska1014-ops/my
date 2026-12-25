@@ -918,14 +918,16 @@ for (const where of ["1:1", "방"]) {
   });
 }
 
-// 방에 처음 온 사람: 다른 안전망 답과 같은 길(답은 되묻기뿐 — 저장 0, 답 뒤에 방 가계부에 들인다).
+// 방에 처음 온 사람: 다른 안전망 답과 같은 길(되묻기 — 저장 0, 답 뒤에 방 가계부에 들인다).
+// V22.9.187: 그 답의 맨 앞에 약관 안내가 붙는다(다음 말부터는 이미 구성원이라 안내를 받을 자리가 이 답뿐이다).
+const TERMS_FIRST = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.\n";
 await scene(async (fx) => {
   const room = await newRoom(fx);
   const members = () => fx.db.household_members.filter((row) => row.household_id === "house-home").length;
   const before = members();
   const reply = await say(fx, "2080 치약 4500", { user: NEWCOMER, room });
   const joined = members();
-  check(() => eq(reply.plain, askText("2080", "2,080", "2080치약 4500"), "처음 온 사람 [방] 되묻기 글(참여 안내 없이)"), "처음 온 사람");
+  check(() => eq(reply.plain, TERMS_FIRST + askText("2080", "2,080", "2080치약 4500"), "처음 온 사람 [방] 약관 안내 + 되묻기 글(참여 줄 없이)"), "처음 온 사람");
   check(() => eq(`${reply.added.length}/${reply.txWrites}|${joined - before}`, "0/0|1", "처음 온 사람 [방] 저장 0, 답 뒤에 방 가계부에 들임"), "처음 온 사람");
   notePath("방 처음 온 사람 맨 금액 되묻기", reply.calls);
 });
@@ -933,7 +935,7 @@ await scene(async (fx) => {
   const room = await newRoom(fx);
   const reply = await say(fx, "101 동 관리비 50000원", { user: NEWCOMER, room });
   notePath("방 처음 온 사람 건물 번호 되묻기", reply.calls);
-  check(() => eq(reply.plain, BUILDING("101", "동"), "처음 온 사람 [방] 앞 판 안전망 답(견줄 길)"), "처음 온 사람");
+  check(() => eq(reply.plain, TERMS_FIRST + BUILDING("101", "동"), "처음 온 사람 [방] 앞 판 안전망 답(견줄 길)"), "처음 온 사람");
 });
 
 // 늦은 답(답이 늦어질 때의 대신 답): 안전망에 걸릴 말은 ‘저장 확인이 늦어지고 있어요’ 대신 같은 되묻기.

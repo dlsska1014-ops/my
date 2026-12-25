@@ -420,8 +420,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // V22.9.181 R4: 끝까지 읽지 못한 날짜의 답(kakaoInvalidDateTextV229181)의 예문 날짜(past.* — 사흘 전 날짜의 숫자 셋)를 더했다.
   // V22.9.185 N8: 해가 없는 1~3월 날짜 되묻기의 예시(kakaoGuardNewV229185 — splitExample = 앞 금액을 못 읽은 글을 나눈 문장(60자 안) 또는 고정 예문, farNextExample·farPastExample = 받은 글의 날짜 앞에 ‘내년’·‘올해’ 를 붙인 사용자 글(60자 안, 한 줄) 또는 고정 예문).
   // 답은 record_guard 표시라 관제가 글을 읽지 않는다.
-  // V22.9.187: 나온 값과 낸 돈을 함께 적은 글의 되묻기 예시(billExample — 낸 돈만 적은 문장(60자 안, 한 줄) 또는 고정 예문)를 더했다. 이 답도 record_guard 표시다.
-  const EXAMPLE_VALUES = ["billExample", "farNextExample", "farPastExample", "insteadExample", "splitExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
+  // V22.9.187: 나온 값과 낸 돈을 함께 적은 글의 되묻기 예시(billExample — 낸 돈만 적은 문장(60자 안, 한 줄) 또는 고정 예문, incomeExample — 받은 돈만 적은 문장(40자 안, 다시 읽어 수입 한 건인 것만) 또는 고정 예문)를 더했다. 이 답도 record_guard 표시다.
+  const EXAMPLE_VALUES = ["billExample", "incomeExample", "farNextExample", "farPastExample", "insteadExample", "splitExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;

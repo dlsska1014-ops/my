@@ -651,12 +651,14 @@ function splitByAmountEnds(text) {
 function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)); }
 
 // V22.9.187: ‘점심 9000카드 커피 4500원’ 은 앞의 9000카드가 금액인지 카드 번호인지 몰라 읽지 않는데, 그 말이 커피의 메모(‘점심 9000 커피’)로 들어가 점심을 못 적은 줄 알 수 없었다. 산 것(분류를 아는 말) 바로 뒤의
-// 100원 단위 네 자리 넘는 수에 ‘카드’ 가 붙고 그 뒤에 금액이 있는 다른 기록이 이어지면 앞을 따로 떼어, 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알리게 한다(Q-57). 금액으로 읽지는 않는다 —
-// ‘신한 1234카드 …’·‘법인 1200카드 …’·‘끝자리 9000카드 …’ 는 카드 번호라 그대로다.
-const AB_GLUED_CARD_V229187 = /^((?:.*\s)?([가-힣A-Za-z]{2,10})\s?(\d{1,3}(?:,\d{3})+|\d{4,6})카드)\s+(\S.*)$/;
+// 100원 단위 네 자리 넘는 수에 ‘카드’ 가 붙고 그 뒤에 산 것(이것도 분류를 아는 말)과 금액이 이어지면 앞을 따로 떼어, 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알리게 한다(Q-57). 금액으로 읽지는 않는다 —
+// ‘신한 1234카드 …’·‘법인 1200카드 …’·‘끝자리 9000카드 …’ 는 카드 번호라 그대로고, 뒤가 산 것인지 모르는 말이면(‘점심 9000카드 4500원’·‘점심 9000카드 결제 4500원’·‘저녁 30000카드 먹고 15000원’) 앞 판처럼 한 건이며(떼면 ‘점심’ 과 카드를 잃고 ‘먹고’ 라는 이름의 기록이 된다), 이음말로 이은 ‘점심 9000카드 이랑 커피 4500원’ 은 앞 판처럼 되묻는다.
+const AB_GLUED_CARD_V229187 = /^((?:.*\s)?([가-힣A-Za-z]{2,10})\s?(\d{1,3}(?:,\d{3})+|\d{4,6})카드)\s+(?!(?:이랑|랑|하고|과|와)\s)(\S.*)$/;
 function gluedCardPiecesV229187(piece) {
   const m = /\d카드\s/.test(piece) ? AB_GLUED_CARD_V229187.exec(piece) : null, amount = m ? Number(m[3].replace(/,/g, "")) : 0;
-  return m && amount >= 1000 && amount % 100 === 0 && !/^기타/.test(inferCategoryPairV229166(m[2], "expense", m[2])[0] || "기타") && findAmountTokenSpans(m[4]).length ? [m[1], m[4]] : [piece];
+  if (!m || amount < 1000 || amount % 100 !== 0 || /^기타/.test(inferCategoryPairV229166(m[2], "expense", m[2])[0] || "기타")) return [piece];
+  const next = findAmountTokenSpans(m[4]).length ? parseTransaction(m[4], {}) : null;
+  return next?.ok && next.type === "expense" && !/^기타/.test(next.category || "기타") ? [m[1], m[4]] : [piece];
 }
 
 // V22.9.181 R4: 달 말 뒤에 ‘일’ 없이 쓴 날 숫자가 금액으로도 읽히면(‘지난달 25 학원비 25만원’) 날도 금액도 정할 수 없다("also" — 저장하지 않고 날짜를 묻는다). 예전에는 지난달 25일의 25원 기록이

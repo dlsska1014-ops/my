@@ -74,13 +74,19 @@ function kakaoMoneyBackV229185(source) {
 // V22.9.187: 나온 값과 내가 낸 돈을 함께 적은 글(‘점심 15000원 나왔는데 9000원만 냄’·‘저녁 60000원 나와서 각자 15000원 냄’)이 두 건(‘만’ 이 떨어지면 세 건)으로 저장됐다. 낸 돈 하나만 적은 문장을 보여 다시 받는다.
 // 한 마디(쉼표·줄로 나눈 조각 — 이음꼴 뒤의 쉼표는 나누지 않는다)에 금액이 둘뿐일 때 두 꼴만 본다.
 // ① 두 금액 사이가 그 말뿐이고 뒤 금액 바로 뒤가 낸 말로 끝난다. 사이에 산 것이 있으면(‘점심 15000원 나왔고 커피 4500원 냄’) 두 건 그대로다.
-// ② 뒤 금액이 ‘…원만’ 이고 그 바로 앞이 산 것이 아니라 이음꼴이거나 앞 금액이다(‘저녁 60000원 먹었는데 15000원만 현금’·‘점심 15000원 9000원만 냄’). ‘만’ 은 앞 금액 가운데 그만큼이라는 말이다.
-//    앞 판은 떨어진 ‘만’ 때문에 되묻거나 세 건으로 저장했다. 이음꼴 앞에 다른 것을 산 말이 있으면(‘점심 15000원 커피 마시고 9000원만 냄’) 두 건이다.
-// { memo, amount } 또는 null. memo 는 단추로 보낼 문장을 만들 수 있을 때만(두 건뿐이고 뒤 금액이 낸 돈으로 끝난다 — ‘9000원만 남음’ 의 9,000원은 낸 돈이 아니다).
+// ② 뒤 금액이 ‘…원만’ 이고 두 금액 사이에 새로 산 것의 이름이 없다(‘저녁 60000원 먹었는데 15000원만 현금’·‘점심 15000원 9000원만 냄’·‘점심 15000원 먹은 거 9000원만 현금’). ‘만’ 은 앞 금액 가운데 그만큼이라는 말이다.
+//    앞 판은 떨어진 ‘만’ 때문에 되묻거나 세 건으로 저장했다. 다른 것을 산 말이 있으면(‘점심 15000원 커피 마시고 9000원만 냄’·‘점심 15000원 커피 9000원만 현금’) 두 건이고,
+//    분류를 알 수 없는 말뿐이면(‘각자’·‘내가’·‘먹은 것 중에’ — 처음 보는 물건 이름도 여기 든다) 묻는다.
+// 받은 돈이 든 글도 ② 와 같다: ‘용돈 50000원 9000원만 받음’ 은 들어온 돈 하나인데 ‘만’ 을 떼면 수입 두 건이 되고, ‘용돈 50000원 9000원만 남음’ 의 남은 돈은 지출이 된다. 두 건 그대로인 것은
+// 앞이 수입이고 뒤가 쓴 말로 끝나는 글(‘용돈 50000원 받고 9000원만 씀’)과, 앞이 지출이고 이음꼴 뒤가 받은 돈인 글(‘점심 15000원 먹고 9000원만 받음’)뿐이다.
+// { memo, amount, paid, income } 또는 null. memo 는 보낼 문장을 만들 수 있을 때만이고, paid 는 뒤 금액이 낸(income 이면 받은) 돈으로 끝나는가다(‘9000원만 남음’ 의 9,000원은 낸 돈이 아니다).
 const KAKAO_BILL_THEN_V229187 = /^\s?원?\s?(?:쯤|정도|가량)?(?:이|가)?\s?(?:나왔는데|나왔지만|나왔고|나와서|인데|이었는데|였는데)\s(?:(?:내가|제가|나는|난|저는|저만|나만|우리는|각자|각각|나눠서|반반|반만|실제로는?|결국|할인\s?(?:받아서?|받고|해서|돼서)|쿠폰\s?(?:써서|쓰고|으로)|[가-힣A-Za-z]{0,8}(?:카드|페이)로|현금으로)\s){0,3}$/;
 const KAKAO_BILL_PAID_V229187 = /^\s?원?\s?(?:씩|만)?\s?(?:(?:[가-힣A-Za-z]{0,8}(?:카드|페이)|현금|계좌이체)(?:으로|로)?\s?)?(?:냄|냈[가-힣]{0,4}|낸\s?(?:거|것|셈)|(?:결제|계산|지불)(?:\s?(?:함|했[가-힣]{0,4}))?)[\s.,!~ㅋㅎㅠㅜ]*$/;
 const KAKAO_PART_JOIN_V229187 = /^\s?원?\s?(?:쯤|정도|가량)?(?:어치|짜리)?(?:이|가|을|를|에서|인데|이었는데|였는데)?(?=\s)/;
+// ‘…원만’ 앞의 말이 산 것의 이름이 아니라 앞 금액을 이어 말하는 꼴인가: 이음꼴(먹었는데)·맺음꼴(먹었음·나왔다)·‘먹은 거’·‘먹은 것 중에’·‘결제 후’.
+const KAKAO_PART_LEAD_V229187 = /(?:는데|은데|던데|지만|고|서|며|니까|길래|다가|이라|[었았했왔났갔샀됐](?:다|어|음|네|지|어요|습니다)?|먹음|나옴|(?:^|[은는던온산쓴낸])[거것]|(?:^|[거것])중에?|^가운데|(?:^|[은한제])(?:뒤|후|다음))$/;
 const KAKAO_PART_PAID_V229187 = /^\s?원?\s?(?:(?:[가-힣A-Za-z]{0,8}(?:카드|페이)|현금|계좌이체)(?:으로|로)?\s?)?(?:냄|냈[가-힣]{0,4}|씀|썼[가-힣]{0,4}|긁[음었][가-힣]{0,3}|(?:결제|계산|지불)(?:\s?(?:함|했[가-힣]{0,4}))?)?[\s.,!~ㅋㅎㅠㅜ]*$/;
+const KAKAO_PART_SPENT_V229187 = /^\s?원?\s?(?:(?:[가-힣A-Za-z]{0,8}(?:카드|페이)|현금|계좌이체)(?:으로|로)?\s?)?(?:냄|냈|씀|썼|쓰|긁|결제|계산|지불|지출|사용|소비|나[감갔]|보[냄냈]|이체|송금|저축|저금|적금|투자|기부|갚)/;
 function kakaoBillThenPaidV229187(rows = [], source = "") {
   if (rows.length < 2 || !/나[왔와]|인데|였는데|었는데|원만(?=\s|$)/.test(source)) return null;
   const typed = normalizeText(String(source || "").normalize("NFKC"));
@@ -88,16 +94,19 @@ function kakaoBillThenPaidV229187(rows = [], source = "") {
     const text = normalizeText(part), spans = findAmountTokenSpans(text);
     if (spans.length !== 2) continue;
     const [bill, paid] = spans.map((span) => rows.find((row) => Math.round(Number(row.amount)) === Math.round(Number(span.amount))));
-    if (bill?.type !== "expense" || paid?.type !== "expense" || bill.transaction_date !== paid.transaction_date) continue;
+    if (!bill || !paid || bill.transaction_date !== paid.transaction_date) continue;
     const between = text.slice(spans[0].end, spans[1].start), tail = text.slice(spans[1].end), number = text.slice(spans[1].start, spans[1].end).replace(/\s?원$/, "");
     const words = between.replace(KAKAO_PART_JOIN_V229187, "").trim().split(" ").filter(Boolean), last = words.at(-1) || "";
     const whole = KAKAO_BILL_THEN_V229187.test(between) && KAKAO_BILL_PAID_V229187.test(tail);
-    const onlyPart = !/^\s?원?만/.test(tail) && (typed.includes(`${number}원만`) || typed.includes(`${number} 원만`)) && (!last || (!/^중/.test(last) && /(?:는데|은데|던데|지만|고|서|며|니까|길래|다가)$/.test(last)
-      && (words.length === 1 || /^기타|^쇼핑$/.test(paid.category) || paid.category === bill.category)));
-    if (!whole && !onlyPart) continue;
+    // ‘9000원만화책’ 처럼 떼지 않은 만은 물건 이름이다(띄어 쓴 ‘9000원만 만두’ 는 ‘9000원만 커피’ 와 같다). ‘15000원 중에서 9000원만’ 은 총액과 내역을 묻는 답이 맡는다(kakaoDoubleCountV229185).
+    const onlyPart = !/^(?:\s?원)?만/.test(tail) && (typed.includes(`${number}원만`) || typed.includes(`${number} 원만`)) && !/^중(?:에서?)?$/.test(words.join(" "))
+      && (!last || /^기타/.test(paid.category) || (KAKAO_PART_LEAD_V229187.test(last) && (words.length === 1 || paid.category === "쇼핑" || paid.category === bill.category)));
+    const income = paid.type === "income" ? bill.type === "income" || !last : bill.type === "income" && !KAKAO_PART_SPENT_V229187.test(tail);
+    if (income ? !onlyPart : bill.type !== "expense" || paid.type !== "expense" || (!whole && !onlyPart)) continue;
+    const settled = income ? /^\s?원?\s?(?:받|들어|입금)/.test(tail) : whole || KAKAO_PART_PAID_V229187.test(tail);
     // 산 것을 적지 않은 글(‘15000원 나왔는데 9000원만 냄’)의 메모는 ‘나왔는데’ 라 예문에 쓰지 않는다.
-    const memo = rows.length === 2 && (whole || KAKAO_PART_PAID_V229187.test(tail)) && /[가-힣A-Za-z]/.test(text.slice(0, spans[0].start)) ? String(bill.memo || "").trim() : "";
-    return { memo: memo && !/^기타/.test(memo) && memo.length <= 20 && !/\d/.test(memo) ? memo : "", amount: Math.round(Number(paid.amount) || 0) };
+    const memo = rows.length === 2 && settled && /[가-힣A-Za-z]/.test(text.slice(0, spans[0].start)) ? String(bill.memo || "").trim() : "";
+    return { memo: memo && !/^기타/.test(memo) && memo.length <= 20 && !/\d/.test(memo) ? memo : "", amount: Math.round(Number(paid.amount) || 0), paid: settled, income };
   }
   return null;
 }

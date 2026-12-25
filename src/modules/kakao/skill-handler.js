@@ -76,7 +76,7 @@ import {
   kakaoInvalidDateTextV229181, kakaoInvalidDateV229181, kakaoNoRecordGuardV229168,
   kakaoQaRequestAllowed, kakaoRecordGuardReplyV229120, kakaoRecordGuardV229120,
   kakaoRepeatGuardText, kakaoTooLongV229168, looksLikeKakaoChangeRequest,
-  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, stripKakaoBotMention,
+  looksLikeKakaoEditCommandV4, normalizeKakaoSkillResponse, optionalWithin, stripKakaoBotMention,
   stripLeadingCommand,
 } from "./request-guards.js";
 import {
@@ -1018,12 +1018,15 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   const roomJoinedResult = (joined) => !!(joined?.ok && !joined.skipped && joined.household?.id);
   // V22.9.187(첫 10분 설계서 3-1): 아직 기록이 없는 방의 도움말·시작은 메뉴 대신 ‘한 줄 보내 보세요’ 카드다. 부른 분이 기록할 수 있는지(소유자·관리자·구성원이거나 방금 참여함)를 먼저 본다 —
   // 연결이 없는 방·나간 이력·조회 전용·이용 제한·참여 실패는 예전 안내 그대로다. 이 요청이 막 준비한 방은 더 읽지 않고, 이미 있는 방은 기록 한 줄이 있는지만 읽는다(못 읽으면 예전 답).
-  const roomFirstCardV229187 = async (joined, linked = null, role = "") => {
+  // 도움말은 열린 단계(가계부 하나 더 만들기·초대코드 참여 등)를 닫지 않아 다음 한 줄이 그 단계의 답이 된다 — openFlow 를 주면(도움말만) 그 단계가 열려 있거나 읽지 못했을 때 예전 도움말로 답한다.
+  const readOpenFlowV229187 = (userId) => hasDatabaseRoom(env, 2) ? optionalWithin(getKakaoFlowState(env, userId, payload), 700, "unknown") : "unknown";
+  const roomFirstCardV229187 = async (joined, linked = null, role = "", openFlow = null) => {
     if (!roomJoinEligible || !kakaoFirstCardOnV229187(env)) return null;
     const joinedRoom = roomJoinedResult(joined);
     const household = joinedRoom ? joined.household : linked;
     if (!household?.id || !["owner", "admin", "member"].includes(String((joinedRoom ? joined.role : role) || ""))) return null;
     if (!(joinedRoom && joined.roomCreatedNow) && !(await kakaoRoomEmptyV229187(env, household.id))) return null;
+    if (openFlow && await openFlow()) return null;
     return kakaoFirstCardReplyV229187(env, "start", { notice: roomJoinNoticeLine(joined) || `이 방 가계부: ${household.name || "가계부"}` });
   };
 
@@ -1044,7 +1047,9 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.187: 화면마다 관제 이름을 준다(예전에는 리포트보기·함께쓰기·웹관리하기·고치기·정기지출이 모두 ‘알 수 없음’ 에 섞였다 — manual-guides.js KAKAO_MANUAL_INTENTS_V229187).
   if (manualTopic) {
     if (usage) usage.intent = KAKAO_MANUAL_INTENTS_V229187[manualTopic] || usage.intent;
-    await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" });
+    // [예시보기] 는 보기만 하는 화면이라 이 말로는 방 가계부를 준비하지도 참여시키지도 않는다(이용약관 3절의 ‘안내만 보는 일부 명령’). 기록이 없는 방의 첫 카드에 이 단추가 있어, 아직 참여하지 않은 분이
+    // 누르면 답 뒤에 들어가면서 약관 안내를 받지 못했다(앞 판은 모르는 말이라 들이며 안내를 붙였다). 준비·참여와 약관 안내는 그다음 말의 답이 한다.
+    if (manualTopic !== "example") await deferRoomJoinOnCall("manual", { noticeShown: manualTopic === "home" });
     return kakaoManualReply(manualTopic, { group: !!botGroupKey, invite: kakaoInviteButtonOnV229176(env) });
   }
 
@@ -1333,8 +1338,11 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (botGroupKey) {
       // V22.9.115: 도움말을 부른 사람도 이 방 가계부에 들인다(시작과 같다).
       const helpRole = linkedGroupHousehold?.id ? String(households.find((h) => String(h.id) === String(linkedGroupHousehold.id))?.role || "") : "";
-      const helpJoined = !linkedGroupHousehold?.id || !helpRole || helpRole === "pending" ? await joinRoomOnCallSync({ user, role: linkedGroupHousehold?.id ? helpRole : undefined, source: "help" }) : null;
-      const helpFirstCard = await roomFirstCardV229187(helpJoined, linkedGroupHousehold, helpRole);
+      const helpJoins = !linkedGroupHousehold?.id || !helpRole || helpRole === "pending";
+      // V22.9.187: 들이는 요청은 순차 단계가 길어 열린 단계를 그동안 나란히 읽는다. 이미 구성원이면 기록이 없는 방일 때만 읽는다(기록이 있는 방의 도움말은 읽기가 늘지 않는다).
+      const helpFlow = helpJoins && roomJoinEligible && kakaoFirstCardOnV229187(env) ? readOpenFlowV229187(user.id) : null;
+      const helpJoined = helpJoins ? await joinRoomOnCallSync({ user, role: linkedGroupHousehold?.id ? helpRole : undefined, source: "help" }) : null;
+      const helpFirstCard = await roomFirstCardV229187(helpJoined, linkedGroupHousehold, helpRole, () => helpFlow ?? readOpenFlowV229187(user.id));
       if (helpFirstCard) return helpFirstCard;
       if (roomJoinedResult(helpJoined)) {
         return kakaoManualReply("home", { group: true, statusLine: [`이 방 가계부: ${helpJoined.household.name}`, roomJoinStatusLine(helpJoined)].join("\n") });
@@ -1412,6 +1420,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // 열린 단계가 있으면(이름을 적는 중 등) 그 단계가 먼저다. 연결된 방은 기록이 있는지부터 읽는다 — 있으면 여기서 들이지 않고 예전 길로 간다(조회 전용·이용 제한도 같다).
   // 여섯 가운데 만들기 명령 셋(‘가계부 만들기’ 꼴)으로는 예전처럼 방 가계부를 준비하지도 참여시키지도 않는다 — 이용약관 3절이 그렇게 적고 있다. 지금 한 줄을 보내면 저장되는 방·분인지만
   // 읽고(kakaoRoomOpenToV229187) 같은 카드로 답한다. 준비·참여와 약관 안내는 그다음 첫 기록의 답이 한다. 나머지 셋(‘가계부’ 등)은 예전에도 이 방에 들였다.
+  let ledgerTriedV229187 = null; // 이 말로 들이려다 못 들인 결과 — 아래 보통 길이 같은 참여를 한 번 더 하지 않게 넘긴다(실패한 요청의 DB 호출이 두 배가 됐다)
   if (roomJoinEligible && !strongTransactionInput && !activeFlowBeforeRouting && kakaoFirstCardOnV229187(env) && isKakaoLedgerWordV229187(routeFacts.raw)) {
     const [ledgerHouseholds, ledgerRoom] = await Promise.all([settle(householdsPromise), settle(linkedGroupPromise)]);
     const ledgerRole = ledgerRoom?.id ? String(ledgerHouseholds.find((h) => String(h.id) === String(ledgerRoom.id))?.role || "") : "";
@@ -1419,6 +1428,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if ((ledgerMember || !ledgerRole || ledgerRole === "pending") && (!ledgerRoom?.id || await kakaoRoomEmptyV229187(env, ledgerRoom.id))
       && (ledgerMember || !ledgerAskOnly || await kakaoRoomOpenToV229187(env, botGroupKey, user.id, ledgerRoom?.id || ""))) {
       const ledgerJoined = ledgerMember || ledgerAskOnly ? null : await joinRoomOnCallSync({ user, role: ledgerRoom?.id ? ledgerRole : undefined, source: "ledger_word" });
+      if (!ledgerMember && !ledgerAskOnly) ledgerTriedV229187 = { joined: ledgerJoined };
       if (ledgerMember || ledgerAskOnly || roomJoinedResult(ledgerJoined)) {
         if (usage) usage.intent = "CREATE_HOUSEHOLD";
         // 막 준비했거나 방금 참여했으면 그 한 줄이 앞 말풍선(약관과 함께)이고, 아니면 말풍선은 이 카드 하나다(방 가계부가 있으면 글 첫 줄이 그 이름).
@@ -1551,7 +1561,8 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
     // V22.9.79 감사 N-5: 방 기록의 저장 답장도 같은 이름 가계부를 구별한다 — 이미 던져 둔 내 가계부 목록을 답장 만들 때 쓰도록 넘긴다(조회는 늘지 않는다).
     const room = roomContext ? await roomContext.ready : null;
     const common = { payload, user, kakaoUserKey, nickname, origin, utterance, parsedList: preParsedList, handlerStartedAt, canDeferSave, groupKey: botGroupKey, editSessionNotice, householdRowsPromise: householdsPromise.then((result) => result.value || null), ...(room || {}), stopFlowV229159 };
-    if (room?.observed.link && (room.observed.done || !room.observed.marker) && room.membership.household && !room.redirectValue && !String(user.kakao_user_key || "").startsWith("merged:") && !/\(통합됨\)\s*$/.test(String(user.nickname || ""))) {
+    const mergedV229187 = !!room?.redirectValue || String(user.kakao_user_key || "").startsWith("merged:") || /\(통합됨\)\s*$/.test(String(user.nickname || ""));
+    if (room?.observed.link && (room.observed.done || !room.observed.marker) && room.membership.household && !mergedV229187) {
       const role = bestRoleFromRows(room.membership.roomRows.filter(row => String(row.user_id) === String(user.id)));
       if (["owner", "admin", "member"].includes(role)) {
         if (recordGuard) return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
@@ -1562,15 +1573,13 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
       if (["viewer", "blocked"].includes(role)) return tooLarge ? tooLargeReply() : kakaoText(roleBlockedMessage(role, room.membership.household.name));
     }
     // V22.9.120: 저장하지 않고 되묻는 말도 이 방을 부른 것이므로 V22.9.115 처럼 답 뒤에 이 방 가계부에 들인다(설명서·빈 멘션과 같은 길).
-    // 통합(V22.9.118 과 합침): 답 뒤에 처음 들인 사람은 이 답에 약관 안내가 없다 — 설명서 화면(deferRoomJoinOnCall)처럼 운영 이벤트 한 건(after_reply)만 남긴다.
+    // V22.9.187: 이렇게 들어온 분은 다음 말부터 이미 구성원이라 약관 안내를 받을 자리가 이 답뿐이다 — 맨 앞 말풍선에 단다. 예전에는 안내 없이 들이고 운영 이벤트만 남겼는데(V22.9.118·120),
+    // 앞 판에서 저장되며 안내가 나가던 ‘커피 45’ 같은 첫 말이 이 판부터 되묻는 말이다. 들이지 않는 때(해제·삭제된 방, 이 가계부에서 나간 분)와 이미 쓰던 분(합쳐진 계정)에게는 달지 않는다.
     if (recordGuard) {
       if (roomJoinEligible) {
-        const afterReply = !!env.__AB_KAKAO_REQUEST?.enabled;
-        await deferKakaoAfterReply(env, async () => {
-          const joined = await joinRoomOnCallSync({ user, source: "record_guard" });
-          if (afterReply && (joined?.joinedNow || joined?.roomCreatedNow)) noteKakaoTermsNoticeDroppedV229118(env, "after_reply");
-          return joined;
-        }, { cost: 26 });
+        const joining = !mergedV229187 && kakaoRoomPhaseOf(room?.observed || {}) !== "retired" && !await kakaoRoomDepartedFromHousehold(env, botGroupKey, user.id, room?.observed.link?.household_id);
+        if (joining && env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true;
+        await deferKakaoAfterReply(env, () => joinRoomOnCallSync({ user, source: "record_guard" }), { cost: 26 });
       }
       return kakaoRecordGuardReplyV229120(recordGuard, editSessionNotice, env);
     }
@@ -1610,7 +1619,7 @@ ${KAKAO_JOIN_PICK_BUSY_V229162}`;
   if (roomJoinEligible && (linkedGroupHousehold?.id || !inviteCommandV229126)) {
     const roomRole = linkedGroupHousehold?.id ? String(households.find((h) => String(h.id) === String(linkedGroupHousehold.id))?.role || "") : "";
     if (!linkedGroupHousehold?.id || !roomRole || roomRole === "pending") {
-      const joined = await joinRoomOnCallSync({ user, role: linkedGroupHousehold?.id ? roomRole : undefined, source: "command" });
+      const joined = ledgerTriedV229187 ? ledgerTriedV229187.joined : await joinRoomOnCallSync({ user, role: linkedGroupHousehold?.id ? roomRole : undefined, source: "command" });
       if (roomJoinedResult(joined)) {
         linkedGroupHousehold = joined.household;
         households = [...households.filter((h) => String(h.id) !== String(joined.household.id)), { ...joined.household, role: joined.role }];

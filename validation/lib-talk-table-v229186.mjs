@@ -20,7 +20,7 @@ export async function quietly(work) {
 
 // 문장 표. cases = [글, 바람, 이름 뒤에 붙일 말].
 export const sentenceCases = (table) => tableLines(table).filter((line) => !line.startsWith("#")).map((line) => { const at = line.indexOf(" ⇒ "); return [line.slice(0, at), line.slice(at + 3)]; });
-const sentenceRow = (row) => `${row.transaction_date === TABLE_DAY ? "" : `${row.transaction_date} `}${row.type === "income" ? "수입" : "지출"} ${Number(row.amount)} ${row.category} ‘${row.memo || ""}’${row.payment_method ? ` ${row.payment_method}` : ""}`;
+export const sentenceRow = (row) => `${row.transaction_date === TABLE_DAY ? "" : `${row.transaction_date} `}${row.type === "income" ? "수입" : "지출"} ${Number(row.amount)} ${row.category} ‘${row.memo || ""}’${row.payment_method ? ` ${row.payment_method}` : ""}`;
 export async function runSentences({ check, assert }, cases) {
   for (const [way, room] of WAYS) await withClock(TABLE_DAY, () => fixture((fx) => quietly(async () => {
     resetIsolate();
