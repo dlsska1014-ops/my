@@ -59,7 +59,7 @@ function shaped(reply, name) {
 // 설명서의 다른 화면으로 처음 부르면 답 뒤에 들이고, 그 답에는 약관 안내가 없다(V22.9.118 에 정한 동작 — 운영 이벤트로 남긴다).
 const JOINS_QUIETLY = ["기록", "입력", "지출 입력", "기록방법", "기록하기", "리포트보기", "예산정하기", "함께쓰기", "웹관리하기", "고치기"];
 // 방 하나: 새 자료에서 말을 차례로 보낸다. 걸음 = [말, 바라는 답(말풍선 글 목록 또는 함수), { by, nlu, saved, made, came, db, calls, hook, env, silent }]. by 가 둘째면 다른 사람이다. 함수 걸음은 자료를 고친다.
-// came = 이 말로 늘어난 구성원 수(적지 않으면 새로 생긴 가계부 수). 들어온 말의 답에는 맨 앞 말풍선에 약관 안내가 꼭 있다. calls = 답 뒤까지 모두 센 저장소 호출, silent = 약관 안내가 빠지는 답.
+// came = 이 말로 늘어난 구성원 수(적지 않으면 새로 생긴 가계부 수). 들어온 말(승인 대기에서 구성원이 된 말도)의 답에는 맨 앞 말풍선에 약관 안내가 꼭 있고, 구성원이 되는 자리가 아닌 말로는 역할이 바뀌지 않는다. calls = 답 뒤까지 모두 센 저장소 호출, silent = 약관 안내가 빠지는 답.
 async function room(name, steps, { env = {}, group = true } = {}) {
   await withClock(DAY, () => fixture((fx) => quietly(async () => {
     resetIsolate();
@@ -69,13 +69,14 @@ async function room(name, steps, { env = {}, group = true } = {}) {
         if (typeof step === "function") { await step(fx); continue; }
         const [text, want, more = {}] = step;
         if (more.env) Object.assign(fx.env, more.env);
-        const before = { rows: fx.db.transactions.length, books: fx.db.households.length, members: fx.db.household_members.length };
+        const before = { rows: fx.db.transactions.length, books: fx.db.households.length, members: fx.db.household_members.length, waiting: waiting(fx) };
         const reply = await say(fx, text, { room: group, user: more.by === "둘째" ? SECOND : more.by === "셋째" ? "v187-third" : FIRST, hook: more.hook || null, raw: !!more.raw });
         const label = `${name}: ‘${text}’`;
         if (typeof want === "function") want(reply, fx, label); else if (want) eq(draw(reply), want, label);
-        const came = fx.db.household_members.length - before.members;
+        const came = fx.db.household_members.length - before.members, raised = before.waiting - waiting(fx);
         eq([fx.db.transactions.length - before.rows, fx.db.households.length - before.books, came], [more.saved || 0, more.made || 0, more.came ?? more.made ?? 0], `${label} 뒤 늘어난 기록·가계부·구성원`);
-        if (group && came) ok((more.silent || JOINS_QUIETLY.includes(text)) !== String(draw(reply)[0]).includes("이용약관에 동의한 것으로"), `${label} 들어온 답의 맨 앞 말풍선에 약관 안내`, draw(reply).join("|"));
+        eq(raised, more.raised || 0, `${label} 승인 대기에서 구성원이 된 수`);
+        if (group && (came || raised)) ok((more.silent || JOINS_QUIETLY.includes(text)) !== String(draw(reply)[0]).includes("이용약관에 동의한 것으로"), `${label} 들어온 답의 맨 앞 말풍선에 약관 안내`, draw(reply).join("|"));
         ok(/^[A-Z_]{1,40}$/.test(reply.intent), `${label} 관제가 받는 이름`, String(reply.intent));
         if (more.nlu) eq(`${reply.intent}/${reply.nlu}`, more.nlu, `${label} 관제 이름`);
         if (more.calls !== undefined) ok(reply.calls <= more.calls, `${label} 답 뒤까지 저장소 호출 ${more.calls}번 안`, `${reply.calls}번`);
@@ -86,6 +87,7 @@ async function room(name, steps, { env = {}, group = true } = {}) {
   })));
 }
 const book = (fx) => fx.db.households.at(-1);
+const waiting = (fx) => fx.db.household_members.filter((row) => row.role === "pending").length;
 const userId = (fx, key) => fx.db.users.find((row) => row.kakao_user_key === key)?.id;
 const join = (role) => async (fx) => { await say(fx, "남은예산", { room: true, user: SECOND }); fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND) && row.household_id === book(fx).id).role = role; };
 const has = (...parts) => (reply, fx, label) => ok(parts.every((part) => reply.text.includes(part)), `${label} 답에 ${parts.join(" · ")}`, reply.text.slice(0, 300));
@@ -157,10 +159,10 @@ for (const [role, word] of [["viewer", "조회"], ["blocked", "제한"]]) await 
   ...["도움말 보기", "시작", "안녕", "회비"].map((text) => [text, (reply, fx, label) => lacks(reply, label, "예시보기", "한 줄로 보내 보세요", "따로 만들지 않아도"), { by: "둘째" }]),
   ["점심 12000원", (reply, fx, label) => { lacks(reply, label, "하나 더 기록"); ok(reply.text.includes(word) || /권한|이용/.test(reply.text), `${label} 저장하지 않고 권한을 말한다`, reply.text); }, { by: "둘째" }],
   ["가계부 만들기", (reply, fx, label) => lacks(reply, label, "예시보기", "한 줄로 보내 보세요", "따로 만들지 않아도"), { by: "둘째" }]]);
-await room("B5 승인 대기는 부르면 구성원이 된다", [["도움말 보기", null, { made: 1 }], join("pending"), ["도움말 보기", (reply, fx, label) => { ok(draw(reply)[1] === start(), `${label} 첫 카드`, reply.text); ok(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role === "member", `${label} 구성원이 됐다`); }, { by: "둘째" }]]);
-await room("B5 승인 대기 + 가계부", [["도움말 보기", null, { made: 1 }], join("pending"), ["가계부", (reply, fx, label) => { eq(draw(reply), [terms(JOINED), create()], label); eq(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role, "member", `${label} 구성원이 됐다`); }, { by: "둘째", nlu: "CREATE_HOUSEHOLD/ok", db: 21, calls: 22 }]]);
+await room("B5 승인 대기는 부르면 구성원이 된다", [["도움말 보기", null, { made: 1 }], join("pending"), ["도움말 보기", (reply, fx, label) => { ok(draw(reply)[1] === start(), `${label} 첫 카드`, reply.text); ok(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role === "member", `${label} 구성원이 됐다`); }, { by: "둘째", raised: 1 }]]);
+await room("B5 승인 대기 + 가계부", [["도움말 보기", null, { made: 1 }], join("pending"), ["가계부", (reply, fx, label) => { eq(draw(reply), [terms(JOINED), create()], label); eq(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role, "member", `${label} 구성원이 됐다`); }, { by: "둘째", raised: 1, nlu: "CREATE_HOUSEHOLD/ok", db: 21, calls: 22 }]]);
 await room("B5 승인 대기 + 가계부 만들기는 들이지 않는다", [["도움말 보기", null, { made: 1 }], join("pending"), ["가계부 만들기", (reply, fx, label) => { eq(draw(reply), [create(EMPTY)], label); eq(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role, "pending", `${label} 그대로 승인 대기`); }, { by: "둘째", db: 8, calls: 8 }]]);
-await room("B5 승인 대기 + 첫 기록", [["점심 12000원", null, { made: 1, saved: 1 }], join("pending"), ["간식 3000원", (reply, fx, label) => { eq(draw(reply), [terms(JOINED_BY_RECORD), `02번 간식 · 3,000원 · 카페/간식 (카카오사용자 2) · 💸 지출 저장했어요\n${HINT("02")}\n${MORE}`], label); eq(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role, "member", `${label} 구성원이 됐다`); }, { by: "둘째", saved: 1, db: 16 + READS, calls: 22 + READS }]]);
+await room("B5 승인 대기 + 첫 기록", [["점심 12000원", null, { made: 1, saved: 1 }], join("pending"), ["간식 3000원", (reply, fx, label) => { eq(draw(reply), [terms(JOINED_BY_RECORD), `02번 간식 · 3,000원 · 카페/간식 (카카오사용자 2) · 💸 지출 저장했어요\n${HINT("02")}\n${MORE}`], label); eq(fx.db.household_members.find((row) => row.user_id === userId(fx, SECOND)).role, "member", `${label} 구성원이 됐다`); }, { by: "둘째", saved: 1, raised: 1, db: 16 + READS, calls: 22 + READS }]]);
 const retire = async (fx) => { const keys = await kakaoGroupFirstKeys(ROOM); fx.db.accountbook_settings.push({ id: "v187-retired", key: keys.retired, value: JSON.stringify({ version: 1, group_hash: keys.hash }), created_at: `${DAY}T00:00:00.000Z` }); };
 await room("B6 연결을 해제한 방", [retire,
   ...["도움말 보기", "시작", "가계부 만들기", "가계부", "안녕", "점심 12000원"].map((text) => [text, (reply, fx, label) => lacks(reply, label, "예시보기", "한 줄로 보내 보세요", "따로 만들지 않아도", "하나 더 기록")])]);
@@ -257,18 +259,33 @@ const flows = (work) => ({ method, url }) => method === "GET" && url.pathname ==
 for (const [how, hook] of [["읽지 못하면", flows(() => failure(500))], ["늦으면", flows(async () => { await new Promise((done) => setTimeout(done, 900)); return null; })]]) await room(`E1 열린 단계를 ${how} 예전 도움말`, [["도움말 보기", null, { made: 1 }], ["도움말 보기", (reply, fx, label) => { lacks(reply, label, "예시보기"); ok(draw(reply)[1].startsWith("말해가계부 도움말"), label, draw(reply).join("|")); }, { hook }], ["도움말 보기", [terms(EMPTY), start()]]]);
 // 참여 저장이 실패한 요청은 같은 참여를 되풀이하지 않는다(답까지 23번·답 뒤까지 28번 — 앞 판은 22·27번, 되풀이하면 답까지 36번).
 await room("E2 여섯 말의 참여가 실패하면", [["도움말 보기", null, { made: 1 }], ["가계부", (reply, fx, label) => { lacks(reply, label, "예시보기", "따로 만들지 않아도"); has("아직 이 방 가계부에 참여 전이에요.")(reply, fx, label); }, { by: "둘째", db: 23, calls: 28, hook: ({ method, url }) => method === "POST" && url.pathname === "/rest/v1/household_members" ? failure(500) : null }]]);
+// 그 참여의 결과를 모르는 60초 동안은 한 줄을 보내도 저장되지 않는다 — ‘가계부 만들기’ 에 ‘바로 쓸 수 있어요’ 라고 하지 않고 앞 판처럼 답한다. 60초가 지나면 첫 카드이고, 그 예문을 보내면 들어오며 저장된다.
+await room("E2 참여가 실패한 직후의 ‘가계부 만들기’", [["도움말 보기", null, { made: 1 }], ["가계부", has("아직 이 방 가계부에 참여 전이에요."), { by: "둘째", hook: ({ method, url }) => method === "POST" && url.pathname === "/rest/v1/household_members" ? failure(500) : null }],
+  ["점심 12000원", has("공동 가계부 준비 결과를 아직 확정하지 못했어요"), { by: "둘째" }], ["가계부 만들기", (reply, fx, label) => { has("어떤 용도로 쓸 가계부인가요?")(reply, fx, label); lacks(reply, label, "예시보기", "따로 만들지 않아도"); }, { by: "둘째", db: 10 }], ["취소", null, { by: "둘째" }],
+  (fx) => { // 표식의 열쇠는 앞 판과 글자까지 같다 — 두 판이 섞여 도는 동안에도 서로의 표식을 본다(방·사용자·가계부마다 하나)
+    const sha = (text) => createHash("sha256").update(text).digest("hex"), marks = fx.db.accountbook_settings.map((row) => row.key).filter((key) => key.startsWith("kakao_group_member_attempt_v22943:"));
+    eq(marks.map((key) => key.split(":").slice(2)), [[sha(userId(fx, SECOND)), sha(book(fx).id)]], "E2 참여 표식의 열쇠");
+    globalThis.__AB_QA_FIXED_NOW_MS += 61e3;
+  }, ["가계부 만들기", [create(EMPTY)], { by: "둘째", db: 8, calls: 8 }], ["점심 12000원", [terms(JOINED_BY_RECORD), `01번 점심 · 12,000원 · 외식 (카카오사용자 2) · 💸 지출 저장했어요\n${HINT("01")}\n${MORE}`], { by: "둘째", saved: 1, came: 1 }]]);
+// 그 가계부에서 나간 분은 기록을 보내도 다시 들어오지 않는다 — ‘바로 쓸 수 있어요’ 라고 하지 않고 앞 판처럼 답한다.
+const GONE = "이 가계부에서 나간 이력이 있어 이 방에서 기록을 보내도 자동으로 참여하지 않아요.", KIND = "어떤 용도로 쓸 가계부인가요?";
+for (const [word, first, calls] of [["가계부", GONE, 19], ["우리집 가계부", GONE, 19], ["가계부 등록", GONE, 19], ["가계부 만들기", KIND, 9], ["가계부만들기", KIND, 9], ["새 가계부 만들기", KIND, 9]])
+  await room(`E2 나간 분의 ‘${word}’`, [["도움말 보기", null, { made: 1 }], ["도움말 보기", null, { by: "둘째", came: 1 }], leave, [word, (reply, fx, label) => { ok(reply.text.startsWith(first), `${label} 앞 판의 답`, reply.text); lacks(reply, label, "예시보기", "따로 만들지 않아도"); }, { by: "둘째", db: calls, calls }]]);
 // 저장에 실패한 답에는 앞 판부터 약관 안내가 없다(V187 추적표의 남음).
 await room("E2 방은 준비됐는데 저장에 실패한 첫 기록 → 다시 보내기", [["점심 12000원", (reply, fx, label) => { lacks(reply, label, "하나 더 기록", "01번 점심"); ok(reply.text.length > 0, `${label} 안내`); }, { made: 1, silent: true, hook: ({ method, url }) => method === "POST" && url.pathname === "/rest/v1/transactions" ? failure(500) : null }],
   ["점심 12000원", (reply, fx, label) => ok(draw(reply).at(-1).startsWith("01번 점심 · 12,000원"), label, reply.text), { saved: 1 }]]);
 for (const value of ["1", " TRUE ", "on", "Yes"]) await room(`E3 KAKAO_FIRST_CARD_DISABLED=${value}`, [["도움말 보기", (reply, fx, label) => { lacks(reply, label, "예시보기"); ok(draw(reply)[0].endsWith(LAW) && draw(reply)[1].startsWith("말해가계부 도움말"), `${label} 예전 도움말, 약관은 위`, draw(reply).join("|")); }, { made: 1 }], ["점심 12000원", LUNCH, { saved: 1 }]], { env: { KAKAO_FIRST_CARD_DISABLED: value } });
 await room("E3 끄면 인사·모르는 말·가계부 만들기도 예전 글", [["안녕", (reply, fx, label) => { lacks(reply, label, "예시보기", "한 줄로 보내 보세요"); ok(labels(reply).at(-1) === "기록하기", `${label} [기록하기] 는 그대로`, labels(reply).join()); }, { made: 1 }], ["회비", [NO_MATCH]], ["커피", [NO_AMOUNT("커피")]], ["가계부 만들기", has("어떤 용도로 쓸 가계부인가요?")]], { env: { KAKAO_FIRST_CARD_DISABLED: "1" } });
+// 끄면 첫 카드 때문에 더한 읽기(열린 단계·기록이 있는지)도 하지 않는다 — 저장소 호출 수가 앞 판과 같다.
+await room("E3 끄면 저장소 호출 수도 앞 판 그대로", [["도움말 보기", null, { made: 1, db: 24, calls: 31 }], ["도움말 보기", null, { db: 5, calls: 5 }], ["도움말 보기", null, { by: "둘째", came: 1, db: 21, calls: 27 }], ["시작", null, { db: 6, calls: 6 }], ["가계부", null, { db: 6, calls: 6 }], ["안녕", null, { db: 7, calls: 7 }], ["점심 12000원", null, { saved: 1, db: 11 + READS, calls: 13 + READS }], ["도움말 보기", null, { db: 5, calls: 5 }]], { env: { KAKAO_FIRST_CARD_DISABLED: "1" } });
 await room("E3 다른 값이면 켜져 있다", [["도움말 보기", [terms(MADE), start()], { made: 1 }]], { env: { KAKAO_FIRST_CARD_DISABLED: "0" } });
 
 // ── G. 1:1 채팅은 앞 판 그대로다 ──
 const SOLO = "‘커피 4500원’처럼 첫 기록을 보내면 바로 시작돼요.";
 await room("G 1:1", [["도움말", (reply, fx, label) => { ok(reply.text.startsWith("말해가계부 도움말\n첫 기록을 보내면"), label, reply.text); lacks(reply, label, "예시보기", '"mention"'); }], ["안녕", has(SOLO)], ["커피", has(SOLO)], ["가계부 만들기", has("어떤 용도로 쓸 가계부인가요?")], ["취소", null],
-  ["점심 12000원", (reply, fx, label) => { eq(draw(reply), [`웹 로그인 없이 내 개인 가계부를 준비했어요.\n이름·예산은 나중에 웹에서 설정할 수 있어요.\n\n01번 점심 · 12,000원 · 외식 · 💸 지출 저장했어요\n👉 수정 01번 · 삭제 01번\n${PIN}`, LAW], label); lacks(reply, label, "하나 더 기록", '"mention"', "👥"); }, { saved: 1, made: 1, db: 45 }],
+  ["점심 12000원", (reply, fx, label) => { eq(draw(reply), [`웹 로그인 없이 내 개인 가계부를 준비했어요.\n이름·예산은 나중에 웹에서 설정할 수 있어요.\n\n01번 점심 · 12,000원 · 외식 · 💸 지출 저장했어요\n👉 수정 01번 · 삭제 01번\n${PIN}`, LAW], label); lacks(reply, label, "하나 더 기록", '"mention"', "👥"); }, { saved: 1, made: 1, db: 44 }],
   ["커피", (reply, fx, label) => { ok(reply.text.startsWith("‘커피’ 뒤에 금액을 붙여 한 줄로 보내면 저장돼요.\n예) 커피 12000원"), label, reply.text); lacks(reply, label, '"mention"'); }],
+  ["지출로 기록", ["이 단추만으로는 어떤 기록인지 알 수 없어요.\n앞에 ‘지출’ 이나 ‘수입’ 을 붙여 한 문장으로 다시 보내 주세요.\n예) 수입 지원금 30만원", "빠른 답 [기록방법][도움말 보기]"]],
   ["예시보기", (reply, fx, label) => { eq(labels(reply), ["기록방법", "전체메뉴"], `${label} 1:1 단추`); ok(reply.text.startsWith("이렇게 쌓여요 (예시)\n‘점심 12000원’ 을 보내면"), label, reply.text); lacks(reply, label, '"mention"', "@말해가계부"); }, { nlu: "EXAMPLE_VIEW/ok", calls: 0 }]], { group: false });
 // 1:1 에는 첫 카드가 없다 — 기록을 모두 지운 가계부에서도 앞 판의 답 그대로이고(저장소를 더 읽지 않는다), 단톡방에만 있는 단추(예시보기·입력창에 봇 부르기)도 없다.
 await room("G 1:1 기록이 없는 가계부", [["점심 12000원", null, { made: 1, saved: 1 }], ["오늘기록", null], ["삭제 01번", null, { saved: -1 }],

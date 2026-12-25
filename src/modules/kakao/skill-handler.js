@@ -1426,7 +1426,7 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     const ledgerRole = ledgerRoom?.id ? String(ledgerHouseholds.find((h) => String(h.id) === String(ledgerRoom.id))?.role || "") : "";
     const ledgerMember = ["owner", "admin", "member"].includes(ledgerRole), ledgerAskOnly = isKakaoCreateFlowCommand(utterance);
     if ((ledgerMember || !ledgerRole || ledgerRole === "pending") && (!ledgerRoom?.id || await kakaoRoomEmptyV229187(env, ledgerRoom.id))
-      && (ledgerMember || !ledgerAskOnly || await kakaoRoomOpenToV229187(env, botGroupKey, user.id, ledgerRoom?.id || ""))) {
+      && (ledgerMember || !ledgerAskOnly || await kakaoRoomOpenToV229187(env, botGroupKey, user.id, ledgerRoom?.id || "", ledgerRole))) {
       const ledgerJoined = ledgerMember || ledgerAskOnly ? null : await joinRoomOnCallSync({ user, role: ledgerRoom?.id ? ledgerRole : undefined, source: "ledger_word" });
       if (!ledgerMember && !ledgerAskOnly) ledgerTriedV229187 = { joined: ledgerJoined };
       if (ledgerMember || ledgerAskOnly || roomJoinedResult(ledgerJoined)) {

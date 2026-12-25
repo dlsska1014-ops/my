@@ -496,7 +496,8 @@ const TIME_MODES = [
   ["(수입 한 건)", [" ", "1 ", "냄 ", "냈음 ", "100 냈음 ", "100원 받고 ", "들어오고 ", "삼 ", "결제함 ", "받은 걸로 ", "들어와서 ", "받은 돈으로 삼 ", "들어온 김에 ", "받은", "들어온"], (text) => [{ transaction_date: TODAY, amount: 4500, type: "income", memo: text.slice(0, 160) }]],
   // 4차: E 와 한 건 시험은 지출 한 건, 기록마다 시험은 구분이 섞인 두 건에서 끝까지 돈다.
   ["(지출 한 건)", [" ", "엄마가 ", "엄마가 1만 줌 ", "줌 ", "한테 ", "께 ", "주심 ", "1만 받고 ", "가 ", "엄마가 줌 1만 ", "줌 ㅋㅋ ", "엄마가 줌 차비 1만 ", "엄마가 아까 줌 차비 1만 ", "엄마가 옷 줌 치킨 1만 ", "엄마가 대신 낸 거 1만 갚음 ", "엄마가 음료수 서비스로 줌 짜장면 1만 ", "엄마가 내 밥값 대신 낸 거 갚음 1만 ", "엄마가 선물 줌 상품권 1만 "], (text) => [{ transaction_date: TODAY, amount: 4500, type: "expense", memo: text.slice(0, 160) }]],
-  ["(수입·지출 두 건)", [" ", "1만 받고 ", "1만 냄 ", "엄마가 1만 보냄 ", "1만 샀다가 ", "\n"], (text) => [{ transaction_date: TODAY, amount: 4500, type: "income", memo: text.slice(0, 160) }, { transaction_date: TODAY, amount: 3000, type: "expense", memo: "빵" }]],
+  // V22.9.187: 이어 적은 페이백(마디마다 앞뒤를 보는 새 되묻기)도 길이에 비례하는지 본다.
+  ["(수입·지출 두 건)", [" ", "1만 받고 ", "1만 냄 ", "엄마가 1만 보냄 ", "1만 샀다가 ", "\n", "캐시백 만원 ", "캐시백 만원, ", "캐시백 만원 / ", "캐시백 만원 받음 그리고 "], (text) => [{ transaction_date: TODAY, amount: 4500, type: "income", memo: text.slice(0, 160) }, { transaction_date: TODAY, amount: 3000, type: "expense", memo: "빵" }]],
   ["(두 자리 기록)", [" ", "1 ", "10 ", "10~", "~10 ", "10,", "10개 "], (text) => [{ transaction_date: TODAY, amount: 4500, type: "expense", memo: text.slice(0, 160) }, { transaction_date: TODAY, amount: 10, type: "expense", memo: "빵" }]],
 ];
 let timeRows = TIME_MODES[0][2];

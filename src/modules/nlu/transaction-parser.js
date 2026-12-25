@@ -794,9 +794,10 @@ function unwrapKakaoParam(value) {
 }
 // @build:exports-start
 export {
-  KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces, cardDigitsShapesV229153, cardSmsDatesV229122,
-  extractLeadingDateHint, findAmountTokenSpans, hasDateHint, isDateOnlyPiece,
-  kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
-  splitAmountSemicolons, splitByAmountEnds, splitInlineNumberedList, stripCardDigitsV22994,
+  KAKAO_CLAUSE_SEPARATOR_V229165, KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces,
+  cardDigitsShapesV229153, cardSmsDatesV229122, extractLeadingDateHint, findAmountTokenSpans,
+  hasDateHint, isDateOnlyPiece, kakaoTypeChoiceExamplesV229167, parseMultipleTransactions,
+  parseTransaction, splitAmountSemicolons, splitByAmountEnds, splitInlineNumberedList,
+  stripCardDigitsV22994,
 };
 // @build:exports-end

@@ -138,11 +138,17 @@ function parseKakaoGroupDepartures(value) {
   return item;
 }
 
-async function readKakaoGroupFirstSnapshot(env, groupKey, userId = "") {
-  const keys = await kakaoGroupFirstKeys(groupKey, userId);
+// V22.9.187: attemptOf 에 가계부 id 를 주면 그 가계부에 들어가려다 결과를 모르는 채 남은 표식(kakaoGroupMemberAttemptKeyV229187)도 같은 한 번의 읽기에 싣는다.
+async function readKakaoGroupFirstSnapshot(env, groupKey, userId = "", attemptOf = "") {
+  const keys = await kakaoGroupFirstKeys(groupKey, userId), attemptKey = attemptOf ? await kakaoGroupMemberAttemptKeyV229187(keys.hash, userId, attemptOf) : "";
   const primaryKey = kakaoGroupLinkItemSettingsKey(groupKey);
-  const wanted = [keys.marker, keys.done, keys.retired, primaryKey, kakaoGroupLinksSettingsKey(), keys.departure, keys.member, userId ? identityMergeRedirectSettingsKey(userId) : ""].filter(Boolean);
-  return parseKakaoGroupFirstSnapshot(await readKakaoSettingsSnapshot(env, wanted), keys, groupKey, userId);
+  const wanted = [keys.marker, keys.done, keys.retired, primaryKey, kakaoGroupLinksSettingsKey(), keys.departure, keys.member, userId ? identityMergeRedirectSettingsKey(userId) : "", attemptKey].filter(Boolean);
+  const values = await readKakaoSettingsSnapshot(env, wanted), snapshot = parseKakaoGroupFirstSnapshot(values, keys, groupKey, userId);
+  return attemptKey ? { ...snapshot, attempt: parseStrictSettingsObject(values.get(attemptKey), "kakao_group_member_attempt") } : snapshot;
+}
+// 참여 POST 를 보냈다는 표식의 열쇠 — 방·사용자·가계부마다 하나다.
+async function kakaoGroupMemberAttemptKeyV229187(roomHash, userId, householdId) {
+  return `kakao_group_member_attempt_v22943:${roomHash}:${await sha256Hex(String(userId))}:${await sha256Hex(String(householdId))}`;
 }
 
 function parseKakaoGroupFirstSnapshot(values, keys, groupKey, userId = "") {
@@ -211,11 +217,13 @@ function kakaoRoomPhaseOf(snapshot = {}) {
 
 // V22.9.187: 들이지 않고 읽기만 한다 — 이 방에서 이 분이 지금 한 줄을 보내면 저장되는가. 방 가계부가 아직 없는 새 방이거나, 연결된 그 가계부에 아직 들어가지 않은 분이고 나간 이력이 없을 때만 참이다.
 // 이용약관 3절이 ‘방 가계부를 준비하거나 참여하지 않는다’ 고 적은 말(‘가계부 만들기’)의 답이 쓴다(skill-handler.js). 해제·삭제된 방, 준비 중인 방, 읽지 못한 때는 거짓이다(예전 답).
-async function kakaoRoomOpenToV229187(env, groupKey = "", userId = "", householdId = "") {
+// 이 분의 앞선 참여가 결과를 모르는 채 60초가 지나지 않았으면(같은 요청을 다시 보내지 않는 동안 — KAKAO_GROUP_PHASE_RETRY_MS) 지금 한 줄을 보내도 저장되지 않으므로 이때도 거짓이다. 승인 대기(role)는 그 표식을 쓰지 않고 구성원이 되므로 보지 않는다.
+async function kakaoRoomOpenToV229187(env, groupKey = "", userId = "", householdId = "", role = "") {
   if (!groupKey || !userId) return false;
   try {
-    const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey, userId), phase = kakaoRoomPhaseOf(snapshot);
+    const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey, userId, role ? "" : householdId), phase = kakaoRoomPhaseOf(snapshot);
     if (!householdId) return phase === "never";
+    if (Date.now() - Date.parse(String(snapshot.attempt?.at || "")) < KAKAO_GROUP_PHASE_RETRY_MS) return false;
     return phase === "linked" && String(snapshot.link.household_id || "") === String(householdId) && !snapshot.departures.households[await sha256Hex(String(householdId))];
   } catch (_) {
     return false;
@@ -497,7 +505,7 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
           if (!role) {
             // 결과를 모르는 참여 POST 는 60초 안에는 다시 보내지 않는다. 표식은 방·사용자·가계부마다 하나라 방을 다른 가계부로 다시 연결해도 막히지 않는다.
             // V22.9.31 표식(방·사용자마다 하나)이 같은 가계부를 가리키면 결과를 모르는 오래된 이전 시도로 본다(V22.9.122 KR-1).
-            const memberAttemptKey = `kakao_group_member_attempt_v22943:${snapshot.keys.hash}:${await sha256Hex(String(user.id))}:${await sha256Hex(householdId)}`;
+            const memberAttemptKey = await kakaoGroupMemberAttemptKeyV229187(snapshot.keys.hash, user.id, householdId);
             // V22.9.122 KR-1(출시 전 점검 2026-11-14): 참여 POST 나 표식 INSERT 의 응답을 한 번 잃으면 표식만 남고 역할은 없어 그 사람은 영영
             // ‘결과 미확정’이었다(requireInserted). 소유자 단계(V22.9.63)처럼, 같은 사람·가계부의 이전 표식(V22.9.31 표식 포함, at 없으면 오래된 것)이 60초
             // 넘게 지났고 이 잠금 안에서 역할도 나간 이력도 없으면 같은 고정 POST(on_conflict 무시)를 한 번 더 보낸다. 60초 안에는 예전처럼 미확정으로 답한다.
