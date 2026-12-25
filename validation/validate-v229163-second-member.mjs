@@ -674,6 +674,8 @@ await scene(async (fx) => {
   const room = hex("room-feb"), A = hex("feb-a");
   at("2027-01-20");
   await say(fx, "떡볶이 20000원", { user: A, room });
+  // V22.9.187: 방 표식의 만든 때는 실제 시계로 적힌다 — 이 장면의 날로 맞춘다(안 맞추면 2월에 돌릴 때 ‘이번 달에 만든 방의 첫 기록’ 으로 보여 첫 기록 답이 나간다).
+  for (const row of fx.db.accountbook_settings) if (row.key.startsWith("kakao_group_first_")) row.value = JSON.stringify({ ...JSON.parse(row.value), created_at: "2027-01-20T03:00:00.000Z" });
   const hid = roomHid(fx, A), a = userByKey(fx, A).id;
   addTx(fx, { hid, user: a, date: "2027-01-26", amount: 30000, category: "외식", memo: "1월" });
   at("2027-02-01", "08:30");
