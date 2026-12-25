@@ -564,7 +564,7 @@ function splitTransactionClauses(text) {
   for (const [at, part] of firstPass.entries()) {
     if ((isDateOnlyPiece(part) && !raw.includes(`${part}랑 `) && !raw.includes(`${part}하고 `)) || dayHeads.has(at)) datePrefix = part;
     // V22.9.93 Q-117: 줄 전체에서 한 조각이어도 그 조각만 보면 금액이 둘일 수 있다(‘커피 5000점심 9000 택시 3000’ 의 앞 조각). 다시 나누지 않으면 뒤 금액이 메모로 사라진다.
-    const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds);
+    const pieces = splitByAmountEnds(part).flatMap(splitByAmountEnds).flatMap(gluedCardPiecesV229187);
     for (let [k, piece] of pieces.entries()) {
       const own = hasDateHint(piece) && !sharedDate.has(at);
       // V22.9.185 Codex 재검토 P1-06: 날짜로 시작한 한 줄 글에서 뒤 조각이 다른 날로 시작하면, 그 뒤의 날짜 없는 조각은 그날을 잇는다(‘어제 커피 4500 오늘 빵 3000 우유 2000’ 의 우유가 어제로
@@ -649,6 +649,15 @@ function splitByAmountEnds(text) {
 }
 
 function findAmountTokenSpans(text) { return moneyTokenSpans(normalizeText(text)); }
+
+// V22.9.187: ‘점심 9000카드 커피 4500원’ 은 앞의 9000카드가 금액인지 카드 번호인지 몰라 읽지 않는데, 그 말이 커피의 메모(‘점심 9000 커피’)로 들어가 점심을 못 적은 줄 알 수 없었다. 산 것(분류를 아는 말) 바로 뒤의
+// 100원 단위 네 자리 넘는 수에 ‘카드’ 가 붙고 그 뒤에 금액이 있는 다른 기록이 이어지면 앞을 따로 떼어, 저장 답이 ‘금액을 읽지 못해 저장하지 않은 말’ 로 알리게 한다(Q-57). 금액으로 읽지는 않는다 —
+// ‘신한 1234카드 …’·‘법인 1200카드 …’·‘끝자리 9000카드 …’ 는 카드 번호라 그대로다.
+const AB_GLUED_CARD_V229187 = /^((?:.*\s)?([가-힣A-Za-z]{2,10})\s?(\d{1,3}(?:,\d{3})+|\d{4,6})카드)\s+(\S.*)$/;
+function gluedCardPiecesV229187(piece) {
+  const m = /\d카드\s/.test(piece) ? AB_GLUED_CARD_V229187.exec(piece) : null, amount = m ? Number(m[3].replace(/,/g, "")) : 0;
+  return m && amount >= 1000 && amount % 100 === 0 && !/^기타/.test(inferCategoryPairV229166(m[2], "expense", m[2])[0] || "기타") && findAmountTokenSpans(m[4]).length ? [m[1], m[4]] : [piece];
+}
 
 // V22.9.181 R4: 달 말 뒤에 ‘일’ 없이 쓴 날 숫자가 금액으로도 읽히면(‘지난달 25 학원비 25만원’) 날도 금액도 정할 수 없다("also" — 저장하지 않고 날짜를 묻는다). 예전에는 지난달 25일의 25원 기록이
 // 두 건 저장됐다. 금액이 그 숫자뿐이면(‘지난달 25 학원비’·수정 창의 ‘날짜 지난달 25’) 금액이 없는 글이다("only"). 금액으로 읽히지 않는 꼴(‘다음 달 1 월세 50만원’)은 예전 그대로다("").

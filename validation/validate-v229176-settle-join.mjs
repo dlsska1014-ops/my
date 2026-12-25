@@ -553,7 +553,7 @@ await scene(async (fx) => {
   const room = hex("room-b-manual"), A = hex("bm-a");
   await say(fx, "점심 12000", { user: A, room });
   const together = await say(fx, "함께쓰기", { user: A, room });
-  check(() => sameJson(together.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["도움말 보기", "message"]], "B 단톡방 ‘함께쓰기’ 카드: 넷째 단추가 [다른 방에서도 쓰기](다섯 개 그대로)"), "B together group");
+  check(() => sameJson(together.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["기록하기", "mention"]], "B 단톡방 ‘함께쓰기’ 카드: 넷째 단추가 [다른 방에서도 쓰기](다섯 개 그대로 — V22.9.187 에서 다섯째 [도움말 보기] 자리가 [기록하기])"), "B together group");
   check(() => ok(JSON.stringify(together.invites) === JSON.stringify([INVITE]) && card(together).title === "함께쓰기", "B ‘함께쓰기’ 카드의 그 단추도 이름과 action 만 가진다"), "B together shape");
   const direct = await say(fx, "함께쓰기", { user: BIN });
   // V22.9.177 에서 고쳐 씀: 1:1 ‘함께쓰기’ 카드는 앞 판 그대로이고, 그 뒤에 [단톡방에 초대하기] 카드(카카오 공식 챗봇 초대하기 링크 단추 하나)가 따로 붙는다 — 모양은 validate-v229177-invite-link 가 본다.
@@ -596,7 +596,11 @@ await scene(async (fx) => {
   const cases = [
     ["그 단추 하나", [INVITE], cardOf([INVITE])],
     ["이름이 다른 invite 는 지나가지 못한다", [{ label: "초대하기", action: "invite" }], plain],
-    ["이름이 같아도 다른 플러그인은 지나가지 못한다", [{ label: "다른 방에서도 쓰기", action: "inviteMember" }, { label: "기록하기", action: "mention" }], plain],
+    // V22.9.187(첫 10분 설계서 3-4): 봇 부르기 단추는 이름이 [기록하기]·[하나 더 기록] 이고 action 이 mention 일 때만 지나간다(말 단추 뒤 맨 끝에 하나). 그 밖의 이름·플러그인은 예전처럼 빠진다.
+    ["이름이 같아도 다른 플러그인은 지나가지 못한다", [{ label: "다른 방에서도 쓰기", action: "inviteMember" }, { label: "기록하기", action: "inviteMember" }], plain],
+    ["다른 이름의 봇 부르기 단추는 지나가지 못한다", [{ label: "저장하기", action: "mention" }, { label: "다른 방에서도 쓰기", action: "mention" }], plain],
+    ["봇 부르기 [기록하기] 는 이름과 action 만 실어 단다", [{ label: "기록하기", action: "mention", messageText: "x", webLinkUrl: "https://example.com/x" }], cardOf([{ label: "기록하기", action: "mention" }])],
+    ["봇 부르기 단추는 말 단추·그 단추 뒤 맨 끝에 하나", [{ label: "기록하기", action: "mention" }, msg("하나"), INVITE, { label: "하나 더 기록", action: "mention" }], cardOf([msg("하나"), INVITE, { label: "기록하기", action: "mention" }])],
     ["덧붙은 키(보낼 글·주소)는 싣지 않는다", [{ label: "다른 방에서도 쓰기", action: "invite", messageText: "x", webLinkUrl: "https://example.com/x", extra: 1 }], cardOf([INVITE])],
     ["두 번 실려 와도 하나", [INVITE, { ...INVITE }], cardOf([INVITE])],
     ["앞에 실려 와도 말 단추 뒤", [INVITE, msg("하나")], cardOf([msg("하나"), INVITE])],
@@ -699,7 +703,7 @@ await scene(async (fx) => {
   const STEPS = [
     ["a", "점심 12000", 36, "새 방의 첫 기록"], ["a", "정산", 10, "혼자 정산"], ["a", "이번 달 정산", 10, "혼자 ‘이번 달 정산’"], ["b", "나도 정산", 32, "둘째 사람이 들어오며 정산"], ["b", "정산", 10, "구성원 정산"],
     ["a", "정산", 10, "소유자 정산(둘)"], ["b", "빵 5000", absent ? 13 : 14, "둘째 사람의 기록"], ["a", "이번 달 요약", 12, "첫 요약"], ["a", "이번 달 요약", 11, "곧바로 다시 요약"], ["b", "이번 달 요약", 12, "다른 구성원의 첫 요약"],
-    ["a", "함께쓰기", 3, "함께쓰기"], ["a", "도움말", 5, "도움말"], ["a", "오늘 기록", 9, "오늘 기록"], ["a", "11월 정산", 10, "다른 달 정산"], ["a:1", "함께쓰기", 0, "1:1 함께쓰기"], ["a:1", "도움말", 4, "1:1 도움말"],
+    ["a", "함께쓰기", 3, "함께쓰기"], ["a", "도움말", 6, "도움말"], ["a", "오늘 기록", 9, "오늘 기록"], ["a", "11월 정산", 10, "다른 달 정산"], ["a:1", "함께쓰기", 0, "1:1 함께쓰기"], ["a:1", "도움말", 4, "1:1 도움말"],
   ];
   for (const [who, text, calls, name] of STEPS) {
     const [key, direct] = who.split(":");
@@ -784,7 +788,7 @@ check(() => sameJson(BUILDERS.KAKAO_INVITE_ROOM_BUTTON_V229176, INVITE, "B 단�
     withInvite += 1;
     check(() => eq(a.invites.length, 1, `B ${label}: 그 단추는 하나`), `B one ${index}`);
     if (step.text === "함께쓰기") {
-      check(() => sameJson(b.buttons.map((button) => [button.label, button.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["도움말 보기", "message"]], `B 끈 때 ${label}: 예전 단추([초대코드])로 돌아간다`), `B off together ${index}`);
+      check(() => sameJson(b.buttons.map((button) => [button.label, button.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["초대코드", "message"], ["기록하기", "mention"]], `B 끈 때 ${label}: 예전 단추([초대코드])로 돌아간다(V22.9.187: 다섯째는 [기록하기])`), `B off together ${index}`);
       check(() => eq(JSON.stringify({ ...card(a), buttons: [] }), JSON.stringify({ ...card(b), buttons: [] }), `B ${label}: 카드의 제목·글은 같다`), `B together text ${index}`);
       // V22.9.177 재검토(Codex 검사 P2-1): 켠 답·끈 답 모두 그 카드 하나뿐이고, 켠 답의 [다른 방에서도 쓰기] 자리(넷째)에 끈 답의 [초대코드] 를 넣으면 두 답이 글자까지 같다
       // (예전에는 카드의 단추와 글만 견줘, 끈 답 끝에 말풍선이 더 붙어도 통과했다).

@@ -60,7 +60,7 @@ await withFixture(async (f) => {
   const joined = await skill(f, "@말해가계부 커피 4500", { key: member });
   await joined.settle();
   eq(roleOf(f, userIdOf(f, member), ledger), "member", "second participant joins");
-  ok(joined.text.includes("참여했어요") && joined.text.includes("내 권한: 기록·수정"), "join notice still states the member permission");
+  ok(joined.text.includes("참여했어요") && !joined.text.includes("내 권한") && joined.text.includes("👉 @말해가계부 수정 02번"), "join notice leaves out the default member permission (V22.9.187)");
   const joiningKeys = leaseKeys(f);
   const joinAt = pattern => joiningKeys.findIndex(key => pattern.test(key));
   ok(joinAt(/^kakao_first_record_lifecycle_v22928:/) >= 0 && joinAt(/^kakao-group-lifecycle:/) >= 0 && joinAt(/^household-settings-rmw:/) >= 0 && joinAt(/^kakao-message:/) >= 0, "join retains all lifecycle and writer leases");

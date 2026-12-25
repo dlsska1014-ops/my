@@ -51,7 +51,8 @@ async function groupFirstSkill(fx, utterance, { key, group }) {
   }), fx.env, { waitUntil(job) { jobs.push(job); } });
   await Promise.allSettled(jobs);
   const data = await response.json();
-  return String(data?.template?.outputs?.map((o) => o?.simpleText?.text || "").join("\n") || "");
+  // V22.9.187: 첫 기록 답은 글 카드 둘이다(준비 한 줄과 약관 / 기록 줄과 [하나 더 기록]).
+  return String(data?.template?.outputs?.map((o) => o?.simpleText?.text || o?.textCard?.description || "").join("\n") || "");
 }
 const groupMarker = async (fx, group) => { const keys = await kakaoGroupFirstKeys(group); return { keys, marker: JSON.parse(settingValue(fx, keys.marker) || "null"), done: JSON.parse(settingValue(fx, keys.done) || "null") }; };
 

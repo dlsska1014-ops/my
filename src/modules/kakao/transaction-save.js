@@ -39,10 +39,10 @@ import { DEFAULT_CATEGORIES } from "../admin/dashboard-fragments.js";
 import { kakaoNoMatchGuide, mergedOptions } from "./reply-texts.js";
 import { kakaoSaveDelayText } from "./intent-nlu.js";
 import {
-  KAKAO_GROUP_CARD_TEXT_MAX, KAKAO_GROUP_MENTION_V229134, dedupeQuickReplies,
-  isDefiniteStorageFailure, isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite,
-  kakaoGroupChoiceButtons, kakaoSafeText, kakaoSameTextExistsTextV229119, kakaoSameTextLongV229119,
-  kakaoSaveFailedText, kakaoText,
+  KAKAO_GROUP_CARD_TEXT_MAX, KAKAO_GROUP_MENTION_V229134, KAKAO_RECORD_MORE_BUTTON_V229187,
+  dedupeQuickReplies, isDefiniteStorageFailure, isKakaoRequestUniqueConflictV229119,
+  isUncertainStorageWrite, kakaoGroupChoiceButtons, kakaoSafeText, kakaoSameTextExistsTextV229119,
+  kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoText,
 } from "./response-builders.js";
 import {
   KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoCategoryButtonTextV229162,
@@ -57,8 +57,14 @@ import {
   kakaoRepeatGuardCandidateV229164, optionalWithin,
 } from "./request-guards.js";
 import { kakaoHouseholdReplyName } from "./household-budget-commands.js";
-import { kakaoRoomTogetherCountV229163 } from "./group-links-first-record.js";
+import {
+  KAKAO_ROOM_TOGETHER_LINE_V229163, kakaoRoomTogetherCountV229163,
+} from "./group-links-first-record.js";
 import { supabase } from "../data/supabase-client.js";
+import {
+  kakaoFirstCardLineV229187, kakaoFirstCardOnV229187, kakaoFirstCardReplyV229187,
+  kakaoRoomRecordCountV229187,
+} from "./first-minutes-v229187.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas, sameTransactionCore } from "../domain/transactions-core.js";
@@ -244,9 +250,12 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     return Array.isArray(rows) ? kakaoHouseholdReplyName(household, rows) : String(household.name || "가계부");
   };
   if (!parsedList.length) {
-    const guide = kakaoNoMatchGuide(utterance, origin);
+    const guide = kakaoNoMatchGuide(utterance, origin, { room: !!(context.groupKey || household.bot_group_key) });
+    // V22.9.187(첫 10분 설계서 3-2): 이 말로 방 가계부가 막 준비됐으면(roomFirstV229187 — skill-handler.js) 인사·모르는 말의 답은 첫 카드다. 준비 한 줄과 약관은 앞 말풍선이 맡는다.
+    const firstLine = context.roomFirstV229187 === "created" && kakaoFirstCardOnV229187(env) ? kakaoFirstCardLineV229187(utterance, guide) : "";
     // V22.9.148: 관제가 못 알아들음·금액 없음·인사를 따로 센다(runtime/ops-telemetry.js markKakaoNluOutcomeV229148 — 이름·결과만, 글은 남기지 않는다).
-    markKakaoNluOutcomeV229148(env, guide.kind, guide.text);
+    markKakaoNluOutcomeV229148(env, guide.kind, firstLine || guide.text);
+    if (firstLine) return kakaoFirstCardReplyV229187(env, "start", { lead: firstLine });
     return kakaoText(guide.text, guide.quickReplies);
   }
   const requestedLimit = boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80);
@@ -300,7 +309,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const guardRows = parsedList.map((row, index) => revertedGuardRows[index] || row);
     for (const name of ["blocked", "unread", "droppedV229165"]) if (parsedList[name] !== undefined) guardRows[name] = parsedList[name];
     const revertedGuard = kakaoRecordGuardV229120(utterance, guardRows, env?.__AB_KAKAO_REQUEST?.todayV229120 || formatDate(nowKstDate()));
-    if (revertedGuard) return kakaoRecordGuardReplyV229120(revertedGuard, firstNotice, env);
+    if (revertedGuard) return kakaoRecordGuardReplyV229120(revertedGuard, `${firstNotice}${context.roomNoticeV229187 || ""}`, env);
   }
 
   const kakaoBulkLimit = boundedRuntimeNumber(env.KAKAO_BULK_LIMIT, 25, 1, 80);
@@ -383,8 +392,11 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   if (!savedRows.length) return kakaoText(kakaoSaveDelayText(origin));
   const newCount = savedRows.filter(row => !row.__duplicate_skipped).length;
   const duplicateCount = savedRows.length - newCount;
-  // 첫 기록 답(이 사람이 이 가계부에 처음 남긴 기록)에는 채팅방 고정 안내를 한 번 붙인다.
-  const pinTip = returnHints && onSaved && newCount ? `\n${KAKAO_PIN_TIP_V229123}` : "";
+  // 1:1 의 첫 기록 답에는 채팅방 고정 안내를 한 번 붙인다. V22.9.187(첫 10분 설계서 3-7): 단톡방은 첫 기록 답을 줄이느라 이 줄을 그 방의 둘째 기록 답 끝으로 옮겼다(아래 roomPinTip).
+  const pinTip = returnHints && onSaved && newCount && !saveInRoomV229163 ? `\n${KAKAO_PIN_TIP_V229123}` : "";
+  // V22.9.187: 방 가계부를 이 요청이 준비했으면(created) 이 방의 첫 기록이고, 기록으로 막 참여했으면(joined) 그 분의 첫 기록이다. 끝에 [하나 더 기록](입력창에 봇 부르기를 넣는 단추)을 단다.
+  const roomFirstV229187 = saveInRoomV229163 && ["created", "joined"].includes(context.roomFirstV229187) ? context.roomFirstV229187 : "";
+  const recordMoreV229187 = () => [{ ...KAKAO_RECORD_MORE_BUTTON_V229187 }];
   // V22.9.76 카카오 감사 5: 수입과 지출을 함께 보내면 "합계"가 둘을 더한 값이었다. 구분별로 나눠 보인다(지출만이면 예전처럼 "합계").
   // V22.9.179(답 줄이기 설계서 6절 F3): 합계는 이번에 새로 저장한 기록만 더한다(예전에는 중복이라 저장하지 않은 기록까지 더했다).
   const totalOf = (type) => savedRows.filter((row) => !row.__duplicate_skipped && (row.type === "income" ? "income" : "expense") === type).reduce((sum, row) => sum + Number(row.amount || 0), 0);
@@ -468,7 +480,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     // V22.9.159(제보 점검 2026-12-05 — K2c): 보이지 않은 건수를 알린다(예전에는 8건을 저장하고 6줄만 보여 2건이 빠진 듯 보였다).
     const lines = rowLines.slice(0, shown);
     if (savedRows.length > shown) lines.push(kakaoBulkOmittedLineV229159(savedRows.slice(shown), mention, { trimmed: shown < fullShown }));
-    return kakaoSavedReplyV229148(env, `${head}\n${lines.join("\n")}${tail}`);
+    // V22.9.187(설계서 3-7): 여러 건을 한 번에 보낸 첫 답은 몸통이 그대로고 끝에 [하나 더 기록] 만 단다(모두 중복이면 달지 않는다).
+    return kakaoSavedReplyV229148(env, `${head}\n${lines.join("\n")}${tail}`, roomFirstV229187 && newCount ? recordMoreV229187() : null);
   }
 
   const parsed = limitedParsedList[0];
@@ -497,6 +510,15 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     try { feedbackLine = String(kakaoSaveFeedbackFromDataV229123(feedbackData, saved) || ""); }
     catch (err) { rememberOpsEvent({ kind: "kakao_save_feedback_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
   }
+  // V22.9.187(첫 10분 설계서 3-7): 도움말이나 딴 말을 먼저 보낸 방의 첫 기록도 같은 꼴로 답한다. 그 방의 몇 번째 기록인지는 위에서 읽은 이번 달 기록으로만 안다(first-minutes-v229187.js
+  // kakaoRoomRecordCountV229187 — 모르면 0 이고 예전 답이다). 첫 기록 답은 방금 적은 것을 되풀이하는 ‘이번 달 …’ 한 줄·요약 단추·혼자 쓰는 방 한 줄·월요일 한 장을 붙이지 않는다.
+  let roomCountV229187 = 0;
+  if (saveInRoomV229163 && !onSaved && newCount === 1 && feedbackData && feedbackMonth === currentMonthKst()) {
+    try { roomCountV229187 = kakaoRoomRecordCountV229187({ done: context.observed?.done, householdId: household.id, rows: kakaoSaveFeedbackRowsV229162(feedbackData, saved) }); }
+    catch (err) { rememberOpsEvent({ kind: "kakao_room_record_count_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
+  }
+  const firstReplyV229187 = roomFirstV229187 || (roomCountV229187 === 1 ? "created" : "");
+  if (firstReplyV229187) feedbackLine = "";
   const payerName = (payerMembers && memberNameMap(payerMembers)[user.id]) || usableMemberAliasV229152(aliases?.[user.id]) || user.nickname || nickname || "나";
   // T2: 오늘이 아닌 날짜로 저장한 기록은 안내에도 그 날짜를 붙인다. 날짜 없는 "수정 01번"은 오늘의 01번이다.
   const dayPrefix = kakaoEditDayPrefixV4(saved.transaction_date);
@@ -517,7 +539,7 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   const replyNowV229163 = nowKstDate();
   const replyTodayV229163 = formatDate(replyNowV229163);
   const firstOfToday = returnHints && !onSaved && newCount === 1 && ownSeq === 1 && String(saved.transaction_date || "") === replyTodayV229163;
-  const summaryReplies = firstOfToday ? kakaoReturnSummaryRepliesV229123(replyNowV229163) : null;
+  const summaryReplies = firstOfToday && !firstReplyV229187 ? kakaoReturnSummaryRepliesV229123(replyNowV229163) : null;
   // V22.9.179(답 줄이기 설계서 2절 2·4-1): 수정·삭제 안내는 ‘👉 수정 01번 · 삭제 01번’ 한 줄이다(단톡방은 명령마다 봇 부르기를 직접 적는다). ‘👉 ’ 머리가 있으면 직접
   // 적기가 빠져도 단톡방 변환이 명령마다 봇 부르기를 붙인다(response-builders.js KAKAO_GROUP_HINT_LEAD_LINE_V229134) — 머리 없는 두 명령 줄은 첫 명령에만 붙는다.
   // 금액을 바로 고치는 꼴(‘수정 01번 금액 13000’)은 수정 메뉴·도움말이 알린다. 번호를 못 읽은 답은 예전 글에서 ‘수정할’ 만 뺐다(지난 날짜면 그 날짜 목록).
@@ -538,7 +560,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const summary = [`${firstNotice}${numberedLine} · ${icon} ${typeText} 저장했어요${householdRow}`];
     if (feedbackLine) summary.push(feedbackLine);
     // V22.9.179 Codex 재검토(제품 P3-1): 99번을 넘는 번호는 둘째 기록이어도 웹 안내를 붙인다(번호 명령으로는 고칠 수 없다).
-    const guide = onSaved || !seq || seq > 99 || ownSeq === 1 || dayPrefix ? editGuide : "";
+    const guide = onSaved || firstReplyV229187 || !seq || seq > 99 || ownSeq === 1 || dayPrefix ? editGuide : "";
+    // V22.9.187(설계서 3-7): 이 방의 첫 기록 답에는 다른 사람이 어떻게 함께 적는지 한 줄을 붙인다(막 참여한 분의 답에는 앞 말풍선이 함께 쓰는 사람 수를 말하고, ‘기록만’ 인 분께는 권한 줄이 있다).
+    const togetherLine = firstReplyV229187 === "created" && !recordOnlyMember ? `\n${KAKAO_ROOM_TOGETHER_LINE_V229163}` : "";
     // V22.9.162 ③: 기타지출로 저장한 한 건이면 분류 단추를 그날 첫 기록의 요약 단추보다 앞에 둔다(위 kakaoSaveCategoryRepliesV229162).
     let categoryReplies = [];
     // V22.9.179 Codex 처음 검토(제품 P2-1): 금액을 읽지 못한 말이 섞인 한 건은 앞 판의 긴 꼴처럼 분류 단추·요약 단추·혼자 쓰는 방 한 줄·월요일 한 장을 붙이지 않는다
@@ -546,19 +570,24 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     const plainReply = unread.length > 0;
     if (!plainReply) try {
       const top = feedbackData && feedbackMonth === currentMonthKst() ? kakaoSaveCategoryTopV229162(feedbackData, saved) : [];
-      categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, inRoom, recordOnlyMember, onSaved, top, customCategoryRows, paymentAssetRows });
+      // V22.9.187(설계서 3-7): 단톡방은 첫 기록 답에도 분류 단추를 단다(둘째 기록부터 이미 있던 단추가 첫 답에만 빠져 있었다). 1:1 의 첫 답은 예전처럼 달지 않는다.
+      categoryReplies = kakaoSaveCategoryRepliesV229162({ saved, seq, inRoom, recordOnlyMember, onSaved: inRoom ? null : onSaved, top, customCategoryRows, paymentAssetRows });
     } catch (err) { rememberOpsEvent({ kind: "kakao_category_buttons_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
-    const replies = plainReply ? null : categoryReplies.length ? [...categoryReplies, ...(summaryReplies || [])] : summaryReplies;
+    const replies = firstReplyV229187 ? [...categoryReplies, ...recordMoreV229187()]
+      : plainReply ? null : categoryReplies.length ? [...categoryReplies, ...(summaryReplies || [])] : summaryReplies;
     // V22.9.163 ②·④(b): 둘 다 그 가계부 그날 첫 기록(번호 01번)·오늘 날짜·보통 한 건 저장(첫 기록 답 아님)·재방문 장치 켜짐·이번 달 기록 읽기가 시간 안에 옴
     //   (1,000행 아래)일 때만. 만들다 던지면 그 줄·한 장만 빠진다(저장 답은 그대로).
     let soloLine = "", weekCardText = "";
-    if (!plainReply) try {
+    if (!plainReply && !firstReplyV229187) try {
       const monthData = feedbackData && feedbackMonth === currentMonthKst() ? feedbackData : null;
       const dueToday = returnHints && !onSaved && seq === 1 && !!monthData && String(saved.transaction_date || "") === replyTodayV229163;
       if (dueToday && inRoom && kakaoSoloRoomLineDueV229163(kakaoSaveFeedbackRowsV229162(monthData, saved), { userId: user.id, kakaoUserKey, today: replyTodayV229163 })) soloLine = `\n${KAKAO_SOLO_ROOM_LINE_V229163}`;
       if (dueToday && weekCardReadV229163 && replyTodayV229163 === weekTodayV229163 && (summaryReplies || []).some((reply) => reply[1] === KAKAO_WEEK_SUMMARY_COMMAND_V229163)) weekCardText = kakaoMondayWeekCardTextV229163(monthData, replyTodayV229163);
     } catch (err) { rememberOpsEvent({ kind: "kakao_return_card_failed", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) }); }
-    const savedText = summary.join("\n") + unreadNotice + guide + finalizeNotice + pinTip + flowStopNotice + soloLine;
+    // V22.9.187: 단톡방의 채팅방 고정 안내는 그 방의 둘째 기록 답 끝에 한 번이다. 안내는 한 답에 하나씩 — 혼자 쓰는 방 한 줄(👥)이 붙는 답, 빠진 말을 다시 보내게 하는 답, 막 참여한 분의 첫 답에는
+    // 붙이지 않는다. 재방문 장치를 끄면(KAKAO_RETURN_HINTS_DISABLED) 이 줄도 없다.
+    const roomPinTip = returnHints && roomCountV229187 === 2 && !firstReplyV229187 && !plainReply && !soloLine ? `\n${KAKAO_PIN_TIP_V229123}` : "";
+    const savedText = summary.join("\n") + unreadNotice + guide + togetherLine + finalizeNotice + pinTip + roomPinTip + flowStopNotice + soloLine;
     return kakaoSavedReplyV229148(env, savedText, replies, weekCardText ? { text: weekCardText, inRoom } : null);
   }
   // V22.9.179(설계서 4-2·6절 F4): 한 건이 모두 중복이면 ‘⚠️ 방금 저장한 기록과 같아 보여서 저장하지 않았어요.’ + 그 기록 줄 + 다른 구매라면 보낼 말이다. 예전 10줄

@@ -420,7 +420,8 @@ t.eq(outcome(simple("'O'Brien' 기록은 처리하지 못했어요.")), "error/s
   // V22.9.181 R4: 끝까지 읽지 못한 날짜의 답(kakaoInvalidDateTextV229181)의 예문 날짜(past.* — 사흘 전 날짜의 숫자 셋)를 더했다.
   // V22.9.185 N8: 해가 없는 1~3월 날짜 되묻기의 예시(kakaoGuardNewV229185 — splitExample = 앞 금액을 못 읽은 글을 나눈 문장(60자 안) 또는 고정 예문, farNextExample·farPastExample = 받은 글의 날짜 앞에 ‘내년’·‘올해’ 를 붙인 사용자 글(60자 안, 한 줄) 또는 고정 예문).
   // 답은 record_guard 표시라 관제가 글을 읽지 않는다.
-  const EXAMPLE_VALUES = ["farNextExample", "farPastExample", "insteadExample", "splitExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
+  // V22.9.187: 나온 값과 낸 돈을 함께 적은 글의 되묻기 예시(billExample — 낸 돈만 적은 문장(60자 안, 한 줄) 또는 고정 예문)를 더했다. 이 답도 record_guard 표시다.
+  const EXAMPLE_VALUES = ["billExample", "farNextExample", "farPastExample", "insteadExample", "splitExample", "past.year", "past.month", "past.day", "kakaoEditCommandHeadV229185(session)", 'fromType === "income" ? "지출" : "수입"', "payerWord(session)", "exampleFor(session.field, session)", 'exampleFor("type", session)', "suggestion", "koreanSplitExample", "ownTransferExample", "building.number", "building.word", "bareAmountExample", "dotDateExample", "leadNameExample", "paidPieceExample", "mentionV229179"];
   const choices = ["네", "아니요"];
   const QUOTE_MARKS = /['‘’“”"]/g;
   let judgedLines = 0, judgedAll = 0, fixedSlots = 0;
@@ -2962,16 +2963,21 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
     t.eq(r.sample, "", `6 단톡방 ‘${utterance}’ 메모리의 최근 사건에 문장이 없다`);
   }
   const roomNoMatch = await kakao(fx, "@말해가계부 이거 어떻게 써?", { user: owner, room });
-  t.eq(json(roomNoMatch.labels), json(["입력 예시 보기", "기록방법", "도움말 보기"]), "3 단톡방 못 알아들음 단추 = 입력 예시 보기(링크)·기록방법·도움말 보기");
-  t.eq(roomNoMatch.buttons[0].action, "webLink", "3 단톡방 첫 단추는 링크");
+  // V22.9.187(첫 10분 설계서 3-3): 단톡방의 못 알아들음 답은 링크 단추([입력 예시 보기]) 대신 맨 끝에 [기록하기](입력창에 봇 부르기)를 단다. 1:1 은 위처럼 링크 그대로다.
+  t.eq(json(roomNoMatch.buttons.map((b) => [b.label, b.action])), json([["기록방법", "message"], ["도움말 보기", "message"], ["기록하기", "mention"]]), "3 단톡방 못 알아들음 단추 = 기록방법·도움말 보기·기록하기(봇 부르기)");
   t.ok(roomNoMatch.text.includes("예) @말해가계부 점심 12000원"), "3 단톡방 예시에는 봇 부르기가 그대로 붙는다(V22.9.134 M-1)");
   const roomHelp = await kakao(fx, "@말해가계부 도움말 보기", { user: owner, room });
-  t.ok(roomHelp.text.includes("기록은 @말해가계부 점심 12000원 처럼 보내면 돼요."), "3 단톡방 도움말 예시는 그대로(@말해가계부)");
+  t.ok(roomHelp.text.includes("방금 쓴 돈을 한 줄로 보내 보세요") && roomHelp.text.includes("예) @말해가계부 점심 12000원"), "3 기록이 없는 단톡방의 도움말은 첫 카드이고 예시에는 봇 부르기가 붙는다(V22.9.187)");
+  const roomAllMenu = await kakao(fx, "@말해가계부 전체메뉴", { user: owner, room });
+  t.ok(roomAllMenu.text.includes("기록은 @말해가계부 점심 12000원 처럼 보내면 돼요."), "3 단톡방 전체메뉴(예전 도움말)의 예시는 그대로(@말해가계부)");
   const roomQuestion = await kakao(fx, "@말해가계부 ?", { user: owner, room });
   t.eq(`${roomQuestion.seen} ${roomQuestion.stored}`, "NO_MATCH/fallback/no_match NO_MATCH/fallback", "1 단톡방 ‘@말해가계부 ?’ = 못 알아들음(빈 부름 EMPTY/ok 와 따로)");
   const roomEmptyDay = await kakao(fx, "@말해가계부 어제 기록 보기", { user: owner, room });
   t.ok(roomEmptyDay.text.split("\n").includes("예) @말해가계부 커피 4500원"), "3 단톡방 기록 없음 답의 예시는 그대로(@말해가계부 커피 4500원)");
-  const create = await kakao(fx, "@말해가계부 가계부만들기", { user: owner, room });
+  // V22.9.187: 기록이 없는 방의 ‘가계부만들기’ 는 ‘따로 만들지 않아도 …’ 카드(ok)이고, 예전 물음은 그 카드의 [가계부 하나 더 만들기] 가 연다.
+  const createCard = await kakao(fx, "@말해가계부 가계부만들기", { user: owner, room });
+  t.ok(createCard.text.includes("따로 만들지 않아도 바로 쓸 수 있어요") && createCard.stored === "CREATE_HOUSEHOLD/ok", `2 기록이 없는 단톡방의 ‘가계부만들기’ 카드 = ok (${createCard.seen} · ${createCard.stored})`);
+  const create = await kakao(fx, "@말해가계부 가계부 하나 더 만들기", { user: owner, room });
   // 머리의 이름은 낱말 판별 이름(HOUSEHOLD_CREATE)이고 저장 줄은 CREATE_HOUSEHOLD 다(ops-telemetry.js nluDiagnosticFields).
   t.ok(create.seen.endsWith("/clarify/guided_clarification") && create.stored === "CREATE_HOUSEHOLD/clarify", `2 단톡방 흐름을 여는 물음은 1:1 처럼 clarify (${create.seen} · ${create.stored})`);
   await kakao(fx, "@말해가계부 취소", { user: owner, room });
@@ -3026,10 +3032,14 @@ await withClock("2026-11-27", () => fixture(async (fx) => {
   t.eq(created.length, 1, "6 새 방의 첫 호출로 방 가계부 하나가 생긴다");
   const linkJoin = await kakao(fx, "@말해가계부 웹가계부", { user: "v229148-codex-room-second", room });
   t.ok(linkJoin.text.includes(`이 방 가계부 ‘${name}’에 참여했어요.`) && linkJoin.seen.split("/")[1] === "ok", `6 단톡방 참여 안내의 겹친 따옴표 이름 = ok (${linkJoin.seen} · ${linkJoin.first})`);
+  // V22.9.187: 기록이 없는 방에서 셋째 사람의 도움말은 참여 한 줄 + 첫 카드이고, 도움말 카드의 ‘이 방 가계부: …’ 줄은 그 방에 기록이 생긴 뒤에 본다(아래 끝).
   const help = await kakao(fx, "@말해가계부 도움말 보기", { user: "v229148-codex-room-third", room });
-  t.ok(help.text.includes(`이 방 가계부: ${name}`) && help.seen.split("/")[1] === "ok", `6 단톡방 도움말 카드의 ‘이 방 가계부: ${name}’ = ok (${help.seen})`);
+  t.ok(help.text.includes(`이 방 가계부 ‘${name}’에 참여했어요.`) && help.seen.split("/")[1] === "ok", `6 단톡방 첫 카드 앞 참여 줄의 ‘이 방 가계부 ‘${name}’’ = ok (${help.seen})`);
   const start = await kakao(fx, "@말해가계부 시작", { user: owner, room });
   t.ok(start.text.includes(`이 방 가계부: ${name}`) && start.seen.split("/")[1] === "ok", `6 단톡방 시작 카드의 ‘이 방 가계부: ${name}’ = ok (${start.seen})`);
+  await kakao(fx, "@말해가계부 커피 4500원", { user: owner, room });
+  const helpCard = await kakao(fx, "@말해가계부 도움말 보기", { user: owner, room });
+  t.ok(helpCard.text.includes("말해가계부 도움말") && helpCard.text.includes(`이 방 가계부: ${name}`) && helpCard.seen.split("/")[1] === "ok", `6 기록이 있는 단톡방 도움말 카드의 ‘이 방 가계부: ${name}’ = ok (${helpCard.seen})`);
 }));
 // Codex 검토: 실패 사례 저장을 켠 때만 메모리의 최근 사건에 가린 문장이 남는다(꺼진 때는 위에서 본다).
 await withClock("2026-11-27", () => fixture(async (fx) => {

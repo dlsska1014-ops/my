@@ -42,22 +42,16 @@ const check = (fn, label) => { try { fn(); } catch (error) { failures.push(`${la
 const TOGETHER = "👥 이 방 누구나 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요.";
 const NAME_HINT = "이름은 ‘@말해가계부 내 이름 민지’ 처럼 정할 수 있어요.";
 const SOLO = "👥 이 방 다른 분도 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요.";
-const CREATED_HEAD = [
-  "웹 로그인 없이 이 방의 공동 가계부를 준비했어요.",
-  TOGETHER,
-  "방금 부른 분이 소유자예요(웹 ‘참여자·초대’에서 양도할 수 있어요).",
-  NAME_HINT,
-  "참여자 권한: 기록·수정 (기록만 허용하려면 ‘@말해가계부 구성원 권한 기록만’)",
-].join("\n");
+// V22.9.187(첫 10분 설계서 3-7): 방을 만든 답의 머리 다섯 줄이 준비 한 줄로 줄었다 — 그 줄은 약관 한 줄과 함께 앞 말풍선이고, 저장 줄·👉·함께 적는 법(TOGETHER)은 뒤 말풍선이다.
+const CREATED_LINE = "이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.";
 // Codex 처음 검토 P2-2: ‘처음 부른 분’ 은 틀릴 수 있다(가계부를 준비하지 않는 말로 먼저 부른 사람은 소유자가 아니다). 이 세 줄은 그 요청이 방 가계부를 막 준비했을 때
 // (부른 사람이 소유자일 때)만 나가므로 ‘방금 부른 분이’ 로 쓴다.
-const CREATED_ASK = "이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요.";
-const HELP_STATUS = "방금 부른 분이 소유자예요. 이 방에서 봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요.";
+const FIRST_CARD_TITLE = "방금 쓴 돈을 한 줄로 보내 보세요"; // V22.9.187: 기록이 없는 방의 도움말·시작
+const saved = (reply) => reply.texts.at(-1) || ""; // 저장 줄이 든 말풍선(앞 말풍선은 준비·참여 한 줄과 약관)
 // Codex 처음 검토 P1-3·P1-4: 분류 단추 꼴인데 받지 못하는 글의 안전한 답(첫 줄 + 다시 하는 법).
 const BUTTON_LIKE = "분류를 바꾸는 단추의 글과 달라 아무것도 바꾸지 않았어요.";
 const buttonLikeText = (prefix = "", seq = "01", category = "외식") => `${BUTTON_LIKE}\n분류를 바꾸려면 ${prefix ? `‘${prefix} 기록 보기’` : "‘오늘기록’"} 에서 번호를 확인하고 ‘${prefix ? `${prefix} ` : ""}수정 ${seq}번 분류 ${category}’ 처럼 보내 주세요.`;
 const TERMS = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.";
-const POLICY_EDIT = "내 권한: 기록·수정 (이 가계부의 기록을 고치고 지울 수 있어요)";
 const OLD_SECOND = "같은 방의 참여자들이 함께 기록을 사용해요.";
 const WEEK_BUTTON = "지난주 요약→지난주 요약";
 const FEEDBACK_SELECT = "id,type,amount,category,user_id,transaction_date";
@@ -177,20 +171,17 @@ const scene = (task, { today = "2026-12-05", env = {} } = {}) => withClock(today
 await scene(async (fx) => {
   const room = hex("room-1"), A = hex("a-1");
   const created = await say(fx, "떡볶이 12000원", { user: A, room });
-  // V22.9.179(답 줄이기): 기록 줄이 ‘01번 떡볶이 · 12,000원’ 꼴이다(앞 안내와 그 뒤 빈 줄은 그대로).
-  check(() => ok(created.first.startsWith(`${CREATED_HEAD}\n\n01번 떡볶이 · 12,000원`), `① 첫 기록으로 만든 답의 머리 다섯 줄 (${head(created.first)})`), "① created");
-  for (const line of [TOGETHER, NAME_HINT, "참여자 권한: 기록·수정 (기록만 허용하려면 ‘@말해가계부 구성원 권한 기록만’)"]) {
-    check(() => eq(created.first.split("\n").filter((l) => l === line).length, 1, `① 새 줄은 한 번씩 그대로(멘션 규칙이 다시 고치지 않음): ${line}`), "① mention");
-  }
+  // V22.9.187: 앞 말풍선 = 준비 한 줄 + 약관, 뒤 말풍선 = 저장 줄·👉·함께 적는 법.
+  check(() => eq(created.text, `${CREATED_LINE}\n${TERMS}\n01번 떡볶이 · 12,000원 · 외식 · 💸 지출 저장했어요\n👉 @말해가계부 수정 01번 · @말해가계부 삭제 01번\n${TOGETHER}`, "① 첫 기록으로 만든 답의 글 전체(함께 적는 법은 한 번 그대로 — 멘션 규칙이 다시 고치지 않음)"), "① created");
   check(() => ok(!created.text.includes("@말해가계부 @말해가계부") && !created.text.includes("‘@말해가계부 @") && !created.text.includes(ROOM_MENTION_FOOTER) && !created.text.includes("첫 호출자인 내가"),
     `① 봇 부르기가 겹치지 않고 끝 안내 줄이 없으며 ‘첫 호출자인 내가’ 가 없다 (${head(created.text.slice(-200))})`), "① mention");
-  check(() => ok(created.outputs.length === 2 && created.texts[1] === TERMS, `① 말풍선 둘(저장 답 + 약관 카드) 그대로 (${created.outputs.length})`), "① created");
+  check(() => ok(created.outputs.length === 2 && created.texts[0] === `${CREATED_LINE}\n${TERMS}`, `① 말풍선 둘(준비 한 줄과 약관 + 저장 답) (${created.outputs.length})`), "① created");
 });
 await scene(async (fx) => {
   const asked = await say(fx, "이번 달 요약", { user: hex("a-2"), room: hex("room-2") });
-  check(() => eq(asked.texts[0], `${CREATED_ASK}\n${TERMS}`, "① 첫 말이 기록이 아닐 때의 준비 안내"), "① ask");
+  check(() => eq(asked.texts[0], `${CREATED_LINE}\n${TERMS}`, "① 첫 말이 기록이 아닐 때의 준비 안내(V22.9.187: 첫 기록 답과 같은 한 줄)"), "① ask");
   const help = await say(fx, "도움말", { user: hex("a-3"), room: hex("room-3") });
-  check(() => ok(help.texts[0].includes(`이 방 가계부: ${ROOM_NAME}\n${HELP_STATUS}`) && !help.text.includes("첫 호출자인 내가"), `① 새 방 첫 말 ‘도움말’ 의 상태 줄 (${head(help.texts[0])})`), "① help");
+  check(() => ok(help.texts[0] === `${CREATED_LINE}\n${TERMS}` && saved(help).startsWith(`${FIRST_CARD_TITLE}\n`) && !help.text.includes("첫 호출자인 내가"), `① 새 방 첫 말 ‘도움말’ 은 준비 한 줄과 첫 카드 (${head(help.texts[0])})`), "① help");
   // 1:1 은 그대로(이 판의 방 문장이 없다).
   const solo = await say(fx, "떡볶이 6000원");
   check(() => ok(!solo.text.includes("함께 기록") && !solo.text.includes("부른 분이") && !solo.text.includes("이름은 ‘") && solo.first.startsWith("01번 떡볶이 · 6,000원"), /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */ `① 1:1 저장 답에는 방 문장이 없다 (${head(solo.first)})`), "① 1:1");
@@ -206,8 +197,7 @@ for (const opener of ["개인정보", "가계부만들기"]) {
     const hid = roomHid(fx, B);
     const roleOf = (key) => { const u = userByKey(fx, key); return u ? fx.db.household_members.find((r) => r.household_id === hid && String(r.user_id) === String(u.id))?.role || "(구성원 아님)" : "(사용자 없음)"; };
     check(() => ok(hid && roleOf(B) === "owner" && !["owner", "admin", "member", "viewer"].includes(roleOf(A)), `① ‘${opener}’ 로 먼저 부른 A 는 소유자가 아니고 가계부를 준비한 B 가 소유자 (A = ${roleOf(A)} · B = ${roleOf(B)})`), "① owner data");
-    // V22.9.179(답 줄이기): 기록 줄 새 꼴(앞 안내는 그대로).
-    check(() => ok(b.first.startsWith(`${CREATED_HEAD}\n\n01번 떡볶이 · 12,000원`), `① B 의 답 = 만든 답 머리(‘방금 부른 분이 소유자예요’ — B 가 소유자) (${head(b.first)})`), "① owner text");
+    check(() => ok(b.first === `${CREATED_LINE}\n${TERMS}` && saved(b).startsWith("01번 떡볶이 · 12,000원"), `① B 의 답 = 만든 답 머리(‘방금 부른 분이 소유자예요’ — B 가 소유자) (${head(b.first)})`), "① owner text");
     check(() => ok(![a, b].some((r) => r.text.includes("처음 부른 분") || r.text.includes("첫 호출자인 내가")), `① 어느 답에도 ‘처음 부른 분’·‘첫 호출자인 내가’ 가 없다 (${head(a.text)})`), "① owner text");
   });
 }
@@ -220,18 +210,18 @@ await scene(async (fx) => {
   check(() => ok(hid, "③ 준비: A 가 방 가계부를 만든다"), "③ setup");
   // B: 기본 이름(카카오사용자) → 사람 수 + 이름 줄
   const b = await say(fx, "택시 8000원", { user: B, room });
-  check(() => ok(b.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요.\n${NAME_HINT}\n${POLICY_EDIT}\n\n02번 택시 · 8,000원`) /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */, `③ 둘째 사람(기본 이름) 참여 답 (${head(b.first)})`), "③ second");
+  check(() => ok(b.first === `이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요.\n${NAME_HINT}\n${TERMS}` && saved(b).startsWith("02번 택시 · 8,000원") && !b.text.includes("내 권한") /* V22.9.187: 권한 줄은 ‘기록만’ 일 때만 */, `③ 둘째 사람(기본 이름) 참여 답 (${head(b.first)})`), "③ second");
   check(() => ok(!b.text.includes(OLD_SECOND) && readable(fx, hid) === 2, `③ 명단을 알면 예전 둘째 줄이 없다·N = 참여 뒤 구성원 수(${readable(fx, hid)})`), "③ second");
   // C: 이름을 정해 둔 사람(민지) → 사람 수만
   addUser(fx, C, "user-v163-join-c", "민지");
   const c = await say(fx, "떡볶이 9000원", { user: C, room });
-  check(() => ok(c.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 3명이 함께 써요.\n${POLICY_EDIT}\n\n03번 떡볶이 · 9,000원`) /* V22.9.179(답 줄이기): 기록 줄 새 꼴 */, `③ 셋째 사람(정한 이름) — 이름 줄 없음 (${head(c.first)})`), "③ named");
+  check(() => ok(c.first === `이 방의 공동 가계부에 참여했어요. 이제 3명이 함께 써요.\n${TERMS}` && saved(c).startsWith("03번 떡볶이 · 9,000원"), `③ 셋째 사람(정한 이름) — 이름 줄 없음 (${head(c.first)})`), "③ named");
   // D: 기본 이름이지만 그 가계부 별명이 있는 사람 → 이름 줄 없음
   addUser(fx, D, "user-v163-join-d", "카카오사용자");
   putSetting(fx, `member_aliases:${hid}`, JSON.stringify({ "user-v163-join-d": "지훈" }));
   const d = await say(fx, "떡볶이 7000원", { user: D, room });
   // V22.9.179(답 줄이기): ‘지출자: 지훈’ 줄 대신 단톡방 기록 줄 끝에 ‘(지훈)’ 이 붙는다.
-  check(() => ok(d.first.startsWith(`이 방의 공동 가계부에 참여했어요. 이제 4명이 함께 써요.\n${POLICY_EDIT}\n\n04번 떡볶이 · 7,000원`) && d.first.includes("04번 떡볶이 · 7,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.first.includes("지출자:"), `③ 넷째 사람(기본 이름 + 가계부 별명) — 이름 줄 없음 (${head(d.first)})`), "③ alias");
+  check(() => ok(d.first === `이 방의 공동 가계부에 참여했어요. 이제 4명이 함께 써요.\n${TERMS}` && saved(d).startsWith("04번 떡볶이 · 7,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.text.includes("지출자:"), `③ 넷째 사람(기본 이름 + 가계부 별명) — 이름 줄 없음 (${head(d.first)})`), "③ alias");
   // E: 묻기만 하고 참여(기본 이름) → 예전 그대로(Codex 처음 검토 P2-5: 이 길은 그 가계부 별명을 읽지 않아 별명이 있는 사람에게도 이름 줄을 붙였다 — 이름 줄을 뺀다).
   const e = await say(fx, "이번 달 요약", { user: E, room });
   check(() => eq(e.texts[0], `이 방 가계부 ‘${ROOM_NAME}’에 참여했어요.\n${TERMS}`, "③ 묻기만 한 참여(기본 이름) — 예전 그대로(이름 줄 없음)"), "③ ask");
@@ -289,7 +279,7 @@ await scene(async (fx) => {
   const memberOf = (hid) => fx.db.household_members.some((r) => r.household_id === hid && r.user_id === "user-v163-race-d");
   check(() => ok(switched && row?.household_id === "house-trip" && memberOf("house-trip") && !memberOf("house-home")
     // V22.9.179(답 줄이기): ‘지출자: 지훈’ 줄 대신 기록 줄 끝의 ‘(지훈)’.
-    && d.first.startsWith(`이 방에 연결된 ‘7월 제주여행’ 가계부에 참여했어요.\n${OLD_SECOND}\n${POLICY_EDIT}\n\n01번 떡볶이 · 9,000원`) && d.first.includes("01번 떡볶이 · 9,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.first.includes("지출자:") && !d.text.includes(NAME_HINT),
+    && d.first === `이 방에 연결된 ‘7월 제주여행’ 가계부에 참여했어요.\n${OLD_SECOND}\n${TERMS}` && saved(d).startsWith("01번 떡볶이 · 9,000원 · 외식 (지훈) · 💸 지출 저장했어요") && !d.text.includes("지출자:") && !d.text.includes(NAME_HINT),
     `③ 연결 대상이 잠근 다시 읽기 직전에 바뀜 — 새 가계부에 별명으로 저장·이름 줄 없음·사람 수 없음(앞 판과 같은 답) (읽기 ${linkReads}번 · ${head(d.first)})`), "③ race");
 });
 
@@ -301,7 +291,7 @@ await scene(async (fx) => {
   const room = hex("room-solo"), A = hex("solo-a");
   at("2026-12-02");
   const day1 = await say(fx, "떡볶이 9000원", { user: A, room });
-  check(() => ok(day1.first.startsWith(CREATED_HEAD) && noSolo(day1), "② 첫날(방을 만든 답)에는 없다"), "② days");
+  check(() => ok(day1.first.startsWith(CREATED_LINE) && noSolo(day1), "② 첫날(방을 만든 답)에는 없다"), "② days");
   at("2026-12-03");
   const day2 = await say(fx, "떡볶이 9500원", { user: A, room });
   check(() => ok(soloTail(day2), `② 둘째 날 01번 — 답 끝(수정·삭제 안내 뒤)에 빈 줄 + 한 줄 (${head(day2.first.slice(-160))})`), "② days");

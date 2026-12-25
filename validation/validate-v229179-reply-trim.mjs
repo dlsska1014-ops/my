@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BASE, counter, fixture, putSetting, withClock } from "./lib-audit-v22934.mjs";
+import { followTestClock } from "./lib-save-guard-v229181.mjs";
 import { kakaoGroupCompatibleResponse, kakaoText } from "../src/modules/kakao/response-builders.js";
 
 const { ok, done } = counter("V22.9.179 카톡 답 줄이기(기록 줄·저장·중복·여러 건·오늘기록·찾지 못한 번호·취소·충돌 답, 되풀이 줄 판정) 검사 통과");
@@ -65,7 +66,9 @@ async function say(fx, utterance, { user = key("u1"), room = "", keepGuard = fal
   const quick = (data?.template?.quickReplies || []).map((reply) => reply.label);
   return { status: response.status, text: bubbles[0] || "", all: bubbles.join("\n----\n"), bubbles, buttons, quick, added: fx.db.transactions.length - before };
 }
+// V22.9.187: 방의 둘째 기록 답에만 붙는 고정 안내는 방 표식의 만든 때(이 달에 준비된 방인가)를 본다 — 픽스처가 적는 시각도 장면의 날을 따르게 한다(실제 시계로 적으면 다른 달에 돌릴 때 결과가 달라진다).
 async function scene(name, task, day = DAY) {
+  const restoreClock = followTestClock();
   try {
     await withClock(day, () => fixture(async (fx) => {
       resetIsolateState();
@@ -74,6 +77,7 @@ async function scene(name, task, day = DAY) {
       try { await task(fx); } finally { resetIsolateState(); }
     }));
   } catch (error) { failures.push(`장면 ‘${name}’ 이 끝까지 가지 못함: ${String(error?.stack || error).split(/\r?\n/).slice(0, 2).join(" | ").slice(0, 300)}`); }
+  finally { restoreClock(); }
 }
 // 모든 장면 답에 걸리는 꼴: 옛 꼴(‘01번 - ’·‘ / 금액원 / ’·‘수정: "…"’·‘지출자: ’)·오늘 날짜·숫자 이모지가 없고, 단톡방 답에 끝 한 줄이 없다.
 const shapes = [];
@@ -99,13 +103,13 @@ function shaped(reply, where, { room = false, blankOk = false, day = DAY } = {})
 await scene("단톡방 기록 묶음", async (fx) => {
   const room = key("room"), A = key("a"), B = key("b");
   const first = await say(fx, "커피 4500원", { user: A, room });
-  // 방의 첫 기록 답: 준비 안내(빈 줄 하나 뒤) + 기록 줄(혼자라 이름 없음) + 👉 + 고정 안내. 가계부 줄·지출자 줄은 없다.
-  check(() => { const lines = first.text.split("\n"); const at = lines.indexOf("01번 커피 · 4,500원 · 카페/간식 · 💸 지출 저장했어요");
-    assert(first.added === 1 && at > 0 && lines[at - 1] === "" && lines[at + 1] === `👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번` && lines[at + 2]?.startsWith("💡 ") && !lines.some((line) => line.startsWith("가계부: ")), `첫 기록 답 ${show(first.text)}`); }, "1 방의 첫 기록: 기록 줄·👉·고정 안내(이름·가계부·지출자 줄 없음)");
+  // 방의 첫 기록 답. V22.9.187(첫 10분 설계서 3-7): 준비 한 줄은 약관과 함께 앞 말풍선이고, 저장 답은 기록 줄(혼자라 이름 없음) + 👉 + 함께 적는 법이다. 가계부 줄·지출자 줄·고정 안내는 없다.
+  check(() => { const lines = first.all.split("\n"); const at = lines.indexOf("01번 커피 · 4,500원 · 카페/간식 · 💸 지출 저장했어요");
+    assert(first.added === 1 && at > 0 && !lines.includes("") && lines[at + 1] === `👉 ${BOT} 수정 01번 · ${BOT} 삭제 01번` && lines[at + 2]?.startsWith("👥 이 방 누구나 ") && lines.length === at + 3 && !lines.some((line) => line.startsWith("가계부: ")), `첫 기록 답 ${show(first.all)}`); }, "1 방의 첫 기록: 기록 줄·👉·함께 적는 법(이름·가계부·지출자·고정 안내 줄 없음)");
   shaped(first, "1 방의 첫 기록", { room: true, blankOk: true });
   const joined = await say(fx, "마트 32000원", { user: B, room });
-  check(() => { const lines = joined.text.split("\n"); const at = lines.indexOf("02번 마트 · 32,000원 · 장보기 (카카오사용자 2) · 💸 지출 저장했어요");
-    assert(at > 0 && lines[at + 1] === `👉 ${BOT} 수정 02번 · ${BOT} 삭제 02번` && lines.some((line) => line.includes("참여했어요")), `참여 답 ${show(joined.text)}`); }, "1 둘째 사람의 첫 기록: 이름이 줄 끝에(둘이 쓰는 방), 그 사람의 그날 첫 기록이라 👉");
+  check(() => { const lines = joined.all.split("\n"); const at = lines.indexOf("02번 마트 · 32,000원 · 장보기 (카카오사용자 2) · 💸 지출 저장했어요");
+    assert(at > 0 && lines[at + 1] === `👉 ${BOT} 수정 02번 · ${BOT} 삭제 02번` && lines.length === at + 2 && lines[0].includes("참여했어요") && !lines.includes(""), `참여 답 ${show(joined.all)}`); }, "1 둘째 사람의 첫 기록: 이름이 줄 끝에(둘이 쓰는 방), 그 사람의 그날 첫 기록이라 👉");
   shaped(joined, "1 둘째 사람의 첫 기록", { room: true, blankOk: true });
   const lunch = await say(fx, "점심 김밥 8000원 카드", { user: A, room });
   check(() => same(lunch.text, "03번 점심 김밥 · 8,000원 · 카드 · 외식 (카카오사용자 1) · 💸 지출 저장했어요\n📊 이번 달 외식 8,000원 · 1건", "1 같은 날 둘째 기록(카드)은 두 줄 — 안내 없음"), "1 둘째 기록");
@@ -186,7 +190,8 @@ await scene("혼자 쓰는 방·지난 날짜 둘째·조회 전용", async (fx)
   await say(fx, "커피 4500원", { user: A, room });
   // 방을 만든 뒤의 기록: 방 명단(스냅숏)에 한 사람뿐이면 이름을 붙이지 않는다(막 만든 방의 첫 답만이 아니다).
   const solo = await say(fx, "빵 3000원", { user: A, room });
-  check(() => same(solo.text, "02번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요\n📊 이번 달 카페/간식 7,500원 · 2건", "2-1 혼자 쓰는 방의 둘째 기록"), "2-1 혼자 쓰는 방: 명단이 한 사람이면 이름 없음");
+  // V22.9.187(첫 10분 설계서 3-7): 채팅방 고정 안내는 첫 기록 답에서 그 방의 둘째 기록 답 끝으로 옮겼다.
+  check(() => same(solo.text, "02번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요\n📊 이번 달 카페/간식 7,500원 · 2건\n💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.", "2-1 혼자 쓰는 방의 둘째 기록"), "2-1 혼자 쓰는 방: 명단이 한 사람이면 이름 없음, 둘째 기록이라 고정 안내 한 줄");
   shaped(solo, "2-1 혼자 쓰는 방", { room: true });
   await say(fx, "어제 택시 12000원", { user: A, room });
   // 지난 날짜면 그날 둘째 기록이어도 안내를 붙인다(그날 첫 기록이 아니어도 — 날짜가 붙은 명령을 알려야 한다).
@@ -388,7 +393,7 @@ await scene("Codex 처음 검토 고침(단톡방)", async (fx) => {
   fx.db.users.push({ id: "user-v179-pending", nickname: "대기자", kakao_user_key: key("pending"), created_at: "2026-12-01T00:00:00Z" });
   fx.db.household_members.push({ household_id: householdId, user_id: "user-v179-pending", role: "pending", created_at: "2026-12-16T00:00:00Z" });
   const withPending = await say(fx, "빵 3000원", { user: A, room });
-  check(() => same(withPending.text, "02번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요\n📊 이번 달 카페/간식 7,500원 · 2건", "11 승인 대기만 더 있는 방"), "11 승인 대기 구성원은 사람 수에 넣지 않는다(제품 P2-3)");
+  check(() => same(withPending.text, "02번 빵 · 3,000원 · 카페/간식 · 💸 지출 저장했어요\n📊 이번 달 카페/간식 7,500원 · 2건\n💡 이 채팅방을 상단에 고정해 두면 다음에도 바로 기록할 수 있어요.", "11 승인 대기만 더 있는 방"), "11 승인 대기 구성원은 사람 수에 넣지 않는다(제품 P2-3)");
   await say(fx, "마트 32000원", { user: B, room });
   fx.db.household_members = fx.db.household_members.filter((row) => !(row.household_id === householdId && row.role === "member"));
   const left = await say(fx, "오늘기록", { user: A, room });
@@ -429,7 +434,7 @@ await scene("Codex 처음 검토 고침(단톡방)", async (fx) => {
   const hold = fx.db.transactions.find((row) => row.memo === "커피" && row.household_id === householdId);
   for (let i = 0; i < 99; i += 1) fx.db.transactions.push({ ...hold, id: `tx-v179-many-${i}`, user_id: "user-v179-other", source_user_key: key("other"), memo: `물건${i}`, amount: 100 + i, created_at: new Date(Date.parse(hold.created_at) - (100 - i)).toISOString() }); // 앞에 저장한 기록보다 먼저(픽스처의 저장 시각은 실제 시계라 고정 날짜를 쓰면 날짜 시험의 이른 시각에 차례가 뒤집혔다)
   const big = await say(fx, "라면 3000원", { user: C, room });
-  check(() => assert(/^\d{3}번 라면 · 3,000원 · 외식 \(/m.test(big.text) && big.text.includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.") && !/[수삭][정제] 1\d\d번/.test(big.text), show(big.text)), "11 99번 넘는 번호는 번호 명령 대신 웹 안내(제품 P2-5)");
+  check(() => assert(/^\d{3}번 라면 · 3,000원 · 외식 \(/m.test(big.all) && big.all.includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요.") && !/[수삭][정제] 1\d\d번/.test(big.all), show(big.all)), "11 99번 넘는 번호는 번호 명령 대신 웹 안내(제품 P2-5)");
   const bigSecond = await say(fx, "김밥 3500원", { user: C, room });
   check(() => assert(/^\d{3}번 김밥 · 3,500원 · /m.test(bigSecond.text) && bigSecond.text.split("\n").includes("이 기록은 웹 가계부 ‘거래 내역’에서 고쳐 주세요. 채팅의 번호 명령은 99번까지예요."), show(bigSecond.text)), "11 99번 넘는 번호는 그날 둘째 기록이어도 웹 안내(재검토 P3-1)");
   // 목록은 최근 20건을 보이고 그 첫 번호를 안내한다 — 그날 120건이 넘으면 안내할 번호가 99를 넘어 웹 안내다.

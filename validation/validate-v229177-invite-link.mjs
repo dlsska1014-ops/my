@@ -231,7 +231,8 @@ const TOGETHER_CARD = { textCard: { title: "함께쓰기", description: "같은 
 // DB 호출 수: 앞 판(1aa3afc0)의 같은 픽스처·같은 걸음에서 잰 값(분류 표 있음/없음) — review-artifacts 의 판 폴더 work/calls 에서 쟀다. 이 판은 DB 를 부르는 길을 바꾸지 않았다.
 const PINNED_CALLS_C = { "1:1 함께쓰기": [0, 0], "단톡방 함께쓰기": [3, 3] };
 // 아래 ‘다른 설명서 화면’ 열여덟 걸음(1:1·단톡방 차례로)의 호출 수 — 두 모드가 같다.
-const PINNED_CALLS_OTHERS = [4, 5, 5, 6, 0, 3, 0, 3, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3];
+// V22.9.187: 단톡방의 도움말·시작은 그 방에 기록이 있는지 한 줄을 더 읽는다(기록이 없으면 첫 카드로 답한다) — 5 → 6, 6 → 7. 1:1 은 그대로다.
+const PINNED_CALLS_OTHERS = [4, 6, 5, 7, 0, 3, 0, 3, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3];
 const pinnedC = (name) => PINNED_CALLS_C[name][ABSENT ? 1 : 0];
 const togetherRuns = {};
 for (const [name, env] of [["on", {}], ["off", OFF], ["off-yes", { KAKAO_INVITE_BUTTON_DISABLED: " Yes " }], ["on-zero", { KAKAO_INVITE_BUTTON_DISABLED: "0" }]]) {
@@ -259,7 +260,7 @@ for (const [name, env] of [["on", {}], ["off", OFF], ["off-yes", { KAKAO_INVITE_
   check(() => eq(withoutInviteLinkV229177(on.direct.raw, "chattogether"), off.direct.raw, "C 1:1 ‘함께쓰기’: 그 카드만 떼면 끈 답과 글자까지 같다"), "C strip");
   check(() => eq(togetherRuns["off-yes"].direct.raw, off.direct.raw, "C 값 ‘ Yes ’ 로 끈 답 = ‘1’ 로 끈 답"), "C yes");
   check(() => eq(togetherRuns["on-zero"].direct.raw, on.direct.raw, "C 값 ‘0’ 은 켜진 답"), "C zero");
-  check(() => sameJson(on.inRoom.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["도움말 보기", "message"]], "C 단톡방 ‘함께쓰기’ 카드는 앞 판 그대로(그 주소 없음)"), "C room");
+  check(() => sameJson(on.inRoom.buttons.map((b) => [b.label, b.action]), [["친구 초대하기", "inviteMember"], ["이름설정", "message"], ["단톡방연결", "message"], ["다른 방에서도 쓰기", "invite"], ["기록하기", "mention"]], "C 단톡방 ‘함께쓰기’ 카드에는 그 주소가 없다(V22.9.187: 다섯째 단추가 [도움말 보기] 에서 [기록하기] 로)"), "C room");
   check(() => ok(!on.inRoom.anyLink && !off.inRoom.anyLink, "C 단톡방 ‘함께쓰기’ 에는 초대 주소·이름이 없다(켜든 끄든)"), "C room none");
   check(() => sameJson([on.others.map(([, reply]) => reply.calls), off.others.map(([, reply]) => reply.calls)], [PINNED_CALLS_OTHERS, PINNED_CALLS_OTHERS], "C 다른 설명서 화면의 DB 호출 수는 앞 판에서 잰 값 그대로(켜든 끄든)"), "C calls others");
   for (const [index, [label, reply]] of on.others.entries()) {

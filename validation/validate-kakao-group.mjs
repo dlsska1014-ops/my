@@ -89,7 +89,8 @@ const choiceMessageButtons = choiceButtons.filter((b) => b.action === "message")
 ok(choiceMessageButtons.length >= 3 && choiceMessageButtons.every((b) => b.messageText && String(b.label || "").length <= 14) && choiceButtons.every((b) => b.action === "message" || b.action === "mention"), "quick replies become tappable message buttons");
 ok(choiceButtons.some((b) => b.label === "기록하기" && b.action === "mention") && choiceButtons.some((b) => b.messageText === "웹관리하기"), "start shows the manual topics as buttons");
 ok(choiceButtons.some((b) => b.messageText === "함께쓰기"), "start reaches the together topic");
-ok(group.data.template.outputs.filter((o) => o.textCard).every((o) => o.textCard.buttons.length <= 5 && o.textCard.buttonLayout === "vertical"), "choice cards keep at most five vertical buttons");
+// V22.9.187: 맨 앞의 약관 말풍선만 가로 단추 둘(이름 8자까지)이다.
+ok(group.data.template.outputs.filter((o) => o.textCard).every((o, at) => o.textCard.buttonLayout === "vertical" ? o.textCard.buttons.length <= 5 : at === 0 && o.textCard.buttonLayout === "horizontal" && o.textCard.buttons.length === 2 && o.textCard.buttons.every((b) => b.action === "webLink" && b.label.length <= 8)), "choice cards keep at most five vertical buttons");
 ok(groupText.length <= 950, "group simpleText remains within the safe length");
 
 // 카카오 심사 요청: 단톡방에서 봇만 멘션한 빈 발화는 짧은 안내와 도움말·챗봇 멘션하기 버튼으로 응답한다.

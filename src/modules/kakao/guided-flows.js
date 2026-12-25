@@ -12,7 +12,7 @@ import {
 } from "../data/users-household-create.js";
 import { canManageMyHousehold } from "../my/access-control.js";
 import { isHouseholdSwitchCommand } from "./intent-nlu.js";
-import { dedupeQuickReplies, kakaoQr } from "./response-builders.js";
+import { KAKAO_RECORD_MENTION_BUTTON, dedupeQuickReplies, kakaoQr } from "./response-builders.js";
 import { josa } from "./edit-state-machine.js";
 import { kakaoForeignAmountWordV229164, stripKakaoBotMention } from "./request-guards.js";
 import {
@@ -622,7 +622,8 @@ async function saveConfirmedKakaoBudgetV229181(env, { user, payload, state, hous
   const cta = await maybeKakaoCta(env, user.id, householdId, origin, "budget", `${origin}/my/settings?household_id=${encodeURIComponent(householdId)}&month=${encodeURIComponent(month)}`, "예산 설정 열기");
   return {
     text: [`✅ ${category === "__total" ? "전체 월" : category} 예산을 설정했어요.`, "", `설정 금액: ${numberWithCommas(amount)}원`].join("\n") + totalNote + cta + cleanupNotice,
-    quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]],
+    // V22.9.187(첫 10분 설계서 3-5): 단톡방의 예산을 정한 답도 [기록하기](입력창에 봇 부르기를 넣는 단추)로 끝난다. 1:1 은 그대로다.
+    quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"], ...(getKakaoBotGroupKey(payload) ? [{ ...KAKAO_RECORD_MENTION_BUTTON }] : [])],
   };
 }
 

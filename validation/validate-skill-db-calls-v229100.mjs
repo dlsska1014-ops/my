@@ -107,7 +107,8 @@ await fixture(async fx => {
   const c = await fx.say("택시 8000"); recordScene("C", c);
   t.ok(c.text.includes("03번"), "C: third record number");
   const d = await fx.say("간식 3000", { key: fx.member }); recordScene("D", d);
-  t.ok(d.text.includes("참여했어요") && d.text.includes("내 권한: 기록·수정"), "D: membership and policy reply");
+  // V22.9.187: 권한 줄은 ‘기록만’ 일 때만 붙는다.
+  t.ok(d.text.startsWith("이 방의 공동 가계부에 참여했어요. 이제 2명이 함께 써요.\n") && !d.text.includes("내 권한"), "D: membership reply");
   // V22.9.179(답 줄이기): 단톡방 저장 답의 지출자는 기록 줄 끝의 ‘ (이름)’ 이다(예전 ‘지출자: 이름’ 줄).
   t.ok(d.text.includes("(카카오사용자 2) · 💸 지출 저장했어요") && !d.text.includes("지출자:"), "D: newly joined member keeps disambiguated payer name");
   lifecycleOrder(d, "D"); storedBeforeReply(d, "D");
@@ -325,7 +326,7 @@ await fixture(async fx => {
   // V22.9.115: 가계부 없는 방에서는 어떤 확인된 호출이든 첫 호출자를 소유자로 공동 가계부를 준비하고(기록 경로와 같은 잠금·표식·고정 ID, 잠금은 그 자리에서 해제),
   // 같은 말을 그 가계부 명령으로 잇는다. 그 뒤 처음 부르는 사람은 호출 한 번에 구성원이 된다. 상한은 한 방의 첫 호출(J)·첫 참여(K·L)·구성원(M) 별 고정값.
   const result = await fx.say("빵 2800"); recordScene("V115-J", result);
-  t.ok(result.text.startsWith("이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요.\n") && result.text.includes("저장했어요"), "V115-J: a guessed record in a new room provisions the room for the caller and then records");
+  t.ok(result.text.startsWith("이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.\n") && result.text.includes("01번 빵 · 2,800원") && result.text.includes("👥 이 방 누구나"), "V115-J: a guessed record in a new room provisions the room for the caller and then records");
   t.eq(fx.db.households.length, before + 1, "V115-J: the call-join path creates exactly one room ledger");
   t.eq(fx.db.household_members.filter(row => row.household_id === fx.db.households.at(-1).id).map(row => row.role).join(","), "owner", "V115-J: the first caller is the only member and the owner");
   await fx.say("연결준비 28001");

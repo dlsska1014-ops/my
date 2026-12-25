@@ -214,7 +214,7 @@ const W1_BLOCKED = [
   "알바 80000 카드 두 번째", "직원 알바 80000 두 번째", "알바한테 80000 두 번째", "연금 800000 두 번째", "택배 수령 3000 두 번째", "알바 80000 저녁", "주말알바두 번째 80000",
   // ── Codex 재검토(마지막 검토)로 좁힌 글 ──
   // ③ 붙여 쓴 ‘…수당’·‘…일당’: 앞말이 아는 수당·일당 이름이 아니면 그대로다(하나마다의 값·식재료·모임이 주는 돈일 수 있는 이름·수당 이름에 붙인 일당과 그 반대·날 수)
-  "주차 이용일당 5000", "렌터카 대여일당 50000", "제빵용 옥수수당 12000", "옥수수당 3000", "이용횟수당 500", "주문건수당 300", "조회수당 10", "평수당 500000", "개수당 500", "매수당 100", "세대수당 3000", "점수당 100",
+  "주차 이용일당 5000", "렌터카 대여일당 50000", "제빵용 옥수수당 12000", "옥수수당 3000", "이용횟수당 500", "주문건수당 300", "조회수당 100" /* V22.9.187: 원 없는 두 자리 금액(‘조회수당 10’)은 이제 금액을 다시 묻는다 */, "평수당 500000", "개수당 500", "매수당 100", "세대수당 3000", "점수당 100",
   "회의수당 50000", "행사일당 100000", "3일일당 300000", "12월옥수수당 3000", "야근일당 100000", "하루수당 50000", "12월분회의수당 50000", "주말일당 50000",
   // ④ 받지 못한 말의 긴 꼴(사이에 다른 말·붙여 쓴 꼴·도가 낀 꼴)
   "아직 받지 못한 야근수당 80000", "아직 받지 않은 야근수당 80000", "받지못한 알바 80000", "받지도 못한 알바 80000",
@@ -2052,7 +2052,7 @@ const T_NEAR_KEEP = [
   ["옥수수당 3000", "지출/기타지출/3000/2026-12-09/옥수수당/"],
   ["이용횟수당 500", "지출/기타지출/500/2026-12-09/이용횟수당/"],
   ["주문건수당 300", "지출/쇼핑/300/2026-12-09/주문건수당/"],
-  ["조회수당 10", "지출/기타지출/10/2026-12-09/조회수당/"],
+  ["조회수당 100", "지출/기타지출/100/2026-12-09/조회수당/"],
   ["회의수당 50000", "지출/기타지출/50000/2026-12-09/회의수당/"],
   // ④ 받지 못한 말의 긴 꼴
   ["아직 받지 못한 야근수당 80000", "지출/기타지출/80000/2026-12-09/아직 받지 못한 야근수당/"],
@@ -3447,7 +3447,7 @@ await section("저장소 요청 수(뒤집힌 글 = 예전부터 수입이던 �
 
 // ── 자산 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 바이트 그대로)", async () => {
-  eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH], ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229186.js", "/assets/mobile-home-v229186.js"], "자산 새 주소 셋");
+  eq([AB_CATEGORY_RULES_ASSET_PATH, MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH], ["/assets/ab-category-rules-v229167.js", "/assets/mobile-home-shell-v229187.js", "/assets/mobile-home-v229187.js"], "자산 새 주소 셋");
   const OLD = [["/assets/ab-category-rules-v229165.js", 12731, "9f24a886ab33127e485da9bdf3835e911cc2017a8376a3e3ee1dbef8369c218b"],
     ["/assets/mobile-home-shell-v229165.js", 132775, "c0b1200cfe3a95cbe9fc80e1885e1a00ff1df8200a49faddf8c0df057771f22d"],
     ["/assets/mobile-home-v229165.js", 117586, "9c27315dd57b65b760a4d2fea1bdb47c4e46e850f6f494cd6f549a76e5140602"]];
@@ -3456,7 +3456,7 @@ await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 �
     eq([old.status, Buffer.byteLength(old.text), sha(old.text), old.cache], [200, bytes, hash, "public, max-age=31536000, immutable"], `자산 옛 주소 ${path} 는 운영 바이트 그대로`);
     ok(!old.text.includes("incomeNounEndV229166") && !old.text.includes("츄르"), `자산 옛 주소 ${path} 에는 이 판의 함수·낱말이 없다`);
   }
-  for (const [path, etag] of [[AB_CATEGORY_RULES_ASSET_PATH, '"ab-category-rules-v229167-js"'], [MOBILE_HOME_SHELL_JS_ASSET_PATH, '"mobile-home-shell-v229186-js"'], [MOBILE_HOME_JS_ASSET_PATH, '"mobile-home-v229186-js"']]) {
+  for (const [path, etag] of [[AB_CATEGORY_RULES_ASSET_PATH, '"ab-category-rules-v229167-js"'], [MOBILE_HOME_SHELL_JS_ASSET_PATH, '"mobile-home-shell-v229187-js"'], [MOBILE_HOME_JS_ASSET_PATH, '"mobile-home-v229187-js"']]) {
     const fresh = await assetText(path);
     eq([fresh.status, fresh.cache, fresh.etag], [200, "public, max-age=31536000, immutable", etag], `자산 새 주소 ${path}`);
   }
@@ -3468,7 +3468,7 @@ await section("자산(바뀐 세 주소만 새 주소 — 옛 주소는 운영 �
     '"tail":["향수"]', '"tail":["연회비"]'], "자산 분류 규칙: 이 판이 더한 것은 끝말(tail 칸)뿐이다 — tail 칸 전부");
   await fixture(async (fx) => {
     const home = await page(fx, "/app?household_id=house-home&month=2026-07");
-    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229186.js"') && !String(home.html).includes("mobile-home-shell-v229165.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
+    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229187.js"') && !String(home.html).includes("mobile-home-shell-v229165.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
   });
 });
 

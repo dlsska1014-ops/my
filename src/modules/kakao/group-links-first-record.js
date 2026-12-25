@@ -20,8 +20,8 @@ import {
 } from "../data/users-household-create.js";
 import { saveSettingValue } from "../my/reports-premium.js";
 import {
-  canReadMyHousehold, fetchHouseholdMemberPolicy, memberPolicyJoinLine, memberPolicyLabel,
-  memberPolicySettingsKey, parseMemberPolicyValue,
+  MEMBER_POLICY_RECORD_ONLY, canReadMyHousehold, fetchHouseholdMemberPolicy, memberPolicyJoinLine,
+  memberPolicyLabel, memberPolicySettingsKey, parseMemberPolicyValue,
 } from "../my/access-control.js";
 import { kakaoClaimUserUnmerged } from "../auth/kakao-web-claim.js";
 import {
@@ -43,6 +43,7 @@ import {
   ensurePrimaryHousehold, getHouseholdMemberRole, readHouseholdRoleOrFailure, roleBlockedMessage,
 } from "../domain/users-households.js";
 import { supabase } from "../data/supabase-client.js";
+import { KAKAO_ROOM_MADE_LINE_V229187 } from "./first-minutes-v229187.js";
 import { makeInviteCode } from "../domain/transactions-core.js";
 // @build:imports-end
 
@@ -206,6 +207,19 @@ function kakaoRoomPhaseOf(snapshot = {}) {
   if (snapshot.link) return "linked";
   if (snapshot.retired || snapshot.done || snapshot.marker?.phase === "complete") return "retired";
   return snapshot.marker ? "preparing" : "never";
+}
+
+// V22.9.187: 들이지 않고 읽기만 한다 — 이 방에서 이 분이 지금 한 줄을 보내면 저장되는가. 방 가계부가 아직 없는 새 방이거나, 연결된 그 가계부에 아직 들어가지 않은 분이고 나간 이력이 없을 때만 참이다.
+// 이용약관 3절이 ‘방 가계부를 준비하거나 참여하지 않는다’ 고 적은 말(‘가계부 만들기’)의 답이 쓴다(skill-handler.js). 해제·삭제된 방, 준비 중인 방, 읽지 못한 때는 거짓이다(예전 답).
+async function kakaoRoomOpenToV229187(env, groupKey = "", userId = "", householdId = "") {
+  if (!groupKey || !userId) return false;
+  try {
+    const snapshot = await readKakaoGroupFirstSnapshot(env, groupKey, userId), phase = kakaoRoomPhaseOf(snapshot);
+    if (!householdId) return phase === "never";
+    return phase === "linked" && String(snapshot.link.household_id || "") === String(householdId) && !snapshot.departures.households[await sha256Hex(String(householdId))];
+  } catch (_) {
+    return false;
+  }
 }
 
 // V22.9.79 감사 B-10: 이 사람이 이 가계부에서 나간 이력이 있으면 방에서 기록해도 자동으로 다시 참여하지 않는다(tryKakaoGroupFirstRecord).
@@ -463,10 +477,11 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             await deferKakaoAfterReply(env, () => phase("complete"), { cost: 1 });
             if (marker.owner_id === String(user.id)) roomCreatedNow = true;
             // V22.9.115: 기록이든 호출이든 이 방에서 봇을 처음 부른 사람이 소유자다. 소유자는 웹 ‘참여자·초대’에서 다른 참여자에게 양도할 수 있다.
-            // V22.9.163 ①: 이 답은 방 사람 모두가 읽는다(봇은 먼저 말하지 않는다). 다른 사람이 어떻게 하면 같은 가계부에 기록되는지와 이름 정하는 법을 알리고,
-            // ‘첫 호출자인 내가’(읽는 사람마다 ‘내가’ 가 달라 보였다) 를 ‘방금 부른 분이’ 로 쓴다(이 답은 부른 사람이 소유자일 때만 나간다 — Codex 처음 검토 P2-2:
-            // ‘처음 부른 분’ 은 가계부를 준비하지 않는 말로 먼저 부른 사람이 있으면 틀린다). 권한 줄은 그대로다.
-            if (marker.owner_id === String(user.id)) firstNotice = `웹 로그인 없이 이 방의 공동 가계부를 준비했어요.\n${KAKAO_ROOM_TOGETHER_LINE_V229163}\n방금 부른 분이 소유자예요(웹 ‘참여자·초대’에서 양도할 수 있어요).\n${KAKAO_ROOM_NAME_HINT_V229163}\n참여자 권한: 기록·수정 (기록만 허용하려면 ‘구성원 권한 기록만’)\n\n`;
+            // V22.9.163 ①: 이 답은 방 사람 모두가 읽는다(봇은 먼저 말하지 않는다). ‘첫 호출자인 내가’(읽는 사람마다 ‘내가’ 가 달라 보였다) 를 ‘방금 부른 분이’ 로 쓴다(이 답은 부른 사람이
+            // 소유자일 때만 나간다 — Codex 처음 검토 P2-2: ‘처음 부른 분’ 은 가계부를 준비하지 않는 말로 먼저 부른 사람이 있으면 틀린다).
+            // V22.9.187(첫 10분 설계서 3-7): 다섯 줄이던 준비 안내를 한 줄로 줄였다. 함께 기록하는 법(👥)은 저장 줄 아래에 붙고(transaction-save.js), 소유자 양도는 웹 ‘참여자·초대’ 에,
+            // 내 이름 정하기는 둘째 분의 참여 답과 함께쓰기 화면에, 참여자 권한은 함께쓰기 화면에 있다.
+            if (marker.owner_id === String(user.id)) firstNotice = `${KAKAO_ROOM_MADE_LINE_V229187}\n\n`;
           }
           // V22.9.44: 준비 중이 아니었으면 잠금 첫머리에서 가계부와 함께 읽은 역할을 쓰고, 준비 중이었으면 소유자 행을 만든 뒤 다시 읽는다.
           let roleRows = initialRoleRows || await supabase(env, roleRowsPath, { method: "GET" });
@@ -529,13 +544,7 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
           termsFirstUse = !!firstNotice || joinedNow;
           const markTermsNotice = () => { if (termsFirstUse && env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true; };
           // V22.9.163 ③: 참여 답의 사람 수는 참여 뒤 명단으로 센다 — 명단 고치기(저장 답의 지출자 이름에도 쓴다)를 참여 안내보다 먼저 한다(메모리 안의 일, 저장소 호출 없음).
-          if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) {
-            // V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
-            const alias = usableMemberAliasV229152(saveContext.inputSettings?.aliases?.[user.id]);
-            const current = { user_id: user.id, role, nickname: alias || user.nickname || context.nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() };
-            const prior = saveContext.members.find(row => String(row.user_id) === String(user.id));
-            saveContext.members = prior ? saveContext.members.map(row => row === prior ? { ...row, role } : row) : [...saveContext.members, current];
-          }
+          if (Array.isArray(saveContext.members) && (joinedNow || roomCreatedNow)) saveContext.members = kakaoMembersWithV229187(saveContext.members, user, role, saveContext.inputSettings?.aliases, context.nickname);
           // V22.9.163 ③: 참여한 사람의 이름이 기본 이름이면(쓸 수 있는 별명 없음) 이름 정하는 법을 한 줄 적는다. 별명은 이미 읽은 입력 설정에서만 본다. Codex 처음
           // 검토 P2-5: 입력 설정을 읽지 않은 길(묻기만 하고 참여하는 길 joinOnly — 그 답은 예전 그대로다, 링크가 바뀌어 앞서 읽은 설정을 버린 기록 길)은 별명이
           // 있는지 모르므로 이름 줄을 붙이지 않는다(예전에는 그 가계부 별명 ‘지훈’ 이 있는 사람에게도 ‘내 이름 민지’ 안내가 붙었다).
@@ -550,16 +559,27 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
             if (joinedNow) {
               const automaticRoom = !snapshot.retired && snapshot.done?.candidate_id === householdId && snapshot.link.household_id === snapshot.done.candidate_id;
               // V22.9.163 ③: 첫 줄 끝에 참여 뒤 함께 쓰는 사람 수를 붙인다(‘이제 N명이 함께 써요.’ — 명단을 모르면 예전 둘째 줄 그대로). 기본 이름이면 이름 줄을 더한다.
+              // V22.9.187(설계서 3-7): 권한 줄은 ‘기록만’ 일 때만 적는다(그 밖에는 적은 기록을 고치고 지울 수 있다는 것을 바로 아래 👉 줄이 보여 준다).
               const together = kakaoRoomTogetherCountV229163(saveContext.members);
               const head = automaticRoom ? "이 방의 공동 가계부에 참여했어요." : `이 방에 연결된 ‘${household.name}’ 가계부에 참여했어요.`;
-              firstNotice = `${head}${together ? ` 이제 ${together}명이 함께 써요.` : "\n같은 방의 참여자들이 함께 기록을 사용해요."}\n${nameHintV229163 ? `${KAKAO_ROOM_NAME_HINT_V229163}\n` : ""}${policy ? `${memberPolicyJoinLine(policy)}\n` : ""}\n`;
+              firstNotice = `${head}${together ? ` 이제 ${together}명이 함께 써요.` : "\n같은 방의 참여자들이 함께 기록을 사용해요."}\n${nameHintV229163 ? `${KAKAO_ROOM_NAME_HINT_V229163}\n` : ""}${policy === MEMBER_POLICY_RECORD_ONLY ? `${memberPolicyJoinLine(policy)}\n` : ""}\n`;
             }
           }
           if (joinOnly) {
             markTermsNotice();
             return { ok: true, skipped: false, reason: roomCreatedNow ? "created" : joinedNow ? "joined" : "already_member", role, household: { ...household, role, from_group_link: true, bot_group_key: groupKey }, joinedNow, roomCreatedNow, firstNotice };
           }
-          const saved = await saveKakaoParsedTransactionsReply(env, { ...saveContext, household: { ...household, role, from_group_link: true, bot_group_key: groupKey }, firstNotice: `${context.editSessionNotice || ""}${firstNotice}`, soleMember: roomCreatedNow, assertFresh, onSaved: async () => { recordSaved = true; markTermsNotice(); } });
+          // V22.9.187(설계서 3-7): 준비·참여 한 줄은 저장 줄 앞이 아니라 답 맨 앞 말풍선이 된다 — 그 줄에 약관 한 줄과 단추가 붙는다(skill-handler.js prependKakaoRoomJoinNoticeV229115 →
+          // response-builders.js kakaoTermsNoticeResponseV229118). 저장된 뒤에만 켠다(저장하지 못한 답에는 예전처럼 이 줄이 없다). 저장하지 않고 되묻는 답은 예전처럼 글 안에 적으므로
+          // roomNoticeV229187 로 함께 넘긴다. 요청 상태가 없는 실행이면 예전처럼 저장 줄 앞에 둔다. roomFirstV229187 = 이 방의 첫 기록(created)인지 막 참여한 분의 첫 기록(joined)인지.
+          const requestState = env.__AB_KAKAO_REQUEST || null;
+          const noticeAhead = !!requestState && !!firstNotice;
+          const saved = await saveKakaoParsedTransactionsReply(env, {
+            ...saveContext, household: { ...household, role, from_group_link: true, bot_group_key: groupKey },
+            firstNotice: `${context.editSessionNotice || ""}${noticeAhead ? "" : firstNotice}`, roomNoticeV229187: noticeAhead ? firstNotice : "",
+            roomFirstV229187: roomCreatedNow ? "created" : joinedNow ? "joined" : "", soleMember: roomCreatedNow, assertFresh,
+            onSaved: async () => { recordSaved = true; markTermsNotice(); if (noticeAhead) requestState.roomJoinNotice = firstNotice.trim(); },
+          });
           // 방에 들어간(준비한) 뒤 기록 저장이 안 되면 이 답에도 안내가 없고, 다음 답은 첫 사용이 아니다 — 운영 이벤트 한 건만 남긴다.
           if (termsFirstUse && !recordSaved) noteKakaoTermsNoticeDroppedV229118(env, "not_saved");
           return saved;
@@ -577,6 +597,15 @@ async function tryKakaoGroupFirstRecord(env, context = {}) {
       ? "이 방의 공동 가계부를 준비하거나 변경하는 요청이 처리 중이에요. 이 요청의 기록은 아직 저장하지 않았어요. 잠시 후 다시 보내 주세요."
       : "이 방의 공동 가계부를 확인하지 못했어요. 이 요청의 기록은 어디에도 저장하지 않았어요. 잠시 후 연결 상태를 확인해 주세요.");
   }
+}
+
+// 참여 전에 읽은 명단에 막 참여한(방을 준비한) 분을 더한다(메모리 안의 일). 저장 답의 지출자 이름과 참여 안내의 사람 수가 쓴다. V22.9.187 부터 숫자만 보낸 말로 참여한 첫 기록(skill-handler.js 의 일반 길)도 쓴다 —
+// 두 사람이 쓰는 방인데 그 답에만 이름이 빠졌었다. V22.9.152: 기본 이름 꼴로 저장된 예전 별명은 없는 것으로 본다(fetchHouseholdMembers 와 같다).
+function kakaoMembersWithV229187(members, user, role, aliases = null, nickname = "") {
+  const prior = members.find(row => String(row.user_id) === String(user.id));
+  if (prior) return members.map(row => row === prior ? { ...row, role } : row);
+  const alias = usableMemberAliasV229152(aliases?.[user.id]);
+  return [...members, { user_id: user.id, role, nickname: alias || user.nickname || nickname || "카카오사용자", base_nickname: user.nickname || "", display_alias: alias, kakao_user_key: user.kakao_user_key || "", created_at: new Date().toISOString() }];
 }
 
 // V22.9.115(사용자 결정 2026-11-09 "자동 구성원으로 들이고 첫 호출자를 소유자로 보고 소유자는 양도 가능하도록"): 단톡방에서 봇을 부르기만 해도(설명서·웹가계부·
@@ -1155,15 +1184,16 @@ async function kakaoRoomBindDoneText(env, household = {}) {
 }
 // @build:exports-start
 export {
-  bindKakaoGroupByInviteCode, fetchKakaoGroupLinkMap, fetchKakaoGroupLinkMapForHouseholdV229164,
-  fetchLegacyKakaoGroupLinkMap, getExplicitKakaoBotGroupKey, getKakaoBotGroupKey,
-  getLinkedKakaoGroupHousehold, joinKakaoRoomOnCallV229115, kakaoGroupFirstKeys, kakaoGroupInfoText,
-  kakaoGroupLinkItemSettingsKey, kakaoGroupLinksSettingsKey, kakaoRoomBindConfirmLine,
-  kakaoRoomBindDoneText, kakaoRoomDepartedFromHousehold, kakaoRoomPhaseOf,
-  kakaoRoomTogetherCountV229163, markKakaoGroupDeparture, normalizeKakaoGroupLinkItem,
-  parseKakaoGroupFirstMarker, preserveKakaoGroupDeparturesForMerge, readKakaoGroupFirstSnapshot,
-  readKakaoRoomRoutingSnapshot, reassignKakaoGroupLinkOwner, removeKakaoGroupLink,
-  restartKakaoRoomV229133, startKakaoRoomRecordSnapshot, strictKakaoGroupMembershipRows,
-  tryKakaoGroupFirstRecord, withKakaoGroupLifecycleLease,
+  KAKAO_ROOM_TOGETHER_LINE_V229163, bindKakaoGroupByInviteCode, fetchKakaoGroupLinkMap,
+  fetchKakaoGroupLinkMapForHouseholdV229164, fetchLegacyKakaoGroupLinkMap,
+  getExplicitKakaoBotGroupKey, getKakaoBotGroupKey, getLinkedKakaoGroupHousehold,
+  joinKakaoRoomOnCallV229115, kakaoGroupFirstKeys, kakaoGroupInfoText,
+  kakaoGroupLinkItemSettingsKey, kakaoGroupLinksSettingsKey, kakaoMembersWithV229187,
+  kakaoRoomBindConfirmLine, kakaoRoomBindDoneText, kakaoRoomDepartedFromHousehold,
+  kakaoRoomOpenToV229187, kakaoRoomPhaseOf, kakaoRoomTogetherCountV229163, markKakaoGroupDeparture,
+  normalizeKakaoGroupLinkItem, parseKakaoGroupFirstMarker, preserveKakaoGroupDeparturesForMerge,
+  readKakaoGroupFirstSnapshot, readKakaoRoomRoutingSnapshot, reassignKakaoGroupLinkOwner,
+  removeKakaoGroupLink, restartKakaoRoomV229133, startKakaoRoomRecordSnapshot,
+  strictKakaoGroupMembershipRows, tryKakaoGroupFirstRecord, withKakaoGroupLifecycleLease,
 };
 // @build:exports-end

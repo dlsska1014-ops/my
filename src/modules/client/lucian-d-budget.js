@@ -6,7 +6,7 @@ import { escapeHtml, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
 
 // V22.9.151: 저장 띠가 전체 예산 한 줄(__total)을 세도록 스크립트가 바뀌어 주소를 올렸다(앞 주소 …-v22993.js 의 보관은 적용 판의 일 — 지금은 시안).
-const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229185.js";
+const BUDGET_PREVIEW_JS_PATH = "/assets/accountbook-budget-preview-v229187.js";
 
 function budgetPlanInput(incomeRows = [], expenseRows = []) {
   return {
@@ -55,6 +55,7 @@ function budgetPlanPreviewCss() {
 // V22.9.167 W7: 함께 싣는 공용 금액 판정(moneyTokenSpans — 모델 이름 바로 뒤의 금액)이 바뀌어 바이트가 달라져 주소를 accountbook-budget-preview-v229167.js 로 올렸다(이 함수는 그대로).
 // V22.9.168 T5: 공용 금액 판정(moneyTokenSpans — 긴 소수 조각·긴 숫자 줄의 판정 시간)이 바뀌어 주소를 accountbook-budget-preview-v229168.js 로 올렸다(이 함수는 그대로).
 // V22.9.185: 공용 금액 판정(moneyTokenSpans — 원 없이 끝말이 붙은 금액 ‘11000요’)이 바뀌어 주소를 accountbook-budget-preview-v229185.js 로 올렸다(이 함수는 그대로).
+// V22.9.187: 공용 금액 판정(moneyTokenSpans — ‘페이백·캐시백’ 안의 이·백은 금액이 아니다)이 바뀌어 주소를 accountbook-budget-preview-v229187.js 로 올렸다(이 함수는 그대로).
 function budgetPlanPreviewClientMain(contract) {
   const form = document.querySelector("#budgetBulkForm,#budgetPlanForm");
   if (!form || form.dataset.budgetPreviewReady) return;
