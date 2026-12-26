@@ -324,14 +324,14 @@ function normalizeInputText(text) {
 // V22.9.185(N13): 여행에서 흔한 기호 ₫·฿·₱·₹ 과 수 바로 뒤의 한자 円·元 도 외화다 — ‘라멘 1200円’ 이 1,200원으로 저장됐다.
 // V22.9.188: ① 나라 이름이 붙은 통화(‘우육면 180 대만달러’·‘쌀국수 50000 베트남동’ — country, 수 바로 뒤나 바로 앞에서만 나라 이름을 떼고 본다) ② 짧은 낱말에 리라·프랑·코루나·포린트·크로네·
 // 크로나·즈워티·루블·디르함·리엘·투그릭(few 한 곳 — ‘프랑스’ 는 아니다. ‘30000 킵’ 은 맡겨 둔다는 말로도 써서 넣지 않았다) ③ 영문 코드 HKD·TWD·NTD·SGD·THB·VND·IDR·MYR·AUD·NZD·CHF 와 수 뒤의
-// CAD·PHP(앞에 오면 프로그램 이름일 수 있다 — ‘PHP 8 책’. ‘5000 CAD 도면 출력’ 처럼 뒤에 그런 이름이 와도 돈으로 보지 않는다). 모두 그 수만큼의 원화로 저장됐다(‘우육면 180 대만달러’ → 180원). 뒤돌아보기(?<=)는 옛 사파리가 읽지 못해 쓰지 않는다.
+// CAD·PHP(앞에 오면 프로그램 이름일 수 있다 — ‘PHP 8 책’. ‘5000 CAD 도면 출력’·‘50000 PHP 외주’ 처럼 뒤에 그런 일이 와도 돈으로 보지 않는다. ‘25000 리라 색연필’ 은 상표다). 모두 그 수만큼의 원화로 저장됐다(‘우육면 180 대만달러’ → 180원). 뒤돌아보기(?<=)는 옛 사파리가 읽지 못해 쓰지 않는다.
 function foreignCurrencyAmountIn(text, options) {
-  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡₫฿₱₹]) ?\d|\d ?(?:US\$|[$€£¥￥￡₫฿₱₹円元])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF)(?![A-Za-z])|\d ?(?:CAD|PHP)(?![A-Za-z]| ?(?:책|교재|강의|강좌|학원|수업|인강|스터디|도면|출력|설계|프로그램|개발|자격증|시험))/i);
-  const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, " ");
+  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡₫฿₱₹]) ?\d|\d ?(?:US\$|[$€£¥￥￡₫฿₱₹円元])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF)(?![A-Za-z])|\d ?(?:CAD|PHP)(?![A-Za-z]| ?(?:책|교재|강의|강좌|학원|수업|인강|스터디|도면|출력|설계|프로그램|개발|자격증|시험|작업|외주|파일|변환|유지\s?보수|의뢰|용역|과외|코딩|서버|호스팅|홈페이지|웹|사이트|플러그인|모듈|라이[선센]스|구독|소프트웨어|수정|모델링|렌더링|도안|제도|인쇄|제본|실무|기초|입문|문제집|특강|세미나|튜터|멘토링|학습|공부|교육|자료|템플릿|디자인|프리랜서|알바))/i);
+  const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[ \t\u00A0\u3000]+/g, " ");
   if (rule.test(folded)) return true;
   if (!options || options.words !== true) return false;
   const said = "였|이었|었|예요|이에요|이예요|에요|입니|인데|이라서|라서|이라고|라고|이네|네요|이야|야(?![가-힣])|이다(?![가-힣])|다(?![가-힣])|이고(?![가-힣])|고(?![가-힣])";
-  const few = "불|동|페소|링깃|루피아|루피|리라|프랑(?!스)|코루나|포린트|크로네|크로나|즈워티|루블|디르함|리엘|투그릭";
+  const few = "불|동|페소|링깃|루피아|루피|리라(?!\\s?(?:색연필|연필|크레용|크레파스))|프랑(?!스)|코루나|포린트|크로네|크로나|즈워티|루블|디르함|리엘|투그릭";
   const re = foreignCurrencyAmountIn.words || (foreignCurrencyAmountIn.words = {
     country: new RegExp(/([\d십백천만억]\s?)(?:LAND)\s?(?=달러|유로|위안|엔|파운드|바트|FEW)|(^|[^가-힣])(?:LAND)\s?(?=(?:달러|유로|위안|엔화|파운드|바트)\s?[\d일이삼사오육칠팔구십백천만억])/.source.replace(/LAND/g, "홍콩|대만|타이완|싱가포르|싱가폴|호주|캐나다|뉴질랜드|미국|베트남|필리핀|태국|중국|일본|유럽|영국|말레이시아|인도네시아|인도|스위스|튀르키예|터키|체코|헝가리|폴란드|노르웨이|스웨덴|덴마크|멕시코|러시아|몽골|캄보디아").replace("FEW", few), "g"),
     counter: /^(?:%|퍼센트|프로|퍼|개월|명당|인분|인당|인(?![가-힣])|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)|^\s(?:%|퍼센트|프로|개월|인분|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|(?:개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)(?:이서|이|에|씩|째|짜리|당|도|만|은|는|을|를|간|전|후|치)?(?![가-힣]))/,

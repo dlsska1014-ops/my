@@ -911,7 +911,7 @@ function parseDirectBudgetSetCommand(text = "") {
   return kakaoBudgetSetCommandV229167(text, { askOk: false });
 }
 // V22.9.188(작은 고침 설계서 2절): ‘예산 10만원 올려줘’·‘식비 예산 5만원 줄여줘’ 는 그만큼 올리거나 줄여 달라는 말인데 예산이 그 금액(10만 원)으로 덮였다. ‘으로’ 가 없는 이 꼴은 정하지 않고
-// 지금 예산을 알리며 정할 금액을 묻는다(‘60만원으로 올려줘’ 는 예전처럼 60만 원이다). 얼마로 정하는지 짐작해 쓰지 않는다. { command: 그 금액을 정하는 명령으로 읽은 것, up } 또는 null.
+// 지금 예산을 알리며 정할 금액을 묻는다(‘60만원으로 올려줘’ 는 예전처럼 60만 원이다). 얼마로 정하는지 짐작해 쓰지 않는다. { command: 그 금액을 정하는 명령으로 읽은 것, up, asBefore = 앞 판도 정하는 말로 읽던 꼴 } 또는 null.
 const KAKAO_BUDGET_SHIFT_TAIL_V229188 = /^\s?(?:만\s?)?(?:더\s?)?(?:(올려|늘려|추가\s?해|증액\s?해|더해)|(줄여|낮춰|내려|깎아|빼|감액\s?해))\s?(?:줘|줘요|주세요|주라|줄래|줄래요)$/;
 function kakaoBudgetShiftV229188(text = "") {
   const t = normalizeText(foldInputWidth(String(text || "")));
@@ -919,12 +919,18 @@ function kakaoBudgetShiftV229188(text = "") {
   const spans = moneyTokenSpans(t), last = spans[spans.length - 1];
   const tail = last ? t.slice(last.end).match(KAKAO_BUDGET_SHIFT_TAIL_V229188) : null;
   const command = tail ? parseDirectBudgetSetCommand(t.slice(0, last.end)) : null;
-  return command ? { command, up: !!tail[1] } : null;
+  const whole = command ? parseDirectBudgetSetCommand(text) : null; // 받은 글 그대로 본다 — 물음표로 끝난 말(‘올려줄래?’)은 앞 판도 정하지 않았다.
+  return command ? { command, up: !!tail[1], asBefore: !!whole && whole.month === command.month && whole.category === command.category && whole.amount === command.amount } : null;
 }
 // 그 답. 읽기 한 번(그 달 예산)뿐이고 쓰지 않는다. 셈한 금액으로 정하는 말은 이 판이 같은 예산으로 읽는 것만 권한다(읽지 못하면 보기만 적는다).
 async function kakaoBudgetShiftReplyV229188(env, { householdId = "", shift = {}, category = "", room = false } = {}) {
   const { command, up } = shift;
   const total = category === "__total", name = total ? "" : `${category} `;
+  // 권하는 말은 이 판이 같은 달·같은 분류로 읽는 것만이다 — 달을 빼고 적으면 다음 달 이야기를 하다가 이번 달 예산이 바뀐다. 없으면 달을 적지 않은 말 대신 ‘예산설정’ 을 권한다.
+  const now = currentMonthKst(), [year, month] = command.month.split("-").map(Number);
+  const say = (part, amount, spoken = `${amount}원`) => ["", "다음달 ", `${month}월 `, `${year}년 ${month}월 `].filter((word) => word || command.month === now).map((word) => `${word}${part}예산 ${spoken}`)
+    .find((set) => { const read = parseDirectBudgetSetCommand(set); return !!read && read.month === command.month && read.amount === amount && read.category === (part === name ? command.category : part.trim()); }) || "";
+  const example = (part = name) => { const set = say(part, 600000, "60만원"); return set ? `(예: ${set})` : "(‘예산설정’에서 정할 수 있어요)"; };
   const reply = (lines, set = "") => {
     const text = lines.join("\n");
     markKakaoNluOutcomeV229148(env, "flow_question", text);
@@ -932,21 +938,19 @@ async function kakaoBudgetShiftReplyV229188(env, { householdId = "", shift = {},
   };
   let rows;
   try { rows = safeArray(await fetchBudgets(env, householdId, command.month, { strict: true })); }
-  catch (_) { return reply(["지금은 예산을 읽지 못해서 바꾸지 않았어요.", `정할 금액을 보내 주세요(예: ${name}예산 60만원).`]); }
+  catch (_) { return reply(["지금은 예산을 읽지 못해서 바꾸지 않았어요.", `정할 금액을 보내 주세요${example()}.`]); }
   const plan = rows.filter((row) => row.category && !String(row.category).startsWith("__"));
   const sumOf = (list) => list.reduce((acc, row) => acc + Number(row.amount || 0), 0);
   const split = total && plan.length > 0;
   const current = split ? sumOf(plan) : sumOf(rows.filter((row) => String(row.category || "") === category));
   const label = `${command.month} ${total ? "전체 월" : category} 예산`;
-  // 예산이 없는데 올리는 말(‘식비 예산 30만원 추가해줘’)이면 올려도 새로 정해도 같은 금액이다 — null 을 돌려 예전처럼 그 금액으로 정한다.
-  if (!current && up) return null;
-  if (!current) return reply([`${label}이 아직 없어요. 바꾸지 않았어요.`, `정할 금액을 보내 주세요(예: ${name}예산 60만원).`]);
-  if (split) return reply([`${command.month} 예산은 분류별 예산을 더한 ${numberWithCommas(current)}원이에요. 바꾸지 않았어요.`, `바꿀 분류와 금액을 보내 주세요(예: ${plan[0].category} 예산 60만원).`]);
+  // 예산이 없는데 올려 달라면 올려도 새로 정해도 같은 금액이다 — 앞 판이 정하던 말(‘예산 30만원 올려줘’)은 null 을 돌려 예전처럼 정하고, 앞 판이 읽지 않던 말(‘추가해줘’)은 그 금액으로 정하는 말만 보인다.
+  if (!current && up && shift.asBefore) return null;
+  if (!current && !up) return reply([`${label}이 아직 없어요. 바꾸지 않았어요.`, `정할 금액을 보내 주세요${example()}.`]);
+  if (split) return reply([`${command.month} 예산은 분류별 예산을 더한 ${numberWithCommas(current)}원이에요. 바꾸지 않았어요.`, `바꿀 분류와 금액을 보내 주세요${example(`${plan[0].category} `)}.`]);
   const next = current + (up ? 1 : -1) * Number(command.amount || 0);
-  const now = currentMonthKst(), monthWord = command.month === now ? "" : command.month === shiftMonthString(now, 1) ? "다음달 " : `${Number(command.month.slice(5))}월 `;
-  const set = `${monthWord}${name}예산 ${next}원`, read = next > 0 && next <= MAX_TRANSACTION_AMOUNT ? parseDirectBudgetSetCommand(set) : null;
-  const same = read && read.month === command.month && read.category === command.category && read.amount === next;
-  return reply([`지금 ${label}은 ${numberWithCommas(current)}원이에요. 아직 바꾸지 않았어요.`, same ? `${numberWithCommas(next)}원으로 정하려면 이렇게 보내 주세요(예: ${set}).` : `정할 금액을 보내 주세요(예: ${name}예산 60만원).`], same ? set : "");
+  const set = next > 0 && next <= MAX_TRANSACTION_AMOUNT ? say(name, next) : "";
+  return reply([current ? `지금 ${label}은 ${numberWithCommas(current)}원이에요. 아직 바꾸지 않았어요.` : `${label}이 아직 없어요. 정하지 않았어요.`, set ? `${numberWithCommas(next)}원으로 정하려면 이렇게 보내 주세요(예: ${set}).` : `정할 금액을 보내 주세요${example()}.`], set);
 }
 function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   // V22.9.93 Q-2: ‘식비 예산 300.000원’이 300원이 됐다 — 거래 입구와 같은 접기를 지난다.

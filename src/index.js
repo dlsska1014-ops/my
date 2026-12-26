@@ -14605,14 +14605,14 @@ function normalizeInputText(text) {
 // V22.9.185(N13): 여행에서 흔한 기호 ₫·฿·₱·₹ 과 수 바로 뒤의 한자 円·元 도 외화다 — ‘라멘 1200円’ 이 1,200원으로 저장됐다.
 // V22.9.188: ① 나라 이름이 붙은 통화(‘우육면 180 대만달러’·‘쌀국수 50000 베트남동’ — country, 수 바로 뒤나 바로 앞에서만 나라 이름을 떼고 본다) ② 짧은 낱말에 리라·프랑·코루나·포린트·크로네·
 // 크로나·즈워티·루블·디르함·리엘·투그릭(few 한 곳 — ‘프랑스’ 는 아니다. ‘30000 킵’ 은 맡겨 둔다는 말로도 써서 넣지 않았다) ③ 영문 코드 HKD·TWD·NTD·SGD·THB·VND·IDR·MYR·AUD·NZD·CHF 와 수 뒤의
-// CAD·PHP(앞에 오면 프로그램 이름일 수 있다 — ‘PHP 8 책’. ‘5000 CAD 도면 출력’ 처럼 뒤에 그런 이름이 와도 돈으로 보지 않는다). 모두 그 수만큼의 원화로 저장됐다(‘우육면 180 대만달러’ → 180원). 뒤돌아보기(?<=)는 옛 사파리가 읽지 못해 쓰지 않는다.
+// CAD·PHP(앞에 오면 프로그램 이름일 수 있다 — ‘PHP 8 책’. ‘5000 CAD 도면 출력’·‘50000 PHP 외주’ 처럼 뒤에 그런 일이 와도 돈으로 보지 않는다. ‘25000 리라 색연필’ 은 상표다). 모두 그 수만큼의 원화로 저장됐다(‘우육면 180 대만달러’ → 180원). 뒤돌아보기(?<=)는 옛 사파리가 읽지 못해 쓰지 않는다.
 function foreignCurrencyAmountIn(text, options) {
-  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡₫฿₱₹]) ?\d|\d ?(?:US\$|[$€£¥￥￡₫฿₱₹円元])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF)(?![A-Za-z])|\d ?(?:CAD|PHP)(?![A-Za-z]| ?(?:책|교재|강의|강좌|학원|수업|인강|스터디|도면|출력|설계|프로그램|개발|자격증|시험))/i);
-  const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, " ");
+  const rule = foreignCurrencyAmountIn.rule || (foreignCurrencyAmountIn.rule = /(?:US\$|[$€£¥￥￡₫฿₱₹]) ?\d|\d ?(?:US\$|[$€£¥￥￡₫฿₱₹円元])|(?:^|[^A-Za-z])(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF) ?\d|\d ?(?:USD|EUR|JPY|CNY|GBP|HKD|TWD|NTD|SGD|THB|VND|IDR|MYR|AUD|NZD|CHF)(?![A-Za-z])|\d ?(?:CAD|PHP)(?![A-Za-z]| ?(?:책|교재|강의|강좌|학원|수업|인강|스터디|도면|출력|설계|프로그램|개발|자격증|시험|작업|외주|파일|변환|유지\s?보수|의뢰|용역|과외|코딩|서버|호스팅|홈페이지|웹|사이트|플러그인|모듈|라이[선센]스|구독|소프트웨어|수정|모델링|렌더링|도안|제도|인쇄|제본|실무|기초|입문|문제집|특강|세미나|튜터|멘토링|학습|공부|교육|자료|템플릿|디자인|프리랜서|알바))/i);
+  const folded = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[ \t\u00A0\u3000]+/g, " ");
   if (rule.test(folded)) return true;
   if (!options || options.words !== true) return false;
   const said = "였|이었|었|예요|이에요|이예요|에요|입니|인데|이라서|라서|이라고|라고|이네|네요|이야|야(?![가-힣])|이다(?![가-힣])|다(?![가-힣])|이고(?![가-힣])|고(?![가-힣])";
-  const few = "불|동|페소|링깃|루피아|루피|리라|프랑(?!스)|코루나|포린트|크로네|크로나|즈워티|루블|디르함|리엘|투그릭";
+  const few = "불|동|페소|링깃|루피아|루피|리라(?!\\s?(?:색연필|연필|크레용|크레파스))|프랑(?!스)|코루나|포린트|크로네|크로나|즈워티|루블|디르함|리엘|투그릭";
   const re = foreignCurrencyAmountIn.words || (foreignCurrencyAmountIn.words = {
     country: new RegExp(/([\d십백천만억]\s?)(?:LAND)\s?(?=달러|유로|위안|엔|파운드|바트|FEW)|(^|[^가-힣])(?:LAND)\s?(?=(?:달러|유로|위안|엔화|파운드|바트)\s?[\d일이삼사오육칠팔구십백천만억])/.source.replace(/LAND/g, "홍콩|대만|타이완|싱가포르|싱가폴|호주|캐나다|뉴질랜드|미국|베트남|필리핀|태국|중국|일본|유럽|영국|말레이시아|인도네시아|인도|스위스|튀르키예|터키|체코|헝가리|폴란드|노르웨이|스웨덴|덴마크|멕시코|러시아|몽골|캄보디아").replace("FEW", few), "g"),
     counter: /^(?:%|퍼센트|프로|퍼|개월|명당|인분|인당|인(?![가-힣])|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)|^\s(?:%|퍼센트|프로|개월|인분|키로|킬로|리터|시간|학년|교시|켤레|박스|세트|포기|송이|kg|km|ml|cc|[gLl](?![A-Za-z])|(?:개|명|번|회|층|박|잔|병|권|장|마리|대|살|세|등|위|호|평|시|분|초|일|월|년|주|달|차|배|판|봉|캔|통|벌|줄|건|구|팩|알|근|쪽|곡|편|부|점|단)(?:이서|이|에|씩|째|짜리|당|도|만|은|는|을|를|간|전|후|치)?(?![가-힣]))/,
@@ -37269,6 +37269,8 @@ async function handleKakaoLoginCallback(request, env, url) {
     // 답·쿠키·실패했을 때의 갈래는 예전 그대로다. 읽는 것과 이 사람의 안내 확인 기록 하나뿐이고, 세션 문자열은 쿠키로 줄 때까지 아무 데도 남지 않는다.
     const before = (job) => { job.catch(() => {}); return job; };
     const consentRecording = createdUser?.id ? before(recordSignupConsent(env, createdUser.id, "kakao")) : null;
+    // 새 계정의 안내 확인 기록은 다른 일이 실패해 오류로 답할 때도 끝나기를 기다린다 — 답한 뒤의 일은 Worker 가 끊을 수 있다(앞 판은 기록을 마친 뒤에 다음 일을 시작했다).
+    const afterConsent = async (err) => { await consentRecording?.catch(() => {}); throw err; };
     if (!user?.id) throw kakaoStageError("account", "Kakao user provisioning failed");
     // V22.9.81 U-23: 프로필 이름 끝의 ‘(통합됨)’은 계정 통합 표식이라 떼고 쓴다(사용자를 만들 때와 같다). 그대로 쓰면 세션 확인이
     // 통합된 계정으로 보고 로그인을 거절했고, 다음 로그인에는 저장된 이름이 자리표시가 아니라서 풀리지 않았다.
@@ -37278,7 +37280,7 @@ async function handleKakaoLoginCallback(request, env, url) {
         method: "PATCH",
         headers: { Prefer: "return=minimal" },
         body: JSON.stringify({ nickname: profileName }),
-      });
+      }).catch(afterConsent);
       user = { ...user, nickname: profileName };
     }
     // V22.9.104 L-3: 세션을 만들 때 안내 확인 기록을 한 번 읽어(새 계정은 방금 남긴 결과) 홈 띠 쿠키(ab_cs)를 적는다. 가계부 목록과 함께 읽는다.
@@ -37288,7 +37290,7 @@ async function handleKakaoLoginCallback(request, env, url) {
     const [existingHouseholds, consentRead] = await Promise.all([
       fetchUserHouseholds(env, user.id),
       consentRecording ? consentRecording.then((recorded) => (recorded ? true : null)) : readSignupConsentState(env, user.id),
-    ]);
+    ]).catch(afterConsent);
     // V22.9.104 통합 검토 → V22.9.114: 화면 있는 로그인(screenLogin, 안내 한 줄을 본 로그인)인데 이미 있던 계정에 기록이 없으면(V22.9.95 전에 만든 계정,
     // 단톡방에서 먼저 써 봇이 만든 계정) 여기서 남긴다. 남기지 않으면 홈에서 안내 띠를 또 본다. 저장에 실패하면 ab_cs=0(띠가 다시 받는다).
     // 화면 없는 자동 로그인(auto)은 남기지 않는다(홈 띠가 받는다). 주소를 꾸며 auto=1 에 무엇을 붙여도 화면 없는 로그인이라 남기지 않는다(독립 검토 P2-1).
@@ -73910,7 +73912,7 @@ function kakaoGuardMoreV229126(text, rows) {
     const lone = splitHard && amounts() === 1 && !share;
     if ((splitHard && mine.length && amounts() >= 2 && !share) || (heads && !share) || lone) {
       // V22.9.188: 사람 수와 금액 하나를 적었으면 한 사람 몫을 셈해 보여 준다(저장하지 않는 것은 그대로다 — kakao/split-share-v229188.js).
-      const shareLine = rows.length === 1 && amounts() === 1 ? kakaoSplitShareLineV229188(t, rows[0].amount) : "";
+      const shareLine = rows.length === 1 && rows[0].type === "expense" && amounts() === 1 ? kakaoSplitShareLineV229188(t, rows[0].amount) : "";
       return ask("split", `여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n${shareLine ? `${shareLine}\n` : ""}내가 낸 금액만 다시 보내 주세요.\n예: 택시 6200원`);
     }
   }
@@ -77653,7 +77655,7 @@ function parseDirectBudgetSetCommand(text = "") {
   return kakaoBudgetSetCommandV229167(text, { askOk: false });
 }
 // V22.9.188(작은 고침 설계서 2절): ‘예산 10만원 올려줘’·‘식비 예산 5만원 줄여줘’ 는 그만큼 올리거나 줄여 달라는 말인데 예산이 그 금액(10만 원)으로 덮였다. ‘으로’ 가 없는 이 꼴은 정하지 않고
-// 지금 예산을 알리며 정할 금액을 묻는다(‘60만원으로 올려줘’ 는 예전처럼 60만 원이다). 얼마로 정하는지 짐작해 쓰지 않는다. { command: 그 금액을 정하는 명령으로 읽은 것, up } 또는 null.
+// 지금 예산을 알리며 정할 금액을 묻는다(‘60만원으로 올려줘’ 는 예전처럼 60만 원이다). 얼마로 정하는지 짐작해 쓰지 않는다. { command: 그 금액을 정하는 명령으로 읽은 것, up, asBefore = 앞 판도 정하는 말로 읽던 꼴 } 또는 null.
 const KAKAO_BUDGET_SHIFT_TAIL_V229188 = /^\s?(?:만\s?)?(?:더\s?)?(?:(올려|늘려|추가\s?해|증액\s?해|더해)|(줄여|낮춰|내려|깎아|빼|감액\s?해))\s?(?:줘|줘요|주세요|주라|줄래|줄래요)$/;
 function kakaoBudgetShiftV229188(text = "") {
   const t = normalizeText(foldInputWidth(String(text || "")));
@@ -77661,12 +77663,18 @@ function kakaoBudgetShiftV229188(text = "") {
   const spans = moneyTokenSpans(t), last = spans[spans.length - 1];
   const tail = last ? t.slice(last.end).match(KAKAO_BUDGET_SHIFT_TAIL_V229188) : null;
   const command = tail ? parseDirectBudgetSetCommand(t.slice(0, last.end)) : null;
-  return command ? { command, up: !!tail[1] } : null;
+  const whole = command ? parseDirectBudgetSetCommand(text) : null; // 받은 글 그대로 본다 — 물음표로 끝난 말(‘올려줄래?’)은 앞 판도 정하지 않았다.
+  return command ? { command, up: !!tail[1], asBefore: !!whole && whole.month === command.month && whole.category === command.category && whole.amount === command.amount } : null;
 }
 // 그 답. 읽기 한 번(그 달 예산)뿐이고 쓰지 않는다. 셈한 금액으로 정하는 말은 이 판이 같은 예산으로 읽는 것만 권한다(읽지 못하면 보기만 적는다).
 async function kakaoBudgetShiftReplyV229188(env, { householdId = "", shift = {}, category = "", room = false } = {}) {
   const { command, up } = shift;
   const total = category === "__total", name = total ? "" : `${category} `;
+  // 권하는 말은 이 판이 같은 달·같은 분류로 읽는 것만이다 — 달을 빼고 적으면 다음 달 이야기를 하다가 이번 달 예산이 바뀐다. 없으면 달을 적지 않은 말 대신 ‘예산설정’ 을 권한다.
+  const now = currentMonthKst(), [year, month] = command.month.split("-").map(Number);
+  const say = (part, amount, spoken = `${amount}원`) => ["", "다음달 ", `${month}월 `, `${year}년 ${month}월 `].filter((word) => word || command.month === now).map((word) => `${word}${part}예산 ${spoken}`)
+    .find((set) => { const read = parseDirectBudgetSetCommand(set); return !!read && read.month === command.month && read.amount === amount && read.category === (part === name ? command.category : part.trim()); }) || "";
+  const example = (part = name) => { const set = say(part, 600000, "60만원"); return set ? `(예: ${set})` : "(‘예산설정’에서 정할 수 있어요)"; };
   const reply = (lines, set = "") => {
     const text = lines.join("\n");
     markKakaoNluOutcomeV229148(env, "flow_question", text);
@@ -77674,21 +77682,19 @@ async function kakaoBudgetShiftReplyV229188(env, { householdId = "", shift = {},
   };
   let rows;
   try { rows = safeArray(await fetchBudgets(env, householdId, command.month, { strict: true })); }
-  catch (_) { return reply(["지금은 예산을 읽지 못해서 바꾸지 않았어요.", `정할 금액을 보내 주세요(예: ${name}예산 60만원).`]); }
+  catch (_) { return reply(["지금은 예산을 읽지 못해서 바꾸지 않았어요.", `정할 금액을 보내 주세요${example()}.`]); }
   const plan = rows.filter((row) => row.category && !String(row.category).startsWith("__"));
   const sumOf = (list) => list.reduce((acc, row) => acc + Number(row.amount || 0), 0);
   const split = total && plan.length > 0;
   const current = split ? sumOf(plan) : sumOf(rows.filter((row) => String(row.category || "") === category));
   const label = `${command.month} ${total ? "전체 월" : category} 예산`;
-  // 예산이 없는데 올리는 말(‘식비 예산 30만원 추가해줘’)이면 올려도 새로 정해도 같은 금액이다 — null 을 돌려 예전처럼 그 금액으로 정한다.
-  if (!current && up) return null;
-  if (!current) return reply([`${label}이 아직 없어요. 바꾸지 않았어요.`, `정할 금액을 보내 주세요(예: ${name}예산 60만원).`]);
-  if (split) return reply([`${command.month} 예산은 분류별 예산을 더한 ${numberWithCommas(current)}원이에요. 바꾸지 않았어요.`, `바꿀 분류와 금액을 보내 주세요(예: ${plan[0].category} 예산 60만원).`]);
+  // 예산이 없는데 올려 달라면 올려도 새로 정해도 같은 금액이다 — 앞 판이 정하던 말(‘예산 30만원 올려줘’)은 null 을 돌려 예전처럼 정하고, 앞 판이 읽지 않던 말(‘추가해줘’)은 그 금액으로 정하는 말만 보인다.
+  if (!current && up && shift.asBefore) return null;
+  if (!current && !up) return reply([`${label}이 아직 없어요. 바꾸지 않았어요.`, `정할 금액을 보내 주세요${example()}.`]);
+  if (split) return reply([`${command.month} 예산은 분류별 예산을 더한 ${numberWithCommas(current)}원이에요. 바꾸지 않았어요.`, `바꿀 분류와 금액을 보내 주세요${example(`${plan[0].category} `)}.`]);
   const next = current + (up ? 1 : -1) * Number(command.amount || 0);
-  const now = currentMonthKst(), monthWord = command.month === now ? "" : command.month === shiftMonthString(now, 1) ? "다음달 " : `${Number(command.month.slice(5))}월 `;
-  const set = `${monthWord}${name}예산 ${next}원`, read = next > 0 && next <= MAX_TRANSACTION_AMOUNT ? parseDirectBudgetSetCommand(set) : null;
-  const same = read && read.month === command.month && read.category === command.category && read.amount === next;
-  return reply([`지금 ${label}은 ${numberWithCommas(current)}원이에요. 아직 바꾸지 않았어요.`, same ? `${numberWithCommas(next)}원으로 정하려면 이렇게 보내 주세요(예: ${set}).` : `정할 금액을 보내 주세요(예: ${name}예산 60만원).`], same ? set : "");
+  const set = next > 0 && next <= MAX_TRANSACTION_AMOUNT ? say(name, next) : "";
+  return reply([current ? `지금 ${label}은 ${numberWithCommas(current)}원이에요. 아직 바꾸지 않았어요.` : `${label}이 아직 없어요. 정하지 않았어요.`, set ? `${numberWithCommas(next)}원으로 정하려면 이렇게 보내 주세요(예: ${set}).` : `정할 금액을 보내 주세요${example()}.`], set);
 }
 function kakaoBudgetSetCommandV229167(text = "", { askOk = false } = {}) {
   // V22.9.93 Q-2: ‘식비 예산 300.000원’이 300원이 됐다 — 거래 입구와 같은 접기를 지난다.
@@ -88471,16 +88477,19 @@ function kakaoFxRulesV229188() {
     sign: new RegExp(String.raw`(?<![A-Za-z가-힣\d])(?:US)?\$\s?${number}(?=$|\s)`),
     // 고른 금액을 뺀 나머지에 있으면 안 되는 것: 다른 숫자·돈 기호, 통화 낱말, 원화, 한글 수(‘천엔’·‘오천원’), 다른 나라 돈의 영문 코드, 따로 떨어진 ‘원’(‘$100 원’).
     extra: [
-      /\d|[$€£¥￥₫฿₱₩]/, new RegExp(`(?:^|\\s)(?:${words})(?=$|\\s)`), new RegExp(`[\\d${han}]\\s?원|한화|원화`), new RegExp(`(?:^|\\s)[${han}]+(?=$|\\s)`), new RegExp(`[${han}]\\s?(?:${words})(?=$|\\s)`),
+      /\d|[$€£¥￥₫฿₱₩]/, new RegExp(`(?:^|\\s)(?:${words})(?=$|\\s)`), /(?:^|\s)(?:(?:엔|달러|유로|위안|바트)화|(?:엔화?|달러화?|유로화?|위안화?|바트화?|페소)(?:으?로|를|을|은|는|이|가))(?=$|\s)/, new RegExp(`[\\d${han}]\\s?원|한화|원화`), new RegExp(`(?:^|\\s)[${han}]+(?=$|\\s)`), new RegExp(`[${han}]\\s?(?:${words})(?=$|\\s)`),
       /(?<![A-Za-z])(?:CAD|AUD|NZD|HKD|TWD|NTD|SGD|MOP|USD|JPY|EUR|CNY|RMB|VND|THB|PHP|GBP|CHF|MYR|IDR|INR|KRW|NT|HK)(?![A-Za-z])/i, /(?:^|\s)원(?=$|\s)/, /(?:^|\s)[-−~+×*=](?:\s|$)/,
     ],
     // 지금도 따로 다루는 말(환전·예산·정산·고치기·취소·환불)이거나, 셈이 더 들거나(나누기·할인), 쓴 돈이 아니거나(받은 돈·보낸 돈·안 산 것) 저장했다는 말.
-    not: /환율|환전|예산|정산|수정|삭제|취소|환불|반품|빌려|빌린|갚|더치|나눠|나누|나눔|나눴|나눈|각자|인당|각각|씩|반반|빼고|할인|쿠폰|받|보낸|보냈|보내|송금|입금|이체|돌려|용돈|월급|수입|둘이|셋이|넷이|(?:두|세|네|다섯|여섯|몇)\s?명|(?:^|\s)각(?=$|\s)|몫|엔빵|뿜빠이|지\s?마|말아|말고|저장|기록했|급여|매출|이자|배당|환급|상금|장학금|못\s?(?:샀|사|먹|갔|씀)|안\s?(?:샀|썼|씀|삼|먹|갔|감|함|했|해)/,
-    // 나라를 적지 않은 ‘달러’·‘$’ 는 미국 달러로 본다 — 다른 달러를 쓰는 곳이 적혀 있으면 되묻는다(‘홍콩 택시 $100’).
-    land: /캐나다|밴쿠버|토론토|호주|시드니|멜버른|브리즈번|골드코스트|홍콩|대만|타이베이|타이페이|타이중|가오슝|싱가포르|싱가폴|뉴질랜드|오클랜드|마카오|브루나이|피지/,
+    not: /환율|환전|예산|정산|수정|삭제|취소|환불|반품|빌려|빌린|갚|더치|나눠|나누|나눔|나눴|나눈|각자|인당|각각|씩|반반|빼고|할인|쿠폰|받|보낸|보냈|보내|송금|입금|이체|돌려|용돈|월급|수입|둘이|셋이|넷이|(?:두|세|네|다섯|여섯|몇)\s?명|(?:^|\s)각(?=$|\s)|몫|엔빵|뿜빠이|지\s?마|말아|말고|저장|기록했|급여|매출|이자|배당|환급|상금|장학금|못\s?(?:샀|사|먹|갔|씀)|안\s?(?:샀|썼|씀|삼|먹|갔|감|함|했|해)|공짜|무료|지우|지워|지울/,
+    // 나라를 적지 않은 ‘달러’·‘$’ 는 미국 달러로 본다 — 다른 달러를 쓰는 곳이 적혀 있으면 되묻는다(‘홍콩 택시 $100’). 대만·홍콩·마카오에서 쓴 ‘위안’ 도 중국 위안이라고 정하지 않는다.
+    land: /캐나다|밴쿠버|토론토|몬트리올|퀘벡|캘거리|밴프|오타와|호주|시드니|멜버른|멜번|브리즈번|골드코스트|케언즈|퍼스|애들레이드|홍콩|침사추이|대만|타이완|타이베이|타이페이|타이중|타이난|가오슝|지우펀|싱가포르|싱가폴|센토사|뉴질랜드|오클랜드|퀸스타운|마카오|브루나이|피지/,
+    chinese: /홍콩|마카오|대만|타이완|타이베이|타이페이|타이중|타이난|가오슝|지우펀/,
     house: /관리비|아파트|주차|경비|택배|현관|라인|상가|주민/,
     plain: new RegExp(`(?:^|\\s)(?:${plain})(?=$|\\s)`, "g"),
-    day: /(?:^|\s)(?:(?:지난|이번)\s?주\s?[월화수목금토일]요일|[월화수목금토일]요일|오늘|어제|그저께|그제|엊그제)(?=$|\s)/,
+    // 보낼 문장에서 날짜로 바꿔 적을 날 말. day = 홀로 있거나 때 말이 붙은 것(‘어제저녁’ → ‘12/25 저녁’), glued = 다른 말에 붙여 쓴 것(‘어제라멘’). 읽는 날짜와 다르게 바뀌는지는 kakaoFxSentenceV229188 이 본다.
+    day: /(^|\s)(?:(?:지난|저번|이번|요번)\s?주\s?[월화수목금토일]요일|[월화수목금토일]요일|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|일주일)\s?전|그끄저께|그끄제|엊그저께|엊그제|그저께|어저께|그제|어젯밤|엊저녁|간밤|지난\s?밤|어제|전날|오늘|금일|방금|내일|모레)(?:(?:에는?|엔|은|는|도)(?=$|\s)|(?=$|\s|아침|점심|저녁|밤|새벽|오전|오후))/,
+    glued: /(^|\s)(?:그끄저께|엊그저께|엊그제|그저께|어저께|어제|오늘)(?=[가-힣A-Za-z])/,
   });
 }
 
@@ -88497,6 +88506,7 @@ function readKakaoFxV229188(text = "") {
   if (rule.extra.some((re) => re.test(rest)) || /[-−~+×*=]\s?$/.test(head) || rule.not.test(t)) return null;
   if (!/[가-힣A-Za-z]/.test(rest.replace(rule.plain, " ").replace(rule.plain, " "))) return null;
   if (code === "USD" && !(worded && /미국/.test(worded[6])) && rule.land.test(rest)) return null;
+  if (code === "CNY" && rule.chinese.test(rest)) return null;
   // 소수는 ‘만·천’ 과 함께 쓰지 않고, 소수가 없는 통화(엔·동)에는 받지 않는다. 0 으로 시작하는 수는 ‘0.50달러’ 뿐이다.
   if ((m[2] && (m[3] || m[5] || code === "JPY" || code === "VND")) || (/^0/.test(m[1]) && !(m[1] === "0" && m[2]))) return null;
   let value = Number(m[1].replace(/,/g, "")) + Number(m[2] || 0);
@@ -88514,15 +88524,30 @@ const kakaoFxLabelV229188 = (fx) => `${fx.value.toLocaleString("en-US", { maximu
 function kakaoFxWordTextV229188(fx, utterance = "") {
   return /[$円]/.test(fx.text) ? kakaoFxPutV229188(fx, `${fx.value}${KAKAO_FX_V229188[fx.code].words[0]}`) : utterance;
 }
-// won = 1단위의 원 값. 외화는 소수 둘째 자리, 환율은 소수 여섯째 자리의 정수로 곱하고 한 번만 반올림한다(소수 곱셈의 끝자리에서 반올림이 갈리지 않게).
+// won = 1단위의 원 값. 외화는 소수 둘째 자리, 환율은 소수 열두째 자리의 정수로 곱하고 한 번만 반올림한다(소수 곱셈의 끝자리에서 반올림이 갈리지 않게).
 function kakaoFxWonV229188(fx, won) {
-  return Number((BigInt(Math.round(fx.value * 100)) * BigInt(Math.round(won * 1e6)) + 50000000n) / 100000000n);
+  return Number((BigInt(Math.round(fx.value * 100)) * BigInt(Math.round(won * 1e12)) + 50000000000000n) / 100000000000000n);
 }
-// 단추가 보낼 원화 기록 문장. ‘어제’·‘지난주 토요일’ 은 받은 날 기준의 날짜(date — YYYY-MM-DD)로 굳힌다 — 자정을 넘겨 눌러도 같은 날에 기록된다.
-function kakaoFxSentenceV229188(fx, won, date = "") {
-  const rule = kakaoFxRulesV229188(), text = kakaoFxPutV229188(fx, `${won}원`);
-  if (!date || !rule.day.test(text)) return text;
-  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${text.replace(rule.day, " ").replace(/\s+/g, " ").trim()}`;
+// 단추가 보낼 원화 기록 문장과 그 문장이 저장될 기록({ sentence, row }). 문장은 원화 기록 길이 ‘지출 한 건·그 금액’ 으로 읽는 것만이다 — 되묻기·명령·저장 상한에 걸리면 null.
+// 날을 적은 말(‘어제’·‘어젯밤’·‘지난주 토요일’)은 받은 날 기준의 날짜로 굳힌다. 여드레 뒤에 보냈을 때도 같은 날·같은 내용으로 읽히는 문장만 쓴다(남은 날 말이 있으면 여드레 뒤에는 다른 날이 된다 — 요일은 이레·여드레를 옮긴다). 자정을 넘겨 눌러도 같은 날에 기록된다.
+// 날을 적지 않은 말은 누른 날에 기록된다.
+function kakaoFxSentenceV229188(fx, won, receivedAtMs = 0) {
+  if (!(won > 0 && won <= MAX_TRANSACTION_AMOUNT)) return null;
+  const rule = kakaoFxRulesV229188(), plain = kakaoFxPutV229188(fx, `${won}원`), at = receivedAtMs || qaFixedNowMs();
+  const read = (sentence, days = 0) => {
+    const row = kakaoRecordSentenceRowV229188(sentence, {}, at + days * 86400000);
+    return row && row.type === "expense" && Number(row.amount) === won ? row : null;
+  };
+  const row = read(plain);
+  if (!row) return null;
+  const date = row.transaction_date;
+  if (date === withKstNowAtV229153(at, () => formatDate(nowKstDate())) && !explicitDateIntent(foldInputWidth(plain))) return { sentence: plain, row };
+  const bare = plain.replace(rule.day, "$1");
+  for (const text of [bare, bare.replace(/(아침|점심|저녁|밤|새벽|오전|오후)(?:에는?|엔)(?=\s)/, "$1"), plain.replace(rule.glued, "$1"), plain]) {
+    const sentence = `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${text.replace(/\s+/g, " ").trim()}`;
+    if ([8, 0].every((days) => { const later = read(sentence, days); return later?.transaction_date === date && later.memo === row.memo; })) return { sentence, row };
+  }
+  return null;
 }
 
 // ── 환율 ────────────────────────────────────────────────────────────────
@@ -88539,8 +88564,19 @@ function kakaoFxCleanRatesV229188(won = {}) {
   const out = Object.create(null);
   for (const [code, fx] of Object.entries(KAKAO_FX_V229188)) {
     const [rate, date] = Array.isArray(won?.[code]) ? won[code] : [];
-    if (Number(rate) >= fx.near / 2 && Number(rate) <= fx.near * 2 && /^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) out[code] = [Number(rate), String(date)];
+    if (typeof rate === "number" && rate >= fx.near / 2 && rate <= fx.near * 2 && kakaoFxDayV229188(date)) out[code] = [rate, date];
   }
+  return out;
+}
+// 달력에 있는 날짜인가(YYYY-MM-DD).
+function kakaoFxDayV229188(date) {
+  const time = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+// 통화마다 기준일이 늦은 값을 쓴다(같으면 뒤의 것).
+function kakaoFxNewerV229188(older = {}, newer = {}) {
+  const out = Object.assign(Object.create(null), older);
+  for (const [code, entry] of Object.entries(newer)) if (!out[code] || entry[1] >= out[code][1]) out[code] = entry;
   return out;
 }
 
@@ -88551,43 +88587,51 @@ async function fetchKakaoFxRatesV229188(env, waitMs) {
   if (!response.ok) throw new Error(`fx_rates_${response.status}`);
   const text = await response.text();
   if (text.length > 20000) throw new Error("fx_rates_too_long");
-  // rate 는 1원이 그 통화로 얼마인가다. 1단위의 원 값으로 뒤집고 소수 여섯째 자리까지 둔다.
-  const won = Object.create(null);
-  for (const row of safeArray(JSON.parse(text))) if (row?.base === "KRW" && Number(row.rate) > 0) won[String(row.quote)] = [Math.round(1e6 / Number(row.rate)) / 1e6, row.date];
+  // rate 는 1원이 그 통화로 얼마인가다. 1단위의 원 값으로 뒤집는다(유효숫자 12자리). 한 통화에 다른 값이 둘 오면 어느 쪽도 쓰지 않는다.
+  const won = Object.create(null), torn = new Set();
+  for (const row of safeArray(JSON.parse(text))) {
+    if (row?.base !== "KRW" || typeof row.rate !== "number" || !(row.rate > 0)) continue;
+    const code = String(row.quote), entry = [Number((1 / row.rate).toPrecision(12)), row.date];
+    if (won[code] && String(won[code]) !== String(entry)) torn.add(code);
+    won[code] = entry;
+  }
+  torn.forEach((code) => { delete won[code]; });
   return kakaoFxCleanRatesV229188(won);
 }
 
-// 지금 쓸 환율 { code: [원 값, 기준일] }. 못 받으면 마지막 값(없으면 빈 값). waitMs = 이 답이 쓸 수 있는 남은 시간.
-async function kakaoFxRatesV229188(env, waitMs = 0) {
+// 이 통화의 지금 쓸 환율 [원 값, 기준일]. 못 받으면 마지막 값, 그것도 기준일이 7일보다 오래됐거나 앞날이면 null. waitMs = 이 답이 쓸 수 있는 남은 시간.
+async function kakaoFxRateV229188(env, { code = "", today = "", waitMs = 0 } = {}) {
   const now = qaFixedNowMs(), started = Date.now(), left = () => waitMs - (Date.now() - started);
-  const fresh = (saved) => !!saved && now - saved.at < KAKAO_FX_FRESH_MS_V229188 && now >= saved.at - 60000;
+  const pick = (saved) => {
+    const entry = saved?.won?.[code], age = entry ? (Date.parse(today) - Date.parse(entry[1])) / 86400000 : -1;
+    return age >= 0 && age <= KAKAO_FX_STALE_DAYS_V229188 ? entry : null;
+  };
+  // 받은 지 하루가 안 됐어도 이 통화의 쓸 값이 없으면(일부만 왔거나 설정 줄이 상했으면) 다시 받아 본다.
+  const fresh = (saved) => !!pick(saved) && now - saved.at < KAKAO_FX_FRESH_MS_V229188 && now >= saved.at - 60000;
   let saved = AB_KAKAO_FX_RATES_V229188.get("rates") || null;
   if (!fresh(saved) && hasDatabaseRoom(env, 1)) {
     try {
       const raw = await optionalWithin(getSettingValueStrict(env, KAKAO_FX_RATES_KEY_V229188), Math.min(KAKAO_FX_READ_MS_V229188, left()), "");
       const value = raw ? JSON.parse(raw) : null, at = Date.parse(String(value?.at || ""));
-      if (Number.isFinite(at) && (!saved || at > saved.at)) saved = { at, won: kakaoFxCleanRatesV229188(value.won) };
+      if (Number.isFinite(at)) saved = { at: Math.max(at, saved?.at || 0), won: kakaoFxNewerV229188(saved?.won, kakaoFxCleanRatesV229188(value.won)) };
     } catch (_) { /* 읽지 못했으면 새로 받아 본다 */ }
     if (saved) AB_KAKAO_FX_RATES_V229188.set("rates", saved);
   }
-  if (fresh(saved)) return saved.won;
+  if (fresh(saved)) return pick(saved);
   const wait = Math.min(KAKAO_FX_FETCH_MS_V229188, left());
-  if (wait < 200 || now < Number(AB_KAKAO_FX_RATES_V229188.get("retryAt") || 0) || !hasDatabaseRoom(env, 2)) return saved?.won || {};
+  if (wait < 200 || now < Number(AB_KAKAO_FX_RATES_V229188.get("retryAt") || 0) || !hasDatabaseRoom(env, 2)) return pick(saved);
+  // 받은 결과가 어떻든 10분 안에는 다시 받지 않는다(다 왔고 쓸 수 있으면 하루 동안 위에서 끝난다).
+  AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
   try {
-    const won = await fetchKakaoFxRatesV229188(env, wait);
-    if (Object.keys(won).length !== Object.keys(KAKAO_FX_V229188).length) {
-      AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
-      return { ...(saved?.won || {}), ...won };
-    }
-    const next = { at: now, won };
-    AB_KAKAO_FX_RATES_V229188.set("rates", next);
-    await deferKakaoAfterReply(env, () => optionalWithin(saveSettingValue(env, KAKAO_FX_RATES_KEY_V229188, { at: new Date(now).toISOString(), won }), 5000, null), { cost: 1 });
-    return won;
+    const won = await fetchKakaoFxRatesV229188(env, wait), whole = Object.keys(won).length === Object.keys(KAKAO_FX_V229188).length;
+    // 일부만 왔으면 온 통화만 이 Worker 가 쓰고(받은 때는 그대로 두어 10분 뒤 다시 받는다) 설정 표에는 두지 않는다.
+    saved = whole ? { at: now, won } : { at: saved?.at || 0, won: kakaoFxNewerV229188(saved?.won, won) };
+    AB_KAKAO_FX_RATES_V229188.set("rates", saved);
+    if (whole) await deferKakaoAfterReply(env, () => optionalWithin(saveSettingValue(env, KAKAO_FX_RATES_KEY_V229188, { at: new Date(now).toISOString(), won }), 5000, null), { cost: 1 });
   } catch (err) {
-    AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
     rememberOpsEvent({ kind: "fx_rates_unavailable", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
-    return saved?.won || {};
   }
+  return pick(saved);
 }
 
 // ── 답 ──────────────────────────────────────────────────────────────────
@@ -88608,15 +88652,11 @@ async function kakaoFxReplyV229188(env, { utterance = "", room = false, handlerS
   if (!fx) return foreignCurrencyAmountIn(utterance.replace(/(^|[^\d,.])(\d{1,4})(\s?)동/g, "$1$2$3 "), { words: true }) ? kakaoFxAskReplyV229188(env, { room }) : null;
   const receivedAtMs = Number(state?.receivedAtMs || 0), info = KAKAO_FX_V229188[fx.code];
   const budgetMs = boundedRuntimeNumber(env?.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
-  const rates = await kakaoFxRatesV229188(env, budgetMs - 500 - (handlerStartedAt ? Date.now() - handlerStartedAt : 0));
-  const [rate, date] = rates[fx.code] || [], today = withKstNowAtV229153(receivedAtMs, () => formatDate(nowKstDate()));
-  const age = (Date.parse(today) - Date.parse(String(date || ""))) / 86400000;
-  if (!rate || !(age >= -1 && age <= KAKAO_FX_STALE_DAYS_V229188)) return kakaoFxAskReplyV229188(env, { room, text: KAKAO_FX_NO_RATE_TEXT_V229188 });
-  // 보낼 문장이 라우터와 같은 판정으로 ‘한 건·그 금액·지출’ 로 저장될 때만 보인다(되묻기·명령·저장 상한에 걸리는 말이면 되묻는다).
-  const won = kakaoFxWonV229188(fx, rate), check = (sentence) => kakaoRecordSentenceRowV229188(sentence, {}, receivedAtMs);
-  const first = won > 0 && won <= MAX_TRANSACTION_AMOUNT ? check(kakaoFxSentenceV229188(fx, won)) : null;
-  const sentence = first ? kakaoFxSentenceV229188(fx, won, first.transaction_date) : "", row = first && check(sentence);
-  if (!row || row.type !== "expense" || Number(row.amount) !== won || row.transaction_date !== first.transaction_date) return kakaoFxAskReplyV229188(env, { room });
+  const today = withKstNowAtV229153(receivedAtMs, () => formatDate(nowKstDate()));
+  const [rate, date] = await kakaoFxRateV229188(env, { code: fx.code, today, waitMs: budgetMs - 500 - (handlerStartedAt ? Date.now() - handlerStartedAt : 0) }) || [];
+  if (!rate) return kakaoFxAskReplyV229188(env, { room, text: KAKAO_FX_NO_RATE_TEXT_V229188 });
+  const won = kakaoFxWonV229188(fx, rate), sentence = kakaoFxSentenceV229188(fx, won, receivedAtMs)?.sentence;
+  if (!sentence) return kakaoFxAskReplyV229188(env, { room });
   const pressable = room ? sentence.length <= 14 : sentence.length <= KAKAO_QR_MESSAGE_MAX_V229127;
   const text = [
     `${kakaoFxPutV229188(fx, kakaoFxLabelV229188(fx))} → ${numberWithCommas(won)}원`,
@@ -88628,18 +88668,20 @@ async function kakaoFxReplyV229188(env, { utterance = "", room = false, handlerS
   return kakaoText(text, pressable ? [[button.length <= 14 ? button : "이 금액으로 저장", sentence]] : room ? [{ ...KAKAO_RECORD_MENTION_BUTTON }] : []);
 }
 // V22.9.188(작은 고침 설계서 2절): 사람 수와 나누라는 말을 함께 적은 기록(‘저녁 80000원 4명 정산’)의 답에 한 사람 몫 한 줄을 붙인다. 저장하는 값은 바꾸지 않는다 — 읽는 것은 답의 글에만 쓴다.
-// 사람 수가 두 번 나오거나(‘어른 4명 아이 2명’) 이미 한 사람 몫을 적었거나(‘20000원씩’·‘내 몫’) 정산이 끝났다는 말(‘정산 완료’·‘정산 받음’)이면 붙이지 않는다.
+// 사람 수가 두 번 나오거나(‘어른 4명 아이 2명’) 이미 한 사람 몫을 적었거나(‘20000원씩’·‘각자 20000원’·‘내 몫’) 정산이 끝났다는 말(‘정산 완료’·‘정산 받음’)이면 붙이지 않는다.
 const KAKAO_SPLIT_HEADS_V229188 = /(?<![\d.,:])(\d{1,3})\s?(?:명|인)(?:이서|이)?(?=정산|나누|나눠|더치|엔빵|$|[^가-힣])|(?<![가-힣])(두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?명(?:이서|이)?(?=정산|나누|나눠|더치|엔빵|$|[^가-힣])|(?<![가-힣])(둘|셋|넷|다섯|여섯)이(?:서)?(?=$|[^가-힣])/g;
 const KAKAO_SPLIT_WORDS_V229188 = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 둘: 2, 셋: 3, 넷: 4 };
 const KAKAO_SPLIT_ASK_V229188 = /정산(?!\s?(?:금|비|서|표|내역|완료|끝|받|함|했|됨|된|됐))|나누(?:기|면|자|어|는|고)|나눌|나눠(?!\s?(?:먹|줌|줬|주려|주는|드림|드렸))|더치|엔빵|[nN]빵|뿜빠이|반띵|1\s?\/\s?[nN](?![A-Za-z])/;
-const KAKAO_SPLIT_OWN_V229188 = /씩|인당|명당|사람당|(?:내|제|나의)\s?(?:꺼|거|것|몫|부담)/;
+const KAKAO_SPLIT_OWN_V229188 = /씩|인당|명당|사람당|각자|각각|(?:^|\s)각(?=\s|\d)|(?:^|\s)(?:한|1)\s?(?:사람|명|인)(?=$|[^가-힣]|이|은|는|에|몫)|(?:내|제|나의)\s?(?:꺼|거|것|몫|부담)|빼고|제외/;
+// 사람 수로 보이는 말을 모두 센다(조사가 붙은 ‘4명과’·‘아이 둘’ 도) — 둘 이상이면 누가 나누는지 몰라 셈하지 않는다.
+const KAKAO_SPLIT_ANY_V229188 = /(?<![\d.,:])\d{1,3}\s?(?:명|사람|인(?![가-힣])|인(?=이서|이|과|은|에))|(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?(?:명|사람|분(?=$|[^가-힣]|이|과|께))|(?<![가-힣])(?:하나|둘|셋|넷|다섯|여섯)(?=$|[^가-힣]|이|과|하고|은|도)/g;
 // { people, each, exact } — each 는 원 단위 반올림(나누어떨어지지 않으면 exact 가 거짓), 아니면 null.
 function kakaoSplitShareV229188(text = "", amount = 0) {
   const t = foldInputWidth(String(text || ""));
   const total = Number(amount || 0);
   if (!(total > 0) || !KAKAO_SPLIT_ASK_V229188.test(t) || KAKAO_SPLIT_OWN_V229188.test(t)) return null;
   const heads = [...t.matchAll(KAKAO_SPLIT_HEADS_V229188)];
-  if (heads.length !== 1) return null;
+  if (heads.length !== 1 || (t.match(KAKAO_SPLIT_ANY_V229188) || []).length > 1) return null;
   const people = Number(heads[0][1] || KAKAO_SPLIT_WORDS_V229188[heads[0][2] || heads[0][3]] || 0);
   if (!(people >= 2 && people <= 30) || total < people) return null;
   return { people, each: Math.round(total / people), exact: total % people === 0 };

@@ -413,6 +413,8 @@ async function handleKakaoLoginCallback(request, env, url) {
     // 답·쿠키·실패했을 때의 갈래는 예전 그대로다. 읽는 것과 이 사람의 안내 확인 기록 하나뿐이고, 세션 문자열은 쿠키로 줄 때까지 아무 데도 남지 않는다.
     const before = (job) => { job.catch(() => {}); return job; };
     const consentRecording = createdUser?.id ? before(recordSignupConsent(env, createdUser.id, "kakao")) : null;
+    // 새 계정의 안내 확인 기록은 다른 일이 실패해 오류로 답할 때도 끝나기를 기다린다 — 답한 뒤의 일은 Worker 가 끊을 수 있다(앞 판은 기록을 마친 뒤에 다음 일을 시작했다).
+    const afterConsent = async (err) => { await consentRecording?.catch(() => {}); throw err; };
     if (!user?.id) throw kakaoStageError("account", "Kakao user provisioning failed");
     // V22.9.81 U-23: 프로필 이름 끝의 ‘(통합됨)’은 계정 통합 표식이라 떼고 쓴다(사용자를 만들 때와 같다). 그대로 쓰면 세션 확인이
     // 통합된 계정으로 보고 로그인을 거절했고, 다음 로그인에는 저장된 이름이 자리표시가 아니라서 풀리지 않았다.
@@ -422,7 +424,7 @@ async function handleKakaoLoginCallback(request, env, url) {
         method: "PATCH",
         headers: { Prefer: "return=minimal" },
         body: JSON.stringify({ nickname: profileName }),
-      });
+      }).catch(afterConsent);
       user = { ...user, nickname: profileName };
     }
     // V22.9.104 L-3: 세션을 만들 때 안내 확인 기록을 한 번 읽어(새 계정은 방금 남긴 결과) 홈 띠 쿠키(ab_cs)를 적는다. 가계부 목록과 함께 읽는다.
@@ -432,7 +434,7 @@ async function handleKakaoLoginCallback(request, env, url) {
     const [existingHouseholds, consentRead] = await Promise.all([
       fetchUserHouseholds(env, user.id),
       consentRecording ? consentRecording.then((recorded) => (recorded ? true : null)) : readSignupConsentState(env, user.id),
-    ]);
+    ]).catch(afterConsent);
     // V22.9.104 통합 검토 → V22.9.114: 화면 있는 로그인(screenLogin, 안내 한 줄을 본 로그인)인데 이미 있던 계정에 기록이 없으면(V22.9.95 전에 만든 계정,
     // 단톡방에서 먼저 써 봇이 만든 계정) 여기서 남긴다. 남기지 않으면 홈에서 안내 띠를 또 본다. 저장에 실패하면 ab_cs=0(띠가 다시 받는다).
     // 화면 없는 자동 로그인(auto)은 남기지 않는다(홈 띠가 받는다). 주소를 꾸며 auto=1 에 무엇을 붙여도 화면 없는 로그인이라 남기지 않는다(독립 검토 P2-1).

@@ -2,7 +2,8 @@
 import {
   boundedRuntimeNumber, markKakaoNluOutcomeV229148, rememberOpsEvent,
 } from "../runtime/ops-telemetry.js";
-import { foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
+import { explicitDateIntent } from "../client/shared-input-parsers.js";
+import { foldInputWidth, foreignCurrencyAmountIn } from "../client/shared-input-nlu.js";
 import { deferKakaoAfterReply, safeError } from "../runtime/leases.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import { getSettingValueStrict } from "../admin/settings-audit-pages.js";
@@ -55,16 +56,19 @@ function kakaoFxRulesV229188() {
     sign: new RegExp(String.raw`(?<![A-Za-z가-힣\d])(?:US)?\$\s?${number}(?=$|\s)`),
     // 고른 금액을 뺀 나머지에 있으면 안 되는 것: 다른 숫자·돈 기호, 통화 낱말, 원화, 한글 수(‘천엔’·‘오천원’), 다른 나라 돈의 영문 코드, 따로 떨어진 ‘원’(‘$100 원’).
     extra: [
-      /\d|[$€£¥￥₫฿₱₩]/, new RegExp(`(?:^|\\s)(?:${words})(?=$|\\s)`), new RegExp(`[\\d${han}]\\s?원|한화|원화`), new RegExp(`(?:^|\\s)[${han}]+(?=$|\\s)`), new RegExp(`[${han}]\\s?(?:${words})(?=$|\\s)`),
+      /\d|[$€£¥￥₫฿₱₩]/, new RegExp(`(?:^|\\s)(?:${words})(?=$|\\s)`), /(?:^|\s)(?:(?:엔|달러|유로|위안|바트)화|(?:엔화?|달러화?|유로화?|위안화?|바트화?|페소)(?:으?로|를|을|은|는|이|가))(?=$|\s)/, new RegExp(`[\\d${han}]\\s?원|한화|원화`), new RegExp(`(?:^|\\s)[${han}]+(?=$|\\s)`), new RegExp(`[${han}]\\s?(?:${words})(?=$|\\s)`),
       /(?<![A-Za-z])(?:CAD|AUD|NZD|HKD|TWD|NTD|SGD|MOP|USD|JPY|EUR|CNY|RMB|VND|THB|PHP|GBP|CHF|MYR|IDR|INR|KRW|NT|HK)(?![A-Za-z])/i, /(?:^|\s)원(?=$|\s)/, /(?:^|\s)[-−~+×*=](?:\s|$)/,
     ],
     // 지금도 따로 다루는 말(환전·예산·정산·고치기·취소·환불)이거나, 셈이 더 들거나(나누기·할인), 쓴 돈이 아니거나(받은 돈·보낸 돈·안 산 것) 저장했다는 말.
-    not: /환율|환전|예산|정산|수정|삭제|취소|환불|반품|빌려|빌린|갚|더치|나눠|나누|나눔|나눴|나눈|각자|인당|각각|씩|반반|빼고|할인|쿠폰|받|보낸|보냈|보내|송금|입금|이체|돌려|용돈|월급|수입|둘이|셋이|넷이|(?:두|세|네|다섯|여섯|몇)\s?명|(?:^|\s)각(?=$|\s)|몫|엔빵|뿜빠이|지\s?마|말아|말고|저장|기록했|급여|매출|이자|배당|환급|상금|장학금|못\s?(?:샀|사|먹|갔|씀)|안\s?(?:샀|썼|씀|삼|먹|갔|감|함|했|해)/,
-    // 나라를 적지 않은 ‘달러’·‘$’ 는 미국 달러로 본다 — 다른 달러를 쓰는 곳이 적혀 있으면 되묻는다(‘홍콩 택시 $100’).
-    land: /캐나다|밴쿠버|토론토|호주|시드니|멜버른|브리즈번|골드코스트|홍콩|대만|타이베이|타이페이|타이중|가오슝|싱가포르|싱가폴|뉴질랜드|오클랜드|마카오|브루나이|피지/,
+    not: /환율|환전|예산|정산|수정|삭제|취소|환불|반품|빌려|빌린|갚|더치|나눠|나누|나눔|나눴|나눈|각자|인당|각각|씩|반반|빼고|할인|쿠폰|받|보낸|보냈|보내|송금|입금|이체|돌려|용돈|월급|수입|둘이|셋이|넷이|(?:두|세|네|다섯|여섯|몇)\s?명|(?:^|\s)각(?=$|\s)|몫|엔빵|뿜빠이|지\s?마|말아|말고|저장|기록했|급여|매출|이자|배당|환급|상금|장학금|못\s?(?:샀|사|먹|갔|씀)|안\s?(?:샀|썼|씀|삼|먹|갔|감|함|했|해)|공짜|무료|지우|지워|지울/,
+    // 나라를 적지 않은 ‘달러’·‘$’ 는 미국 달러로 본다 — 다른 달러를 쓰는 곳이 적혀 있으면 되묻는다(‘홍콩 택시 $100’). 대만·홍콩·마카오에서 쓴 ‘위안’ 도 중국 위안이라고 정하지 않는다.
+    land: /캐나다|밴쿠버|토론토|몬트리올|퀘벡|캘거리|밴프|오타와|호주|시드니|멜버른|멜번|브리즈번|골드코스트|케언즈|퍼스|애들레이드|홍콩|침사추이|대만|타이완|타이베이|타이페이|타이중|타이난|가오슝|지우펀|싱가포르|싱가폴|센토사|뉴질랜드|오클랜드|퀸스타운|마카오|브루나이|피지/,
+    chinese: /홍콩|마카오|대만|타이완|타이베이|타이페이|타이중|타이난|가오슝|지우펀/,
     house: /관리비|아파트|주차|경비|택배|현관|라인|상가|주민/,
     plain: new RegExp(`(?:^|\\s)(?:${plain})(?=$|\\s)`, "g"),
-    day: /(?:^|\s)(?:(?:지난|이번)\s?주\s?[월화수목금토일]요일|[월화수목금토일]요일|오늘|어제|그저께|그제|엊그제)(?=$|\s)/,
+    // 보낼 문장에서 날짜로 바꿔 적을 날 말. day = 홀로 있거나 때 말이 붙은 것(‘어제저녁’ → ‘12/25 저녁’), glued = 다른 말에 붙여 쓴 것(‘어제라멘’). 읽는 날짜와 다르게 바뀌는지는 kakaoFxSentenceV229188 이 본다.
+    day: /(^|\s)(?:(?:지난|저번|이번|요번)\s?주\s?[월화수목금토일]요일|[월화수목금토일]요일|(?:하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|일주일)\s?전|그끄저께|그끄제|엊그저께|엊그제|그저께|어저께|그제|어젯밤|엊저녁|간밤|지난\s?밤|어제|전날|오늘|금일|방금|내일|모레)(?:(?:에는?|엔|은|는|도)(?=$|\s)|(?=$|\s|아침|점심|저녁|밤|새벽|오전|오후))/,
+    glued: /(^|\s)(?:그끄저께|엊그저께|엊그제|그저께|어저께|어제|오늘)(?=[가-힣A-Za-z])/,
   });
 }
 
@@ -81,6 +85,7 @@ function readKakaoFxV229188(text = "") {
   if (rule.extra.some((re) => re.test(rest)) || /[-−~+×*=]\s?$/.test(head) || rule.not.test(t)) return null;
   if (!/[가-힣A-Za-z]/.test(rest.replace(rule.plain, " ").replace(rule.plain, " "))) return null;
   if (code === "USD" && !(worded && /미국/.test(worded[6])) && rule.land.test(rest)) return null;
+  if (code === "CNY" && rule.chinese.test(rest)) return null;
   // 소수는 ‘만·천’ 과 함께 쓰지 않고, 소수가 없는 통화(엔·동)에는 받지 않는다. 0 으로 시작하는 수는 ‘0.50달러’ 뿐이다.
   if ((m[2] && (m[3] || m[5] || code === "JPY" || code === "VND")) || (/^0/.test(m[1]) && !(m[1] === "0" && m[2]))) return null;
   let value = Number(m[1].replace(/,/g, "")) + Number(m[2] || 0);
@@ -98,15 +103,30 @@ const kakaoFxLabelV229188 = (fx) => `${fx.value.toLocaleString("en-US", { maximu
 function kakaoFxWordTextV229188(fx, utterance = "") {
   return /[$円]/.test(fx.text) ? kakaoFxPutV229188(fx, `${fx.value}${KAKAO_FX_V229188[fx.code].words[0]}`) : utterance;
 }
-// won = 1단위의 원 값. 외화는 소수 둘째 자리, 환율은 소수 여섯째 자리의 정수로 곱하고 한 번만 반올림한다(소수 곱셈의 끝자리에서 반올림이 갈리지 않게).
+// won = 1단위의 원 값. 외화는 소수 둘째 자리, 환율은 소수 열두째 자리의 정수로 곱하고 한 번만 반올림한다(소수 곱셈의 끝자리에서 반올림이 갈리지 않게).
 function kakaoFxWonV229188(fx, won) {
-  return Number((BigInt(Math.round(fx.value * 100)) * BigInt(Math.round(won * 1e6)) + 50000000n) / 100000000n);
+  return Number((BigInt(Math.round(fx.value * 100)) * BigInt(Math.round(won * 1e12)) + 50000000000000n) / 100000000000000n);
 }
-// 단추가 보낼 원화 기록 문장. ‘어제’·‘지난주 토요일’ 은 받은 날 기준의 날짜(date — YYYY-MM-DD)로 굳힌다 — 자정을 넘겨 눌러도 같은 날에 기록된다.
-function kakaoFxSentenceV229188(fx, won, date = "") {
-  const rule = kakaoFxRulesV229188(), text = kakaoFxPutV229188(fx, `${won}원`);
-  if (!date || !rule.day.test(text)) return text;
-  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${text.replace(rule.day, " ").replace(/\s+/g, " ").trim()}`;
+// 단추가 보낼 원화 기록 문장과 그 문장이 저장될 기록({ sentence, row }). 문장은 원화 기록 길이 ‘지출 한 건·그 금액’ 으로 읽는 것만이다 — 되묻기·명령·저장 상한에 걸리면 null.
+// 날을 적은 말(‘어제’·‘어젯밤’·‘지난주 토요일’)은 받은 날 기준의 날짜로 굳힌다. 여드레 뒤에 보냈을 때도 같은 날·같은 내용으로 읽히는 문장만 쓴다(남은 날 말이 있으면 여드레 뒤에는 다른 날이 된다 — 요일은 이레·여드레를 옮긴다). 자정을 넘겨 눌러도 같은 날에 기록된다.
+// 날을 적지 않은 말은 누른 날에 기록된다.
+function kakaoFxSentenceV229188(fx, won, receivedAtMs = 0) {
+  if (!(won > 0 && won <= MAX_TRANSACTION_AMOUNT)) return null;
+  const rule = kakaoFxRulesV229188(), plain = kakaoFxPutV229188(fx, `${won}원`), at = receivedAtMs || qaFixedNowMs();
+  const read = (sentence, days = 0) => {
+    const row = kakaoRecordSentenceRowV229188(sentence, {}, at + days * 86400000);
+    return row && row.type === "expense" && Number(row.amount) === won ? row : null;
+  };
+  const row = read(plain);
+  if (!row) return null;
+  const date = row.transaction_date;
+  if (date === withKstNowAtV229153(at, () => formatDate(nowKstDate())) && !explicitDateIntent(foldInputWidth(plain))) return { sentence: plain, row };
+  const bare = plain.replace(rule.day, "$1");
+  for (const text of [bare, bare.replace(/(아침|점심|저녁|밤|새벽|오전|오후)(?:에는?|엔)(?=\s)/, "$1"), plain.replace(rule.glued, "$1"), plain]) {
+    const sentence = `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${text.replace(/\s+/g, " ").trim()}`;
+    if ([8, 0].every((days) => { const later = read(sentence, days); return later?.transaction_date === date && later.memo === row.memo; })) return { sentence, row };
+  }
+  return null;
 }
 
 // ── 환율 ────────────────────────────────────────────────────────────────
@@ -123,8 +143,19 @@ function kakaoFxCleanRatesV229188(won = {}) {
   const out = Object.create(null);
   for (const [code, fx] of Object.entries(KAKAO_FX_V229188)) {
     const [rate, date] = Array.isArray(won?.[code]) ? won[code] : [];
-    if (Number(rate) >= fx.near / 2 && Number(rate) <= fx.near * 2 && /^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) out[code] = [Number(rate), String(date)];
+    if (typeof rate === "number" && rate >= fx.near / 2 && rate <= fx.near * 2 && kakaoFxDayV229188(date)) out[code] = [rate, date];
   }
+  return out;
+}
+// 달력에 있는 날짜인가(YYYY-MM-DD).
+function kakaoFxDayV229188(date) {
+  const time = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+// 통화마다 기준일이 늦은 값을 쓴다(같으면 뒤의 것).
+function kakaoFxNewerV229188(older = {}, newer = {}) {
+  const out = Object.assign(Object.create(null), older);
+  for (const [code, entry] of Object.entries(newer)) if (!out[code] || entry[1] >= out[code][1]) out[code] = entry;
   return out;
 }
 
@@ -135,43 +166,51 @@ async function fetchKakaoFxRatesV229188(env, waitMs) {
   if (!response.ok) throw new Error(`fx_rates_${response.status}`);
   const text = await response.text();
   if (text.length > 20000) throw new Error("fx_rates_too_long");
-  // rate 는 1원이 그 통화로 얼마인가다. 1단위의 원 값으로 뒤집고 소수 여섯째 자리까지 둔다.
-  const won = Object.create(null);
-  for (const row of safeArray(JSON.parse(text))) if (row?.base === "KRW" && Number(row.rate) > 0) won[String(row.quote)] = [Math.round(1e6 / Number(row.rate)) / 1e6, row.date];
+  // rate 는 1원이 그 통화로 얼마인가다. 1단위의 원 값으로 뒤집는다(유효숫자 12자리). 한 통화에 다른 값이 둘 오면 어느 쪽도 쓰지 않는다.
+  const won = Object.create(null), torn = new Set();
+  for (const row of safeArray(JSON.parse(text))) {
+    if (row?.base !== "KRW" || typeof row.rate !== "number" || !(row.rate > 0)) continue;
+    const code = String(row.quote), entry = [Number((1 / row.rate).toPrecision(12)), row.date];
+    if (won[code] && String(won[code]) !== String(entry)) torn.add(code);
+    won[code] = entry;
+  }
+  torn.forEach((code) => { delete won[code]; });
   return kakaoFxCleanRatesV229188(won);
 }
 
-// 지금 쓸 환율 { code: [원 값, 기준일] }. 못 받으면 마지막 값(없으면 빈 값). waitMs = 이 답이 쓸 수 있는 남은 시간.
-async function kakaoFxRatesV229188(env, waitMs = 0) {
+// 이 통화의 지금 쓸 환율 [원 값, 기준일]. 못 받으면 마지막 값, 그것도 기준일이 7일보다 오래됐거나 앞날이면 null. waitMs = 이 답이 쓸 수 있는 남은 시간.
+async function kakaoFxRateV229188(env, { code = "", today = "", waitMs = 0 } = {}) {
   const now = qaFixedNowMs(), started = Date.now(), left = () => waitMs - (Date.now() - started);
-  const fresh = (saved) => !!saved && now - saved.at < KAKAO_FX_FRESH_MS_V229188 && now >= saved.at - 60000;
+  const pick = (saved) => {
+    const entry = saved?.won?.[code], age = entry ? (Date.parse(today) - Date.parse(entry[1])) / 86400000 : -1;
+    return age >= 0 && age <= KAKAO_FX_STALE_DAYS_V229188 ? entry : null;
+  };
+  // 받은 지 하루가 안 됐어도 이 통화의 쓸 값이 없으면(일부만 왔거나 설정 줄이 상했으면) 다시 받아 본다.
+  const fresh = (saved) => !!pick(saved) && now - saved.at < KAKAO_FX_FRESH_MS_V229188 && now >= saved.at - 60000;
   let saved = AB_KAKAO_FX_RATES_V229188.get("rates") || null;
   if (!fresh(saved) && hasDatabaseRoom(env, 1)) {
     try {
       const raw = await optionalWithin(getSettingValueStrict(env, KAKAO_FX_RATES_KEY_V229188), Math.min(KAKAO_FX_READ_MS_V229188, left()), "");
       const value = raw ? JSON.parse(raw) : null, at = Date.parse(String(value?.at || ""));
-      if (Number.isFinite(at) && (!saved || at > saved.at)) saved = { at, won: kakaoFxCleanRatesV229188(value.won) };
+      if (Number.isFinite(at)) saved = { at: Math.max(at, saved?.at || 0), won: kakaoFxNewerV229188(saved?.won, kakaoFxCleanRatesV229188(value.won)) };
     } catch (_) { /* 읽지 못했으면 새로 받아 본다 */ }
     if (saved) AB_KAKAO_FX_RATES_V229188.set("rates", saved);
   }
-  if (fresh(saved)) return saved.won;
+  if (fresh(saved)) return pick(saved);
   const wait = Math.min(KAKAO_FX_FETCH_MS_V229188, left());
-  if (wait < 200 || now < Number(AB_KAKAO_FX_RATES_V229188.get("retryAt") || 0) || !hasDatabaseRoom(env, 2)) return saved?.won || {};
+  if (wait < 200 || now < Number(AB_KAKAO_FX_RATES_V229188.get("retryAt") || 0) || !hasDatabaseRoom(env, 2)) return pick(saved);
+  // 받은 결과가 어떻든 10분 안에는 다시 받지 않는다(다 왔고 쓸 수 있으면 하루 동안 위에서 끝난다).
+  AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
   try {
-    const won = await fetchKakaoFxRatesV229188(env, wait);
-    if (Object.keys(won).length !== Object.keys(KAKAO_FX_V229188).length) {
-      AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
-      return { ...(saved?.won || {}), ...won };
-    }
-    const next = { at: now, won };
-    AB_KAKAO_FX_RATES_V229188.set("rates", next);
-    await deferKakaoAfterReply(env, () => optionalWithin(saveSettingValue(env, KAKAO_FX_RATES_KEY_V229188, { at: new Date(now).toISOString(), won }), 5000, null), { cost: 1 });
-    return won;
+    const won = await fetchKakaoFxRatesV229188(env, wait), whole = Object.keys(won).length === Object.keys(KAKAO_FX_V229188).length;
+    // 일부만 왔으면 온 통화만 이 Worker 가 쓰고(받은 때는 그대로 두어 10분 뒤 다시 받는다) 설정 표에는 두지 않는다.
+    saved = whole ? { at: now, won } : { at: saved?.at || 0, won: kakaoFxNewerV229188(saved?.won, won) };
+    AB_KAKAO_FX_RATES_V229188.set("rates", saved);
+    if (whole) await deferKakaoAfterReply(env, () => optionalWithin(saveSettingValue(env, KAKAO_FX_RATES_KEY_V229188, { at: new Date(now).toISOString(), won }), 5000, null), { cost: 1 });
   } catch (err) {
-    AB_KAKAO_FX_RATES_V229188.set("retryAt", now + KAKAO_FX_RETRY_MS_V229188);
     rememberOpsEvent({ kind: "fx_rates_unavailable", severity: "warn", path: "/skill", method: "POST", detail: safeError(err) });
-    return saved?.won || {};
   }
+  return pick(saved);
 }
 
 // ── 답 ──────────────────────────────────────────────────────────────────
@@ -192,15 +231,11 @@ async function kakaoFxReplyV229188(env, { utterance = "", room = false, handlerS
   if (!fx) return foreignCurrencyAmountIn(utterance.replace(/(^|[^\d,.])(\d{1,4})(\s?)동/g, "$1$2$3 "), { words: true }) ? kakaoFxAskReplyV229188(env, { room }) : null;
   const receivedAtMs = Number(state?.receivedAtMs || 0), info = KAKAO_FX_V229188[fx.code];
   const budgetMs = boundedRuntimeNumber(env?.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
-  const rates = await kakaoFxRatesV229188(env, budgetMs - 500 - (handlerStartedAt ? Date.now() - handlerStartedAt : 0));
-  const [rate, date] = rates[fx.code] || [], today = withKstNowAtV229153(receivedAtMs, () => formatDate(nowKstDate()));
-  const age = (Date.parse(today) - Date.parse(String(date || ""))) / 86400000;
-  if (!rate || !(age >= -1 && age <= KAKAO_FX_STALE_DAYS_V229188)) return kakaoFxAskReplyV229188(env, { room, text: KAKAO_FX_NO_RATE_TEXT_V229188 });
-  // 보낼 문장이 라우터와 같은 판정으로 ‘한 건·그 금액·지출’ 로 저장될 때만 보인다(되묻기·명령·저장 상한에 걸리는 말이면 되묻는다).
-  const won = kakaoFxWonV229188(fx, rate), check = (sentence) => kakaoRecordSentenceRowV229188(sentence, {}, receivedAtMs);
-  const first = won > 0 && won <= MAX_TRANSACTION_AMOUNT ? check(kakaoFxSentenceV229188(fx, won)) : null;
-  const sentence = first ? kakaoFxSentenceV229188(fx, won, first.transaction_date) : "", row = first && check(sentence);
-  if (!row || row.type !== "expense" || Number(row.amount) !== won || row.transaction_date !== first.transaction_date) return kakaoFxAskReplyV229188(env, { room });
+  const today = withKstNowAtV229153(receivedAtMs, () => formatDate(nowKstDate()));
+  const [rate, date] = await kakaoFxRateV229188(env, { code: fx.code, today, waitMs: budgetMs - 500 - (handlerStartedAt ? Date.now() - handlerStartedAt : 0) }) || [];
+  if (!rate) return kakaoFxAskReplyV229188(env, { room, text: KAKAO_FX_NO_RATE_TEXT_V229188 });
+  const won = kakaoFxWonV229188(fx, rate), sentence = kakaoFxSentenceV229188(fx, won, receivedAtMs)?.sentence;
+  if (!sentence) return kakaoFxAskReplyV229188(env, { room });
   const pressable = room ? sentence.length <= 14 : sentence.length <= KAKAO_QR_MESSAGE_MAX_V229127;
   const text = [
     `${kakaoFxPutV229188(fx, kakaoFxLabelV229188(fx))} → ${numberWithCommas(won)}원`,

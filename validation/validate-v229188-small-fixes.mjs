@@ -30,17 +30,37 @@ for (const [way, room] of [["1:1", false], ["단톡방", true]]) {
       eq(body(reply), `지금 2026-12 전체 월 예산은 500,000원이에요. ${NOT_YET}\n${next.toLocaleString("en-US")}원으로 정하려면 이렇게 보내 주세요(예: 예산 ${next}원).`, `A ${way} ‘${text}’ 답`);
       eq([reply.nlu, reply.buttons.map((b) => [b.label, b.say || b.label])], ["clarify", [[`예산 ${next}원`, `예산 ${next}원`]]], `A ${way} ‘${text}’ 단추와 관제 결과`);
     }
+    // 올리고 줄이는 말과 말끝을 하나씩
+    if (!room) for (const [verbs, next] of [[["올려", "늘려", "추가해", "추가 해", "증액해", "더해"], 600000], [["줄여", "낮춰", "내려", "깎아", "빼", "감액해"], 400000]]) for (const [i, verb] of verbs.entries()) for (const end of i ? ["줘", " 주세요"] : ["줘", " 줘", "줘요", "주세요", " 주라", "줄래", "줄래요"]) {
+      const before = snapshot(fx), reply = await tell(`예산 10만원 ${verb}${end}`);
+      eq([difference(before, snapshot(fx)).untouched, reply.buttons[0]?.label], [true, `예산 ${next}원`], `A ‘예산 10만원 ${verb}${end}’`);
+    }
+    // 상한을 넘는 금액은 권하지 않는다
+    eq([body(await tell("예산 999999999999원 올려줘")).includes("999999999999"), plan(fx)], [false, ["2026-12|__total|500000"]], `A ${way} 상한을 넘는 금액은 권하지 않는다`);
     const pressed = await tell("예산 600000원"); ok(pressed.text.includes("설정 금액: 600,000원"), `A ${way} 단추를 누르면 정해진다`, pressed.text); eq(plan(fx), ["2026-12|__total|600000"], `A ${way} 단추 뒤 예산`);
     // 금액을 정해서 말하면 예전처럼 정한다
     for (const [text, amount] of [["예산 70만원으로 올려줘", 700000], ["예산 65만원으로 줄여줘", 650000], ["예산 60만원으로 해줘", 600000], ["예산 55만원 해줘", 550000]]) { await tell(text); eq(plan(fx), [`2026-12|__total|${amount}`], `A ${way} ‘${text}’ 는 그 금액으로 정한다`); }
     // 줄이면 0 아래가 되거나 예산이 없는 달·분류
     eq(body(await tell("예산 60만원 줄여줘")), `지금 2026-12 전체 월 예산은 550,000원이에요. ${NOT_YET}\n정할 금액을 보내 주세요(예: 예산 60만원).`, `A ${way} 0원 아래로는 권하지 않는다`);
-    eq(body(await tell("다음달 예산 10만원 줄여줘")), "2027-01 전체 월 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 예산 60만원).", `A ${way} 예산이 없는 달`);
+    eq(body(await tell("다음달 예산 10만원 줄여줘")), "2027-01 전체 월 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 다음달 예산 60만원).", `A ${way} 예산이 없는 달`);
+    // 권한 말을 그대로 보내면 이야기하던 달·분류의 예산만 바뀐다(예전 답은 달을 빼고 적어 이번 달 예산이 바뀌었다)
+    for (const [text, want] of [["다음달 예산 10만원 줄여줘", "2027-01|__total|600000"], ["4월 예산 10만원 줄여줘", "2027-04|__total|600000"], ["2027년 9월 예산 10만원 줄여줘", "2027-09|__total|600000"], ["다음달 교통 예산 10만원 줄여줘", "2027-01|교통|600000"], ["11월 예산 10만원 줄여줘", "2026-11|__total|600000"]]) {
+      const kept = fx.db.accountbook_budgets.map((row) => ({ ...row })), was = plan(fx), said = body(await tell(text)).match(/\(예: ([^)]+)\)/)?.[1] || "";
+      await tell(said); eq(plan(fx).filter((row) => !was.includes(row)), [want], `A ${way} ‘${text}’ 이 권한 ‘${said}’`); eq(was.filter((row) => !plan(fx).includes(row)), [], `A ${way} ‘${text}’ 다른 예산은 그대로`);
+      fx.db.accountbook_budgets.splice(0, fx.db.accountbook_budgets.length, ...kept);
+    }
     eq(body(await tell("식비 예산 5만원 줄여줘")), "2026-12 식비 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 식비 예산 60만원).", `A ${way} 예산이 없는 분류`);
     eq(plan(fx), ["2026-12|__total|550000"], `A ${way} 되물은 말들 뒤에도 예산 그대로`);
-    // 예산이 없는데 올리거나 더하는 말이면 어느 뜻이든 같은 금액이라 예전처럼 정한다
-    for (const [text, line] of [["3월 예산 20만원 추가해줘", "|__total|200000"], ["교통 예산 5만원 올려줘", "2026-12|교통|50000"]]) { await tell(text); ok(plan(fx).some((row) => row.endsWith(line)), `A ${way} ‘${text}’ 없던 예산은 그 금액으로 정한다`, plan(fx).join(" ")); }
-    fx.db.accountbook_budgets.splice(0, fx.db.accountbook_budgets.length, ...fx.db.accountbook_budgets.filter((row) => !(row.category === "교통" || Number(row.amount) === 200000)));
+    // 예산이 없는데 더하는 말: 앞 판이 정하던 ‘올려줘’ 는 예전처럼 그 금액으로 정하고(올려도 새로 정해도 같은 금액), 앞 판이 읽지 않던 ‘추가해줘·늘려줘’ 는 그 금액으로 정하는 단추만 보인다
+    for (const [text, name] of [["식비 예산 20만원 추가해줘", "식비 "], ["교통 예산 20만원 늘려줘", "교통 "], ["다음달 예산 20만원 더해줘", "다음달 "]]) {
+      const before = snapshot(fx), reply = await tell(text), label = name === "다음달 " ? "2027-01 전체 월" : `2026-12 ${name.trim()}`;
+      ok(difference(before, snapshot(fx)).untouched, `A ${way} ‘${text}’ 아무것도 바꾸지 않는다`);
+      eq([body(reply), reply.buttons.map((b) => b.label)], [`${label} 예산이 아직 없어요. 정하지 않았어요.\n200,000원으로 정하려면 이렇게 보내 주세요(예: ${name}예산 200000원).`, `${name}예산 200000원`.length <= 14 ? [`${name}예산 200000원`] : room ? ["기록하기"] : ["예산설정"]], `A ${way} ‘${text}’ 답과 단추`);
+    }
+    // 물음표로 끝난 말은 예산이 없어도 정하지 않는다(앞 판도 그랬다)
+    for (const text of ["교통 예산 5만원 올려줄래?", "교통 예산 5만원 올려줘?", "4월 예산 10만원 올려주세요？"]) { const before = snapshot(fx), reply = await tell(text); ok(difference(before, snapshot(fx)).untouched && body(reply).includes("아직 없어요. 정하지 않았어요."), `A ${way} ‘${text}’ 묻는 말은 정하지 않는다`, reply.text); }
+    await tell("교통 예산 5만원 올려줘"); ok(plan(fx).includes("2026-12|교통|50000"), `A ${way} 없던 예산의 ‘올려줘’ 는 예전처럼 정한다`, plan(fx).join(" "));
+    fx.db.accountbook_budgets.splice(0, fx.db.accountbook_budgets.length, ...fx.db.accountbook_budgets.filter((row) => row.category !== "교통"));
     // 분류 예산·다음 달 예산
     await tell("식비 예산 30만원"); await tell("다음달 식비 예산 20만원");
     const food = await tell("식비 예산 5만원 올려줘");
@@ -63,9 +83,14 @@ await scene(async (fx, tell) => { await tell("생수 910원"); await tell("예�
 
 // ── B 한 사람 몫 한 줄 ──
 for (const [text, amount, want] of [["저녁 80000원 4명 정산", 80000, "4명이 나누면 한 사람 20,000원이에요."], ["저녁 8만원 4인 정산", 80000, "4명이 나누면 한 사람 20,000원이에요."], ["회식 100000원 3명 정산", 100000, "3명이 나누면 한 사람 약 33,333원이에요."], ["저녁 80000원 네명 정산", 80000, "4명이 나누면 한 사람 20,000원이에요."], ["저녁 80000원 둘이서 정산", 80000, "2명이 나누면 한 사람 40,000원이에요."], ["저녁 80000원 4명이서 나눠줘", 80000, "4명이 나누면 한 사람 20,000원이에요."], ["저녁 80000원 30명 정산", 80000, "30명이 나누면 한 사람 약 2,667원이에요."], ["저녁 80000원 4명정산", 80000, "4명이 나누면 한 사람 20,000원이에요."],
-  ["저녁 80000원 4명", 80000, ""], ["저녁 80000원 정산", 80000, ""], ["저녁 80000원 1명 정산", 80000, ""], ["저녁 80000원 31명 정산", 80000, ""], ["저녁 80000원 어른 4명 아이 2명 정산", 80000, ""], ["저녁 20000원씩 4명 정산", 20000, ""], ["저녁 4명 정산 내 몫 20000원", 20000, ""], ["저녁 80000원 4명 정산 완료", 80000, ""], ["저녁 80000원 4명 정산금", 80000, ""], ["저녁 80000원 4명 정산함", 80000, ""], ["떡볶이 4인분 20000원 정산", 20000, ""], ["4인실 80000원 정산", 80000, ""], ["피자 30000원 3명 나눠 먹음", 30000, ""], ["껌 3원 4명 정산", 3, ""], ["저녁 4명 정산", 0, ""]]) {
+  ["저녁 80000원 4명", 80000, ""], ["저녁 80000원 정산", 80000, ""], ["저녁 80000원 1명 정산", 80000, ""], ["저녁 80000원 31명 정산", 80000, ""], ["저녁 80000원 어른 4명 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 4명과 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 셋 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 2명 아이 둘 정산", 80000, ""], ["저녁 80000원 4명이랑 2명 정산", 80000, ""], ["저녁 80000원 5명 빼고 4명 정산", 80000, ""], ["각자 20000원 저녁 4명 정산", 20000, ""], ["각각 20000원 저녁 4명 정산", 20000, ""], ["각 20000원 저녁 4명 정산", 20000, ""], ["한 사람 20000원 저녁 4명 정산", 20000, ""], ["한 명 20000원 저녁 4명 정산", 20000, ""], ["1인 20000원 저녁 4명 정산", 20000, ""], ["떡볶이 4인분 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["인각사 저녁 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["넷마블 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["저녁 20000원씩 4명 정산", 20000, ""], ["저녁 4명 정산 내 몫 20000원", 20000, ""], ["저녁 80000원 4명 정산 완료", 80000, ""], ["저녁 80000원 4명 정산금", 80000, ""], ["저녁 80000원 4명 정산함", 80000, ""], ["떡볶이 4인분 20000원 정산", 20000, ""], ["4인실 80000원 정산", 80000, ""], ["피자 30000원 3명 나눠 먹음", 30000, ""], ["껌 3원 4명 정산", 3, ""], ["저녁 4명 정산", 0, ""]]) {
   eq(kakaoSplitShareLineV229188(text, amount), want, `B 셈: ‘${text}’`);
 }
+// 사람 수로 보이는 말이 하나 더 있으면(조사가 붙어도) 셈하지 않는다. 한 사람 몫을 적은 말도 그렇다.
+for (const other of ["1명과", "12명이서", "2명이", "3명은", "2명에", "2사람", "3인이서", "3인과", "5인", "한 명", "두 명", "세명", "네 사람", "다섯 명", "여섯명", "일곱 명", "여덟 명", "아홉 명", "열 명", "두 분", "세 분이", "세 분과", "두 분께", "하나", "둘", "셋", "넷", "다섯", "여섯", "둘이", "셋과", "둘하고", "둘은", "둘도"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 어른 ${other} 4명 정산`, 80000), "", `B 사람 수가 둘: ‘어른 ${other} 4명’`);
+for (const own of ["각자", "각각", "각", "한 사람", "한사람", "한 명", "한명이", "한 사람은", "한 명은", "한 사람에", "한 사람이", "한 사람는", "한 사람 몫", "한 사람몫", "1인", "1명", "1 사람", "인당", "명당", "사람당", "내 몫", "제 몫", "나의 몫", "내 거"]) eq(kakaoSplitShareLineV229188(`저녁 ${own} 20000원 4명 정산`, 20000), "", `B 한 사람 몫을 적은 말: ‘${own} 20000원’`);
+for (const word of ["빼고", "제외"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 민수 ${word} 4명 정산`, 80000), "", `B 누구를 뺀 말: ‘${word}’`);
+for (const near of ["4인분", "4인실", "4인용", "2인조", "각도기", "한우", "두부", "둘레길", "셋톱", "넷플릭스", "하나로마트", "다섯손가락", "열무", "세트", "네네치킨", "분식"]) eq(kakaoSplitShareLineV229188(`${near} 80000원 4명 정산`, 80000), "4명이 나누면 한 사람 20,000원이에요.", `B 사람 수가 아닌 말: ‘${near}’`);
 for (const [way, room] of [["1:1", false], ["단톡방", true]]) await scene(async (fx, tell) => {
   await tell("생수 910원");
   const saved = async (text, line, row) => { const count = fx.db.transactions.length, reply = await tell(text); eq(fx.db.transactions.slice(count).map((item) => `${item.transaction_date} ${item.type} ${item.amount} ${item.memo}`), row ? [row] : [], `B ${way} ‘${text}’ 저장은 적은 금액 그대로`); eq(reply.text.match(/[^\n]*한 사람 [^\n]*/g), line ? [line] : null, `B ${way} ‘${text}’ 한 줄`); return reply; };
@@ -76,6 +101,7 @@ for (const [way, room] of [["1:1", false], ["단톡방", true]]) await scene(asy
   await saved("저녁 80000원 4명 정산", "", ""); // 같은 기록을 막은 답에는 붙이지 않는다
   const ask = await saved("야식 60000원 4명 엔빵", "4명이 나누면 한 사람 15,000원이에요.", ""); ok(ask.text.startsWith("여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n4명이 나누면 한 사람 15,000원이에요.\n내가 낸 금액만 다시 보내 주세요."), `B ${way} 되묻는 답의 차례`, ask.text);
   await saved("야식 60000원 엔빵", "", "");
+  await saved("수입 회비 60000원 4명 엔빵", "", ""); // 받은 돈에는 셈을 붙이지 않는다
 }, { room });
 
 // ── C 카카오 로그인: 차례로 기다리는 걸음 수(앞 판 27·12)와 답·쿠키·실패의 갈래 ──
@@ -88,7 +114,7 @@ function steps() {
   const stop = intercept(async ({ forward }) => { at = real.now(); await new Promise((go) => held.push(go)); return forward(); });
   return () => { clearTimeout(timer); stop(); held.splice(0).forEach((go) => go()); return waves; };
 }
-async function login(name, { ua = PHONE, warm = false, hook = null, want, waves = 0 }) {
+async function login(name, { ua = PHONE, warm = false, hook = null, want, waves = 0, agreed = null }) {
   await withClock(DAY, () => fixture((fx) => quietly(async () => {
     resetIsolate();
     Object.assign(fx.env, { KAKAO_SKILL_SECRET: "validate-v229188-login-secret", KAKAO_LOGIN_ENABLED: "1", KAKAO_REST_API_KEY: "qa", PUBLIC_BASE_URL: BASE, KAKAO_REDIRECT_URI: `${BASE}/auth/kakao/callback`, KAKAO_ACCOUNT_LINK_ENABLED: "1", AB_IDENTITY_LINKS_LOOKUP: "" });
@@ -102,13 +128,14 @@ async function login(name, { ua = PHONE, warm = false, hook = null, want, waves 
       const jar = new Map(); const go = async (path) => { const reply = await app.fetch(new Request(new URL(path, BASE).href, { headers: { "user-agent": ua, accept: "text/html", "sec-fetch-mode": "navigate", cookie: [...jar].map(([key, value]) => `${key}=${value}`).join("; ") } }), fx.env, { waitUntil() {}, passThroughOnException() {} }); for (const line of reply.headers.getSetCookie()) { const pair = line.split(";")[0], cut = pair.indexOf("="); jar.set(pair.slice(0, cut), pair.slice(cut + 1)); } return reply; };
       const state = new URL((await go("/auth/kakao/start")).headers.get("location")).searchParams.get("state");
       const broken = measured && hook ? intercept(hook) : () => {}, count = measured && waves ? steps() : () => 0;
-      const reply = await go(`/auth/kakao/callback?code=qa&state=${encodeURIComponent(state)}`); const walked = count(); broken();
-      return { walked, seen: [reply.status, reply.headers.get("location") || "", ...["ab_user", "ab_bk", "ab_cs"].map((key) => { const value = jar.get(key); return key === "ab_user" ? (value ? "세션" : "-") : value === undefined ? "-" : value || "지움"; })] };
+      const reply = await go(`/auth/kakao/callback?code=qa&state=${encodeURIComponent(state)}`); const walked = count(), told = fx.db.accountbook_settings.some((row) => String(row.key || row.setting_key || "").startsWith("consent:")); broken();
+      return { walked, told, seen: [reply.status, reply.headers.get("location") || "", ...["ab_user", "ab_bk", "ab_cs"].map((key) => { const value = jar.get(key); return key === "ab_user" ? (value ? "세션" : "-") : value === undefined ? "-" : value || "지움"; })] };
     };
     const stay = (reason) => { ok(false, `C ${name}: 처리되지 않은 거절`, String(reason?.message || reason)); }; process.on("unhandledRejection", stay);
     try {
       if (warm) await once(false);
       const result = await once(true); eq(result.seen, want, `C ${name}: 답·쿠키`);
+      if (agreed !== null) eq(result.told, agreed, `C ${name}: 답할 때 안내 확인 기록이 끝나 있다`);
       if (waves) ok(result.walked <= waves && result.walked > 3, `C ${name}: 차례로 기다린 걸음 ${waves} 안`, `${result.walked}걸음`);
       await new Promise((done) => setTimeout(done, 5));
     } finally { server(); process.off("unhandledRejection", stay); resetIsolate(); }
@@ -123,6 +150,11 @@ await login("새 계정(바깥 브라우저)", { ua: CHROME, want: [303, "/my/ho
 await login("안내 확인 기록을 남기지 못함", { hook: fail("POST /rest/v1/accountbook_settings", "consent:"), want: [303, "/app", "세션", "0", "지움"] });
 await login("안내 확인 기록을 읽지 못함", { warm: true, hook: fail("GET /rest/v1/accountbook_settings", "consent:"), want: [303, "/my", "세션", "0", "지움"] });
 await login("가계부 목록을 읽지 못함", { warm: true, hook: fail("GET /rest/v1/household_members"), want: [500, "", "-", "-", "-"] });
+// 새 계정의 안내 확인 기록이 늦고 그 사이 다른 일이 실패해도, 기록을 마친 뒤에 답한다
+const lateConsent = (hook) => async (call) => { if (call.method === "POST" && /accountbook_settings/.test(call.url.pathname) && String(call.init.body || "").includes("consent:")) await new Promise((done) => setTimeout(done, 60)); return hook(call); };
+await login("새 계정인데 가계부 목록을 읽지 못함", { hook: lateConsent(fail("GET /rest/v1/household_members")), want: [500, "", "-", "-", "-"], agreed: true });
+await login("새 계정인데 세션 판을 읽지 못함", { hook: lateConsent(fail("GET /rest/v1/accountbook_user_security")), want: [500, "", "-", "-", "-"], agreed: true });
+await login("새 계정이고 기록이 늦음", { hook: lateConsent(async () => null), want: [303, "/app", "세션", "0", "1"], agreed: true });
 await login("잇기 제안을 읽지 못함", { warm: true, hook: fail("GET /rest/v1/accountbook_settings", "kakao_login_link_offers"), want: [303, "/my", "세션", "0", "1"] });
 await login("새 계정인데 잇기 제안을 읽지 못함", { hook: fail("GET /rest/v1/accountbook_settings", "kakao_login_link_offers"), want: [303, "/my/households?first=1#create", "세션", "0", "1"] });
 await login("세션 판을 읽지 못함", { warm: true, hook: fail("GET /rest/v1/accountbook_user_security"), want: [500, "", "-", "-", "-"] });

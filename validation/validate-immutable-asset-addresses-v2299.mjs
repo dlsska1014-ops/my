@@ -30,8 +30,8 @@ const PINNED = {
   // V22.9.188(외화 한 줄 — 함께 고친 결함): 공용 입력 판정(foreignCurrencyAmountIn — 나라 이름·낱말·영문 코드가 붙은 돈)이 바뀌어 그것을 인라인으로 싣는 홈 셸·홈 스크립트의 두 주소를 v229188 로 올렸다. 옛 주소 둘(운영
   // V22.9.187 의 것)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 예산 저장 띠(v229187)·분류 규칙·월급날 보기 CSS 는 바이트가 같아 그대로다. 새 주소 둘은 아직 운영에
   // 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
-  "/assets/mobile-home-shell-v229188.js": "d8249181c7348a4197dbea0e8969c33aee417697dba95385b64d412d2d9cb4fa",
-  "/assets/mobile-home-v229188.js": "4db0e1f57a04971400d9acb1db2fbf4120eb1154b9ceff75790527c7571f966c",
+  "/assets/mobile-home-shell-v229188.js": "8f2f95b2495658855c8e57e5fc8d2adb3800fb4457aed1fe482bfccfd0db1632",
+  "/assets/mobile-home-v229188.js": "0b5667309cefe336647f7d31428d9a6f8956c60b53dd44c561a96a59cd99a687",
   // V22.9.187(첫 10분 — 함께 고친 옛 읽기 오류): 공용 입력 판정(금액 moneyTokenSpans·구분 transactionTypeFromText·폭 접기 foldInputWidth)이 바뀌어 그것을 인라인으로 싣는 홈 셸·홈 스크립트와 공용 금액 판정을
   // 싣는 예산 저장 띠 스크립트의 세 주소를 v229187 로 올렸다. 옛 주소 셋(홈 셸·홈 스크립트 v229186 — 운영 V22.9.186, 예산 저장 띠 v229185 — V22.9.185 부터)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에
   // 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙(v229167)·월급날 보기 CSS 는 바이트가 같아 그대로다. 세 주소는 2026-12-26 12:35 부터 운영에 나갔다.

@@ -1901,7 +1901,7 @@ function kakaoGuardMoreV229126(text, rows) {
     const lone = splitHard && amounts() === 1 && !share;
     if ((splitHard && mine.length && amounts() >= 2 && !share) || (heads && !share) || lone) {
       // V22.9.188: 사람 수와 금액 하나를 적었으면 한 사람 몫을 셈해 보여 준다(저장하지 않는 것은 그대로다 — kakao/split-share-v229188.js).
-      const shareLine = rows.length === 1 && amounts() === 1 ? kakaoSplitShareLineV229188(t, rows[0].amount) : "";
+      const shareLine = rows.length === 1 && rows[0].type === "expense" && amounts() === 1 ? kakaoSplitShareLineV229188(t, rows[0].amount) : "";
       return ask("split", `여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n${shareLine ? `${shareLine}\n` : ""}내가 낸 금액만 다시 보내 주세요.\n예: 택시 6200원`);
     }
   }
