@@ -162,7 +162,8 @@ import {
   kakaoFirstCardReplyV229187, kakaoRoomEmptyV229187,
 } from "./first-minutes-v229187.js";
 import {
-  kakaoFxAskReplyV229188, kakaoFxOnV229188, kakaoFxWordTextV229188, readKakaoFxV229188,
+  kakaoFxAskReplyV229188, kakaoFxOnV229188, kakaoFxWithoutCodesV229188, kakaoFxWordTextV229188,
+  readKakaoFxV229188,
 } from "./fx-line-v229188.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
@@ -867,7 +868,8 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   }
   // V22.9.95 R-20: 외화 금액(‘커피 $100’·‘USD 100 커피’)이 하나라도 있는 말은 금액을 읽지 않고 되묻는다(직접·방 같은 입구). 예전에는 $ 를 지운
   // 숫자가 원화로 저장됐다(100원). 고치는 말·예산 말도 같다. 열린 수정 세션·단계 흐름은 그대로 두므로 원화로 다시 보내면 이어진다.
-  if (!settleBulkCommand && foreignCurrencyAmountIn(utterance)) { facts.early = "foreign"; return facts; }
+  // V22.9.188: 서버가 만든 무작위 값(확인 번호·초대코드·단추 표식)에 든 ‘5cad’ 는 돈이 아니다.
+  if (!settleBulkCommand && foreignCurrencyAmountIn(kakaoFxWithoutCodesV229188(utterance))) { facts.early = "foreign"; return facts; }
   // V22.9.181 R5: 이어 쓴 금액을 일부만 읽을 기록(‘적금 2천만3천원’·‘커피 500 000원’)은 날짜를 못 읽은 글처럼 먼저 되묻는다 — 열린 수정 창이 그 글을 값으로 읽지 않게.
   if (!notRecord && !editLikeUtterance && kakaoCutAmountV229181(utterance, preParsedList, { named: true })) { facts.early = "amount_cut"; return facts; }
   const strongTransactionInput = isStrongKakaoTransactionInput(commandText, preParsedList);

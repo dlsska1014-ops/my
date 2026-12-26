@@ -28,6 +28,17 @@ function kakaoFxOnV229188(env = {}) {
   return !/^(?:1|true|on|yes)$/i.test(String(env?.KAKAO_FX_DISABLED || "").trim());
 }
 
+// 서버가 만든 무작위 값(별도 구매 확인 번호·초대코드·분류 단추의 표식)에 우연히 든 ‘5cad’·‘7THB’ 는 돈이 아니다 — 그 값만 빼고 외화인지 본다(남은 글의 외화는 그대로 막는다).
+// 예전에는 확인 번호가 ‘…5cad’ 인 [별도 구매 확인] 단추와 초대코드 ‘AB7THB22’ 가 외화 안내로 막혔다(병합한 main 의 CI 가 무작위 번호로 찾음). 값만 온 말은 초대코드 모양(여덟 자, I·O·0·1 없음)이고
+// 금액과 통화 코드뿐인 글(‘23456CAD’)이 아닐 때만이다.
+function kakaoFxWithoutCodesV229188(text = "") {
+  const t = String(text || "").trim();
+  if (/^별도\s+(?:구매|기록)\s+(?:확인|취소|조회)\s+[a-f0-9]{16}$/.test(t)) return "";
+  if (/^(?:(?:가계부\s*)?참여|(?:단톡방\s*)?연결|(?:초대|참여)\s*코드|join)[\s:]+[A-Z0-9]{5,12}$/i.test(t)) return "";
+  if (/^[A-HJ-NP-Z2-9]{8}$/i.test(t) && !/^(?:\d+[A-Z]{3}|[A-Z]{3}\d+)$/i.test(t)) return "";
+  return t.replace(/ #[a-z0-9]{6}$/, "");
+}
+
 // 읽는 통화 열 가지. name = 답의 금액 뒤에 붙이는 이름, unit = 환율 줄의 왼쪽, per = 환율을 적는 단위, near = 2026-12 의 1단위 원 값(절반~두 배 밖의 값은 쓰지 않는다).
 const KAKAO_FX_V229188 = Object.freeze({
   JPY: { name: "엔", unit: "100엔", per: 100, near: 8.25, words: ["엔", "엔화", "円"] },
@@ -233,7 +244,7 @@ async function kakaoFxReplyV229188(env, { utterance = "", room = false, handlerS
   if (!kakaoFxOnV229188(env)) return null;
   const state = env?.__AB_KAKAO_REQUEST?.fxV229188 || null, fx = state?.fx || readKakaoFxV229188(utterance);
   // ‘3동 사람들’ 은 건물 번호일 수 있어 ‘동’ 은 큰 수일 때만 외화로 묻는다.
-  if (!fx) return foreignCurrencyAmountIn(utterance.replace(/(^|[^\d,.])(\d{1,4})(\s?)동/g, "$1$2$3 "), { words: true }) ? kakaoFxAskReplyV229188(env, { room }) : null;
+  if (!fx) return foreignCurrencyAmountIn(kakaoFxWithoutCodesV229188(utterance).replace(/(^|[^\d,.])(\d{1,4})(\s?)동/g, "$1$2$3 "), { words: true }) ? kakaoFxAskReplyV229188(env, { room }) : null;
   const receivedAtMs = Number(state?.receivedAtMs || 0), info = KAKAO_FX_V229188[fx.code];
   const budgetMs = boundedRuntimeNumber(env?.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
   const today = withKstNowAtV229153(receivedAtMs, () => formatDate(nowKstDate()));
@@ -254,6 +265,6 @@ async function kakaoFxReplyV229188(env, { utterance = "", room = false, handlerS
 // @build:exports-start
 export {
   KAKAO_FX_ASK_TEXT_V229188, kakaoFxAskReplyV229188, kakaoFxOnV229188, kakaoFxReplyV229188,
-  kakaoFxWordTextV229188, readKakaoFxV229188,
+  kakaoFxWithoutCodesV229188, kakaoFxWordTextV229188, readKakaoFxV229188,
 };
 // @build:exports-end
