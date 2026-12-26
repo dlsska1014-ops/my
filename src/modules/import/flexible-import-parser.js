@@ -9,6 +9,10 @@ import { htmlResponse, jsonResponse, redirectResponse } from "../runtime/http.js
 import { sha256Hex, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import {
+  IMPORT_FOREIGN_HEADER_V229159, IMPORT_LOCAL_HEADER_V229189, importAbroadColumnsV229189,
+  importCanceledCellV229189, importNotPaidHeaderV229189,
+} from "./statement-columns-v229189.js";
+import {
   fetchAdminRows, fetchHouseholdMembers, isRowLimitExceededError, isRowsChangedDuringReadError,
 } from "../data/households-members-rows.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
@@ -386,13 +390,24 @@ function canonicalImportHeaderField(value = "") {
 }
 
 function importColumnMetadata(headers = []) {
-  return headers.map((header) => {
+  const columns = headers.map((header) => {
     const key = normalizeImportHeader(header);
     const timeKey = (/[\[(]/.test(String(header)) ? normalizeImportHeader(String(header).replace(/\([^)]*\)|\[[^\]]*\]/g, "")) : key).replace(/(?:kst|utc|서울시간)$/, "");
     const timeOnly = /^(?:거래시간|사용시간|이용시간|승인시간|결제시간|시간|time|transactiontime)$/.test(timeKey);
     const field = timeOnly ? "time" : canonicalImportField(header);
-    return { key, field, original_money: ["amount", "income", "expense"].includes(field), exact: timeOnly ? "time" : canonicalImportHeaderField(header), foreign: /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(header)), local: /원화|KRW|won|\(원\)|\[원\]/i.test(String(header)) };
+    return { key, field, original_money: ["amount", "income", "expense"].includes(field), exact: timeOnly ? "time" : canonicalImportHeaderField(header), foreign: IMPORT_FOREIGN_HEADER_V229159.test(String(header)), local: IMPORT_LOCAL_HEADER_V229189.test(String(header)) };
   });
+  // V22.9.189 ①: 낸 돈의 금액 열이 따로 있는 표에서 할인·적립·세금 금액 열은 금액이 아니다(제외 열 — 열 연결 화면에서 직접 바꿀 수 있다). 그 열뿐인 표는 예전 그대로다.
+  const notPaid = (column) => IMPORT_MONEY_FIELDS.has(column.field) && importNotPaidHeaderV229189(column.key);
+  if (columns.some((column) => IMPORT_MONEY_FIELDS.has(column.field) && !column.foreign && !notPaid(column))) for (const column of columns) if (notPaid(column)) column.field = "ignore";
+  return columns;
+}
+
+// V22.9.189 ②: 이 줄에서 외화 금액이라 읽지 않을 금액 열(skipped)과, 채워진 금액이 통화 기호 열뿐인지(only). 규칙은 statement-columns-v229189.js.
+function importAbroadIndexesV229189(columns = [], headers = [], cells = []) {
+  const cell = (index) => String(cells[index] ?? "").trim();
+  const money = columns.flatMap((column, index) => IMPORT_MONEY_FIELDS.has(column?.field) && !column.foreign ? [{ index, header: headers[index], local: !!column.local, filled: !!cell(index) }] : []);
+  return importAbroadColumnsV229189(money, columns.some((column, index) => column?.field === "currency" && importForeignCurrencyCellV229181(cell(index))));
 }
 
 const IMPORT_EDITABLE_FIELDS = Object.freeze(["date", "amount", "type", "income", "expense", "memo", "category", "payment", "spender", "ignore"]);
@@ -636,7 +651,7 @@ function canonicalImportValue(obj = {}, field = "") {
   if (obj.__mapped === true) return "";
   for (const [key, value] of Object.entries(obj || {})) {
     if (key.startsWith("__")) continue;
-    if (["amount","income","expense"].includes(field) && /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(key)) continue;
+    if (["amount","income","expense"].includes(field) && IMPORT_FOREIGN_HEADER_V229159.test(key)) continue;
     if (canonicalImportField(key) === field && String(value ?? "").trim()) return String(value).trim();
   }
   return "";
@@ -807,7 +822,6 @@ function importDateFromFreeText(text = "", options = {}, state = null) {
 // canonicalImportHeaderField)이나 열 연결에서 수입·지출 금액으로 지정한 칸뿐이다(두 경우 모두 칸의 exact 가 field 와 같다). ‘입금상태’·‘입금계좌’·
 // ‘입금은행’ 처럼 ‘입금’ 이 든 금액 아닌 칸은 열 연결이 예전처럼 수입 칸으로 어림해 읽어도 통장 꼴을 만들지 않는다 — 처음 고침은 빈 ‘입금상태’ 칸 하나로
 // ‘승인금액’ 하나뿐인 카드 명세서를 통장 꼴로 보아 ‘수입·카드취소 10,000’ 을 지출 후보로 바꿨다(관리자 길은 저장하지 않았다).
-const IMPORT_FOREIGN_HEADER_V229159 = /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i;
 function importBankbookColumnsV229159(columns = [], headers = []) {
   const has = (field) => safeArray(columns).some((column, index) => column?.field === field && column.exact === field && !column.foreign && !IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")));
   return has("income") && has("expense");
@@ -834,10 +848,10 @@ function importPickMoneyV229159(incomeInfo = {}, expenseInfo = {}, amountInfo = 
 // 부호 추론에서 한 행의 수입·지출·금액 칸마다 값을 읽을 칸 번호(없으면 -1). 가져오기 객체(importObjectFromHeaders)가 행 해석에 넘기는 값과 같은 칸을
 // 고른다 — 외화 칸은 빼고, 값이 든 첫 칸, 원화 표시 칸(local)이 있으면 그 칸.
 function importMoneyColumnIndexesV229159(columns = [], headers = [], cells = []) {
-  const indexes = { income: -1, expense: -1, amount: -1 };
+  const indexes = { income: -1, expense: -1, amount: -1 }, abroad = importAbroadIndexesV229189(safeArray(columns), headers, cells);
   safeArray(columns).forEach((column, index) => {
     const field = column?.field;
-    if (!["income", "expense", "amount"].includes(field) || column.foreign || IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? ""))) return;
+    if (!["income", "expense", "amount"].includes(field) || column.foreign || IMPORT_FOREIGN_HEADER_V229159.test(String(headers[index] ?? "")) || abroad.only || abroad.skipped.has(index)) return;
     if (!String(cells[index] ?? "").trim()) return;
     if (column.local || indexes[field] < 0) indexes[field] = index;
   });
@@ -1137,7 +1151,7 @@ function importRejection(code = "unsupported_row", rowNumber = 0, raw = "") {
 
 function importObjectFromHeaders(headers = [], cells = [], columns = importColumnMetadata(headers), backup = false, sourceRow = null) {
   const obj = Object.assign(Object.create(null), { __canonical: Object.create(null), __mapped: true, __backup: backup === true, __has_date: columns.some((column) => column.field === "date"), __has_money: columns.some((column) => IMPORT_MONEY_FIELDS_V229181.has(column.field) && !column.foreign), __context: [], __headers: headers, __cells: cells });
-  const localMoney = new Set();
+  const localMoney = new Set(), abroad = importAbroadIndexesV229189(columns, headers, cells);
   let dateIndex = -1;
   headers.forEach((header, index) => {
     const column = columns[index];
@@ -1148,6 +1162,9 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     const moneyField = ["amount", "income", "expense"].includes(field);
     const foreign = column.foreign;
     if (foreign && (moneyField || column.original_money || /금액|amount|통화|currency/i.test(String(header)))) { obj.__foreign_money = true; return; }
+    if (moneyField && abroad.only) { obj.__foreign_money = true; return; } // V22.9.189 ②
+    if (abroad.skipped.has(index)) return;
+    if (!backup && (!field || field === "ignore") && importCanceledCellV229189(column.key, cell)) obj.__canceled = true; // V22.9.189 ③
     obj[key] = value;
     const local = moneyField && column.local;
     if (["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(field)) obj.__context.push(value);
@@ -1478,7 +1495,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   let refundFlipped = false;
   // V22.9.79 감사 E-15: 이 앱이 내보낸 백업 CSV 는 구분(수입·지출)이 이미 정해져 있고 취소·환불 표기를 풀어 읽을 파일이 아니므로 메모의 ‘취소’
   // 같은 말로 확인 필요 표시를 하지 않는다(예전에는 그런 행이 기본 선택에서 빠져 복원 때 조용히 빠졌다).
-  const cancellation = !backup && /취소|승인취소|결제취소|cancel(?:led|lation)?|refund/i.test(contextText) && !/취소\s*수수료/.test(contextText);
+  // V22.9.189 ③: 승인상태·취소여부 칸이 취소면(그 칸은 글에 들어 있지 않다) 취소 말이 든 줄과 같게 확인할 줄로 둔다.
+  const cancellation = !backup && (obj.__canceled === true || /취소|승인취소|결제취소|cancel(?:led|lation)?|refund/i.test(contextText) && !/취소\s*수수료/.test(contextText));
   if (cancellation && !chosen.negative) warnings.push("취소 거래입니다. 원거래·취소 금액과 구분을 확인한 뒤 직접 선택하세요.");
   const genericNegative = chosen.negative && !String(typeVal || "").trim() && !forcedType;
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지

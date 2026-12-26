@@ -238,6 +238,7 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     ]);
     const shifted = shift ? kakaoShiftedByUndoV229185(previous, { ...shift, repeat: true }) : null;
     if (shifted) throw Object.assign(new Error("kakao_delete_shifted"), { kakaoDeleteShifted: shifted });
+    if (shift?.shownV229189) throw Object.assign(new Error("kakao_delete_shown"), { kakaoDeleteShifted: { shownV229189: shift.shownV229189 } }); // V22.9.189: 다른 분이 지웠거나 날짜를 옮겨 당겨진 번호
     const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);

@@ -78,6 +78,7 @@ export async function runScenes({ check, assert }, scenes) {
       const state = () => ({ rows: new Map(fx.db.transactions.map((row) => [row.id, sceneRow(row)])), owner: new Map(fx.db.transactions.map((row) => [row.id, `${row.household_id} ${row.user_id}`])), budgets: new Map(fx.db.accountbook_budgets.map((row) => [`${row.month} ${row.category === "__total" ? "전체" : row.category}`, Number(row.amount)])),
         names: settings(/^member_aliases:/), settled: settings(/settle/), households: fx.db.households.length });
       let last = null;
+      const known = new Set(fx.db.transactions.map((row) => row.id)); // 한 번이라도 있던 기록 — 되살린 기록은 만든 때를 그대로 지킨다(실제 DB 와 같다, V22.9.189)
       for (const step of scene.steps[index]) {
         const wait = step.match(/^\((\d+)(초|분) 뒤\)$/);
         if (wait) { offset += Number(wait[1]) * (wait[2] === "분" ? 60e3 : 1e3); continue; }
@@ -94,7 +95,7 @@ export async function runScenes({ check, assert }, scenes) {
         const before = state(), reply = await say(fx, send, { room, ...(other ? { user: "v185-other" } : {}) }), after = state(), changes = [], savedAt = new Date(Date.now()).toISOString(); // 한꺼번에 저장한 기록은 저장한 때가 같다(DB 의 now())
         last = reply;
         for (const [id, text] of before.rows) if (!after.rows.has(id)) changes.push(`－${text}`); else if (after.rows.get(id) !== text) changes.push(`～${text} → ${after.rows.get(id)}`);
-        for (const [id, text] of after.rows) if (!before.rows.has(id)) { changes.push(`＋${text}`); fx.db.transactions.find((row) => row.id === id).created_at = savedAt; }
+        for (const [id, text] of after.rows) if (!before.rows.has(id)) { changes.push(`＋${text}`); if (!known.has(id)) fx.db.transactions.find((row) => row.id === id).created_at = savedAt; known.add(id); }
         for (const [id, who] of before.owner) if (after.owner.has(id) && after.owner.get(id) !== who) changes.push(`낸 사람·가계부 바뀜 ${after.rows.get(id)}`);
         for (const [key, amount] of after.budgets) if (before.budgets.get(key) !== amount) changes.push(`예산 ${key} ${amount}`);
         for (const key of before.budgets.keys()) if (!after.budgets.has(key)) changes.push(`예산 ${key} 없어짐`);

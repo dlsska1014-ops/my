@@ -40,6 +40,7 @@ settings/payment-assets.js
 settings/reserve-plans.js
 admin/category-guide-pages.js
 admin/bulk-and-return-paths.js
+import/statement-columns-v229189.js
 import/flexible-import-parser.js
 data/households-members-rows.js
 admin/dashboard-page.js
@@ -150,6 +151,7 @@ kakao/response-builders.js
 kakao/manual-guides.js
 kakao/edit-vocabulary.js
 kakao/shifted-number-v229185.js
+kakao/shown-number-v229189.js
 kakao/edit-session-v4.js
 kakao/edit-state-machine.js
 kakao/edit-flow-v4.js
