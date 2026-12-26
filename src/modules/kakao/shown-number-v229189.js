@@ -10,7 +10,7 @@ const KAKAO_SHOWN_OTHERS_HOLD_MS_V229189 = 20 * 1000;
 const KAKAO_SHOWN_ASK_HOLD_MS_V229189 = 1500;
 const KAKAO_SHOWN_TALKS_MAX_V229189 = 300, KAKAO_SHOWN_DAYS_MAX_V229189 = 3, KAKAO_SHOWN_NUMBER_MAX_V229189 = 99;
 
-// 대화 → { days: Map(날짜 → Map(번호 → { id, at, was, hold, by })), looked: Map(사람 → { date, at }), last: { date, at } }
+// 대화 → { days: Map(날짜 → Map(번호 → { id, at, was, hold, by }) + gone(지운 기록의 id)), looked: Map(사람 → { date, at }), last: { date, at } }
 const KAKAO_SHOWN_V229189 = globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229189 || (globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229189 = new Map());
 const kakaoShownKeyV229189 = ({ room = "", userKey = "", householdId = "" } = {}) => `${room ? `room:${room}` : `user:${userKey}`}|${householdId}`;
 
@@ -37,6 +37,7 @@ function rememberKakaoShownListV229189(talk = {}, date = "", rows = [], at = Dat
   if (!date) return;
   const day = kakaoShownDayV229189(talk, date, at);
   day.clear();
+  day.gone = null;
   rows.slice(0, KAKAO_SHOWN_NUMBER_MAX_V229189).forEach((row, index) => { if (row?.id) day.set(index + 1, { id: String(row.id), at }); });
 }
 
@@ -44,14 +45,19 @@ function rememberKakaoShownListV229189(talk = {}, date = "", rows = [], at = Dat
 function rememberKakaoShownNumberV229189(talk = {}, date = "", seq = 0, row = null, { asked = false, deleted = "", at = Date.now() } = {}) {
   if (!date || !(Number(seq) >= 1) || Number(seq) > KAKAO_SHOWN_NUMBER_MAX_V229189) return;
   const day = kakaoShownDayV229189(talk, date, at), before = day.get(Number(seq));
+  if (row?.id) day.gone?.delete(String(row.id));
+  if (deleted) (day.gone || (day.gone = new Set())).add(String(deleted));
   if (!row?.id && !deleted) { day.delete(Number(seq)); return; }
   const was = deleted || (asked ? before?.id : "") || "";
   day.set(Number(seq), { id: String(row?.id || ""), at, ...(was ? { was: String(was), hold: asked ? KAKAO_SHOWN_ASK_HOLD_MS_V229189 : KAKAO_SHOWN_OTHERS_HOLD_MS_V229189, by: asked ? "" : String(talk.userKey || "") } : {}) });
 }
 
-// 수정 창에서 지운 기록: 그날 목록을 읽지 않아 번호를 이어받은 기록을 모른다 — 앞서 본 다음 번호의 기록이 그것이다(본 적이 없으면 그 번호를 비운다).
+// 수정 창에서 지운 기록: 그날 목록을 읽지 않아 번호를 이어받은 기록을 모른다 — 앞서 본 뒤 번호 가운데 아직 지우지 않은 첫 기록이 그것이다(사이에 본 적이 없는 번호가 있으면 비운다).
+// 뒤 번호의 기억은 당기지 않는다: 앞서 본 목록의 번호로 보낸 말을 알아보는 데 쓴다.
 function rememberKakaoShownDeletedV229189(talk = {}, date = "", seq = 0, deleted = "", at = Date.now()) {
-  const next = KAKAO_SHOWN_V229189.get(kakaoShownKeyV229189(talk))?.days.get(date)?.get(Number(seq) + 1);
+  const day = KAKAO_SHOWN_V229189.get(kakaoShownKeyV229189(talk))?.days.get(date);
+  let after = Number(seq) + 1, next = day?.get(after);
+  while (next?.id && (next.id === String(deleted) || day.gone?.has(next.id))) next = day.get(after += 1);
   rememberKakaoShownNumberV229189(talk, date, seq, next?.id && at - next.at < KAKAO_SHOWN_WINDOW_MS_V229189 ? { id: next.id } : null, { deleted, at });
 }
 
@@ -83,7 +89,7 @@ function kakaoShownSameDayV229189(seen, talk, { date, seq, rows, amount, now }) 
 }
 // @build:exports-start
 export {
-  kakaoShownMismatchV229189, rememberKakaoShownDeletedV229189, rememberKakaoShownListV229189,
-  rememberKakaoShownNumberV229189,
+  kakaoShownDayV229189, kakaoShownMismatchV229189, rememberKakaoShownDeletedV229189,
+  rememberKakaoShownListV229189, rememberKakaoShownNumberV229189,
 };
 // @build:exports-end

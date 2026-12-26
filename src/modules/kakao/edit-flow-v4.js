@@ -36,8 +36,8 @@ import {
   kakaoDayListSeenAtV229185, rememberKakaoDayListSeenV229185,
 } from "./shifted-number-v229185.js";
 import {
-  kakaoShownMismatchV229189, rememberKakaoShownDeletedV229189, rememberKakaoShownListV229189,
-  rememberKakaoShownNumberV229189,
+  kakaoShownDayV229189, kakaoShownMismatchV229189, rememberKakaoShownDeletedV229189,
+  rememberKakaoShownListV229189, rememberKakaoShownNumberV229189,
 } from "./shown-number-v229189.js";
 import {
   KAKAO_AUDIT_ACTOR_KIND, clearKakaoEditSessionHintV229126, dailySeqForKakaoRow,
@@ -1066,7 +1066,7 @@ function kakaoShiftedNumberReplyV229185(env, ctx, raw = "", target = {}, shifted
   const verb = erase ? "지우기" : "고치기", opened = erase ? "" : kakaoDateEditRestV229185(raw), example = commandFor(shifted.was[0] || picks[0]);
   const guide = shifted.repeated ? `이 기록도 지우려면 ‘${example}’처럼 보내 주세요. 같은 답이 또 오면 20초쯤 뒤에 보내 주세요.`
     : opened ? `맞는 기록의 지금 번호로 ‘${example}’을 보낸 뒤, 이어서 ‘${opened}’처럼 보내 주세요.`
-    : shifted.byDayV229189 && shifted.current && shifted.was.length ? `맞는 쪽을 ‘${example}’ 또는 ‘${commandFor(picks[0])}’처럼 보내 주세요.` // V22.9.189
+    : shifted.byDayV229189 && picks.length > 1 ? `맞는 쪽을 ${[...shifted.was, ...picks.slice(0, picks.length - shifted.was.length)].map((pick) => `‘${commandFor(pick)}’`).join(" 또는 ")}처럼 보내 주세요.` // V22.9.189
     : `${erase ? "맞는 기록의 지금 번호와 금액으로" : "맞는 기록의 지금 번호로"} ‘${example}’처럼 보내 주세요.`;
   const labels = picks.map(({ row }) => `${String(row.memo || row.category || "기록").replace(/\s+/g, " ").trim().slice(0, 8)} ${verb}`);
   const clear = new Set(labels).size === labels.length;
@@ -1107,12 +1107,17 @@ async function kakaoShownNumberAskV229189(env, ctx, raw = "", target = {}, rows 
     if (!was.length) return null;
     if (current && !names(current)) current = null;
   }
+  // 보일 기록이 하나도 없으면 부르는 곳의 ‘번호를 찾지 못했어요’ 답이 맞다.
+  if (!current && !was.length) return null;
   const now = rows[seq - 1], at = ({ row, seq: n }, date) => { const moved = String(row.transaction_date || "") !== String(date || ""); return n === seq && !moved ? "" : ` (지금 ${moved ? kakaoEditDayPrefixV4(row.transaction_date) || "오늘 " : ""}${twoDigitSeq(n)}번)`; };
-  return kakaoShiftedNumberReplyV229185(env, ctx, raw, target, { current, was, byDayV229189: byDay, shownV229189: [
+  const reply = kakaoShiftedNumberReplyV229185(env, ctx, raw, target, { current, was, byDayV229189: byDay, shownV229189: [
     byDay ? `앞서 ${seenDay}기록의 번호를 봐서 어느 날의 ${no}번인지 몰라 ${yet}` : `그사이 ${day}번호가 바뀌었어요. 어느 기록인지 몰라 ${yet}`,
     now ? `${byDay ? "오늘" : "지금"} ${no}번: ${kakaoRowShortV229185(now)}` : `${byDay ? "오늘은" : "지금은"} ${no}번 기록이 없어요.`,
     ...seen.map(({ label, date, pick }) => (pick ? `앞서 본 ${label}${no}번: ${kakaoRowShortV229185(pick.row)}${at(pick, date)}` : `앞서 본 ${label}${no}번 기록은 지금 ${label || day || "오늘 "}목록에 없어요.`)),
   ] }, { erase });
+  // 어느 날인지 물은 뒤에는 앞서 본 날이 그대로다: 오늘 기록을 함께 보였어도 같은 말을 다시 보내면 또 묻는다(물음에 적은 오늘 기록이 마지막이 되어 딴 기록이 바뀌었다).
+  if (byDay) kakaoShownDayV229189(kakaoShownTalkV229189(ctx), found.day);
+  return reply;
 }
 
 // V22.9.135 N-2: 다른 사람의 기록이 있으면 기록 줄에 붙일 이름표(구성원 명단 — 저장 답·웹과 같은 이름 규칙 memberNameMap)를 읽기 시작한다.
