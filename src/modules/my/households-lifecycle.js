@@ -812,11 +812,12 @@ async function handleMyHouseholdDelete(request, env) {
   }
 }
 
-async function removeMemberAlias(env, householdId = "", userId = "") {
+// V22.9.188: held = 부르는 쪽이 이미 쥔 같은 가계부 잠금({ assertFresh }). 잠금 안에서 부르면서 다시 잡으려 하면 늘 ‘바쁨’ 이라 별명이 남았다(관리 화면의 내보내기).
+async function removeMemberAlias(env, householdId = "", userId = "", held = null) {
   const hid = String(householdId || "").trim();
   const uid = String(userId || "").trim();
   if (!hid || !uid) return false;
-  return withHouseholdSettingsRmw(env, hid, async ({ assertFresh }) => {
+  const remove = async ({ assertFresh }) => {
     const aliases = await fetchMemberAliasMap(env, hid, { strict: true });
     if (!Object.prototype.hasOwnProperty.call(aliases, uid)) return false;
     delete aliases[uid];
@@ -827,7 +828,8 @@ async function removeMemberAlias(env, householdId = "", userId = "") {
       body: JSON.stringify({ key: memberAliasSettingsKey(hid), value: JSON.stringify(aliases) }),
     });
     return true;
-  }, { missingHousehold: "noop", missingResult: false });
+  };
+  return held ? remove(held) : withHouseholdSettingsRmw(env, hid, remove, { missingHousehold: "noop", missingResult: false });
 }
 
 async function handleMyHouseholdLeave(request, env) {

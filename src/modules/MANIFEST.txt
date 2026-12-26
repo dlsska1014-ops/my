@@ -175,6 +175,8 @@ kakao/budget-buttons-v229181.js
 kakao/plain-talk-v229185.js
 kakao/ask-target-v229185.js
 kakao/first-minutes-v229187.js
+kakao/fx-line-v229188.js
+kakao/split-share-v229188.js
 nlu/transaction-parser.js
 nlu/amount-parser.js
 nlu/date-payment.js

@@ -37,7 +37,8 @@ ok(!/free_report_generate_failed[^;]*safeError\(err\)\}`\); stop = "error"; brea
 
 // ── ⑲ 관리자 강제 내보내기 정리 ────────────────────────────────────
 const th = read("src/modules/admin/transactions-households.js");
-ok(/member_removed[\s\S]{0,40}$|removeMemberAlias\(env, householdId, userId\)/.test(th) && th.includes("removeMemberAlias(env, householdId, userId)"), "⑲ 강제 내보내기가 removeMemberAlias 를 부른다");
+// V22.9.188: 이미 쥔 가계부 잠금을 넘긴다(넘기지 않아 별명이 남았다 — validate-v229188-small-fixes) — 단언의 뜻은 그대로.
+ok(th.includes("removeMemberAlias(env, householdId, userId, { assertFresh })"), "⑲ 강제 내보내기가 removeMemberAlias 를 부른다");
 // V22.9.162 Codex 처음 검토(P2 — 옛 선택 정리의 조건부 쓰기): 비우기는 읽은 값이 그대로일 때만(`{ ifValue: householdId }`) — 그 꼴도 받는다.
 ok(/clearKakaoSelectedHousehold\(env, userId(?:, \{ ifValue: householdId \})?\)/.test(th) && th.includes("getKakaoSelectedHouseholdId(env, userId)"), "⑲ 강제 내보내기가 카카오 선택 가계부도 정리한다");
 

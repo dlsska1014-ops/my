@@ -265,7 +265,7 @@ for (const [command, list, prep, after] of [
   }, { KAKAO_RESPONSE_BUDGET_MS: "200" });
 }
 
-// 조회의 늦은 답과 기록 분기(금액이 든 고치기)는 예전 그대로다.
+// 조회의 늦은 답은 예전 그대로다. 금액이 든 고치기는 V22.9.188 부터 기록 변경 확인 글이다(예전에는 기록으로도 읽혀 새 기록의 확인 글이었다).
 await scene(async (fx, net) => {
   await seed(fx);
   net.delayMs = SLOW_MS;
@@ -280,7 +280,7 @@ await scene(async (fx, net) => {
   net.delayMs = 0;
   await amountEdit.settle();
   t.eq(amountEdit.nlu, "deferred", "FC-1 ‘수정 01번 금액 13000’: 늦은 답");
-  t.eq(amountEdit.text, "기록 저장 확인이 조금 늦어지고 있어요 😊\n같은 내용을 다시 보내지 말고 잠시 뒤 ‘오늘기록’에서 확인해 주세요.", "FC-1 금액이 든 고치기: 기록 분기의 확인 안내(예전 그대로, 다시 보내라고 하지 않는다)");
+  t.eq(amountEdit.text, changeDeferredText("오늘기록"), "FC-1 금액이 든 고치기: 기록 변경 확인 안내(다시 보내라고 하지 않는다)");
   t.deepEq(amountEdit.buttons, [["오늘기록", "오늘기록"]], "FC-1 금액이 든 고치기: 단추는 ‘오늘기록’");
   t.eq(state(fx), JSON.stringify({ today: ["커피 13000", "택시 8000", "점심 12000"], yesterday: [] }), "FC-1 금액이 든 고치기: 뒤 작업이 끝나면 한 번 바뀐다");
 }, { KAKAO_RESPONSE_BUDGET_MS: "200" });

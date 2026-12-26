@@ -615,7 +615,8 @@ for (const path of ["direct", "room"]) {
     const lastOf = (list) => JSON.stringify(list[list.length - 1]);
     const label = `늦은 답 ${path} ‘${turns.join(" → ")}’`;
     check(() => eq(reply.nlu, "deferred", `${label}: 늦은 답 경로`), `late-gate ${path}`);
-    check(() => ok(!anyGuard(reply.text) && /^기록 저장 확인이 조금 늦어지고 있어요/.test(reply.text), `${label}: 안전망 안내가 아니라 늦어짐 안내 — ${JSON.stringify(reply.text.slice(0, 80))}`), `late-gate ${path}`);
+    // V22.9.188: 금액이 든 고치기는 새 기록의 확인 글이 아니라 기록 변경 확인 글이다.
+    check(() => ok(!anyGuard(reply.text) && (id === "late-edit-command" ? /^기록 변경 확인이 조금 늦어지고 있어요/ : /^기록 저장 확인이 조금 늦어지고 있어요/).test(reply.text), `${label}: 안전망 안내가 아니라 늦어짐 안내 — ${JSON.stringify(reply.text.slice(0, 80))}`), `late-gate ${path}`);
     check(() => eq(lastOf(late.addedPerTurn), "[]", `${label}: 새 기록 없음 — ${lastOf(late.addedPerTurn)}`), `late-gate ${path}`);
     check(() => eq(lastOf(late.addedPerTurn), lastOf(normal.addedPerTurn), `${label}: 새 기록이 보통 답과 같음`), `late-gate ${path}`);
     check(() => eq(lastOf(late.changedPerTurn), JSON.stringify(wantChanged), `${label}: 뒤 처리가 고친 기록 — ${lastOf(late.changedPerTurn)}`), `late-gate ${path}`);

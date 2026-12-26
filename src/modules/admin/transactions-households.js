@@ -1007,7 +1007,7 @@ async function handleAdminMemberRemove(request, env, hooks = {}) {
       const selectedId = await getKakaoSelectedHouseholdId(env, userId);
       // V22.9.162(Codex 처음 검토 P2 — 같은 꼴을 더 찾음): 읽은 값일 때만 비운다(그사이 카카오에서 새로 고른 선택을 덮지 않는다).
       if (String(selectedId) === householdId) await clearKakaoSelectedHousehold(env, userId, { ifValue: householdId });
-      await removeMemberAlias(env, householdId, userId);
+      await removeMemberAlias(env, householdId, userId, { assertFresh });
     } catch (cleanupErr) {
       rememberOpsEvent({ kind: "member_remove_cleanup_pending", severity: "warn", path: "/admin/member/remove", method: "POST", detail: "selection or alias cleanup pending" });
     }

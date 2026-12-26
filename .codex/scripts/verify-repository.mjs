@@ -12,9 +12,11 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_187.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_188.sha256",
 );
 const validationScripts = [
+  ["V22.9.188 외화 한 줄(읽는 꼴과 읽지 않는 꼴, 환산 금액과 저장 단추 — 단톡방·1:1·새 단톡방, 환율은 하루 한 번·받지 못함·이상한 값·늦음, 끄는 변수, 나라 이름이 붙은 돈은 그 수만큼의 원화로 저장하지 않음(카톡·웹), 저장소 호출 수, 카카오 규칙)", "validation/validate-v229188-fx-line.mjs"],
+  ["V22.9.188 작은 고침(‘예산 10만원 올려줘’ 는 바꾸지 않고 되물음, 여럿이 나눠 낸 돈의 한 사람 몫 한 줄, 카카오 로그인이 차례로 기다리는 걸음, 내보낸 사람의 별명, 금액이 든 고치기·지우기의 늦은 답)", "validation/validate-v229188-small-fixes.mjs"],
   ["V22.9.187 첫 10분(기록 없는 방의 첫 카드·예시보기·가계부 만들기 말, 첫 기록 답 두 말풍선과 [하나 더 기록], 이미 있는 방의 둘째 분, 쓸 수 없는 방, 이어지는 말, 메뉴의 [기록하기]와 관제 이름, 새 방의 첫 말 쉰여섯, 끄는 변수, 읽기 실패·늦음·저장 실패, DB 호출 수, 카카오 규칙, 1:1 은 그대로)", "validation/validate-v229187-first-minutes.mjs"],
   ["V22.9.187 옛 읽기 오류 고침(페이백·캐시백 만원, 9000원만 냄, 나온 값과 낸 돈, 급여가 나옴, 붙여 쓴 9000카드, 단위 없는 두 자리, 반품 배송료·비용 — 바뀐 말과 그대로여야 하는 말을 1:1·단톡방·웹 한 줄 입력에서 견줌)", "validation/validate-v229187-plain-read.mjs"],
   ["V22.9.186 평소 말 되돌림 고침(V22.9.185 의 새 문턱이 앞 판까지 맞게 읽던 말을 틀리게 저장하거나 되묻던 것 — 치료·정비 받은 거, 해·방·키·있던 돈 숫자, 값과 총액, 고치려는 말의 단추가 그 내용일 때만 고침, 쿠폰 안 씀·운동해야 하는데, 카드로 물은 합계, 붙여 쓴 단위·번호 발급·적립하고 산 것, 날짜가 든 고치려는 말의 안내, 웹 한 줄 입력)", "validation/validate-v229186-plain-fix.mjs"],
@@ -582,7 +584,8 @@ function run(command, args, label) {
 // V22.9.185: 평소 말·대화 흐름·웹 고침 검사 셋(validate-v229185-*)과 추적표 V185 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 51개의 기대값을 고쳤다. 하한 = 하네스 두 모드 182,769 / 182,761 중 작은 값.
 // V22.9.186: 평소 말을 바로잡은 검사(validate-v229186-plain-fix)와 추적표 V186 항목이 더해지고, 새 자산 주소와 바뀐 답에 맞춰 옛 검사 25개를 고쳤다. 하한 = 하네스 두 모드 190,189 / 190,181 중 작은 값.
 // V22.9.187: 첫 10분과 읽기 고침의 검사 둘(validate-v229187-*)과 추적표 V187 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 50개를 고쳤다. 하한 = 하네스 두 모드 197,062 / 197,054 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 197054;
+// V22.9.188: 외화 한 줄과 작은 고침의 검사 둘(validate-v229188-*)과 추적표 V188 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 35개를 고쳤다. 하한 = 하네스 두 모드 202,439 / 202,431 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 202431;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

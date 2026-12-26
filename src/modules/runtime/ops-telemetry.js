@@ -42,8 +42,9 @@ function nluDiagnosticFields(event = {}) {
   // V22.9.148: 못 알아들음(NO_MATCH)·금액 없음(NO_AMOUNT)·단추 이름만 온 답(BUTTON_LABEL)·인사(GREETING)·가계부 없는 사람의 첫 안내(FIRST_CONTACT)는
   // 답을 만든 곳이 적는 이름이다. 저장하는 줄에는 까닭 칸이 없어서 갈래마다 이름이나 결과를 달리한다(이름·초대·예산·가계부 안내 = NO_MATCH/clarify).
   // (markKakaoNluOutcomeV229148). 예전에는 모두 ‘알 수 없음’(UNKNOWN)에 섞였다.
+  // V22.9.188: 외화 말의 답(FX_LINE — 환산해 보여 준 답은 ok, 외화인데 읽지 못한 답은 clarify. kakao/fx-line-v229188.js).
   // V22.9.187: 설명서 화면의 이름 다섯(REPORT_GUIDE·RECURRING_GUIDE·WEB_GUIDE·TOGETHER_GUIDE·EXAMPLE_VIEW — kakao/manual-guides.js KAKAO_MANUAL_INTENTS_V229187)을 더했다.
-  const intents = ["EMPTY", "UNKNOWN", "EDIT", "MENU", "START", "CREATE_HOUSEHOLD", "JOIN_HOUSEHOLD", "HOUSEHOLD_SWITCH", "MEMBER_ALIAS_CHANGE", "INVITE_CODE_SHOW", "INVITE_MEMBER", "BUDGET_SETUP", "BUDGET_STATUS", "GROUP_LINK", "SETTLEMENT", "SETTLEMENT_RANGE", "SUMMARY", "RECENT_RECORDS", "INPUT_EXAMPLE", "EDIT_GUIDE", "KEYWORD_GUIDE", "RESERVE_GUIDE", "DATA_POLICY", "CANCEL", "HELP", "WEB_LINK", "REPORT_GUIDE", "RECURRING_GUIDE", "WEB_GUIDE", "TOGETHER_GUIDE", "EXAMPLE_VIEW", "TRANSACTION", "NO_MATCH", "NO_AMOUNT", "BUTTON_LABEL", "GREETING", "FIRST_CONTACT"];
+  const intents = ["EMPTY", "UNKNOWN", "EDIT", "MENU", "START", "CREATE_HOUSEHOLD", "JOIN_HOUSEHOLD", "HOUSEHOLD_SWITCH", "MEMBER_ALIAS_CHANGE", "INVITE_CODE_SHOW", "INVITE_MEMBER", "BUDGET_SETUP", "BUDGET_STATUS", "GROUP_LINK", "SETTLEMENT", "SETTLEMENT_RANGE", "SUMMARY", "RECENT_RECORDS", "INPUT_EXAMPLE", "EDIT_GUIDE", "KEYWORD_GUIDE", "RESERVE_GUIDE", "DATA_POLICY", "CANCEL", "HELP", "WEB_LINK", "REPORT_GUIDE", "RECURRING_GUIDE", "WEB_GUIDE", "TOGETHER_GUIDE", "EXAMPLE_VIEW", "TRANSACTION", "NO_MATCH", "NO_AMOUNT", "BUTTON_LABEL", "GREETING", "FIRST_CONTACT", "FX_LINE"];
   const reasons = ["generic_fallback", "guided_clarification", "handled", "save_failed", "save_uncertain", "safe_error_response", "handler_error", "no_match", "no_amount", "button_label"];
   const reason = String(event.reason || "");
   // V22.9.90: the natural-intent detector names these two HOUSEHOLD_CREATE/HOUSEHOLD_JOIN; the stored names (and the monitor labels) are the ones below.
@@ -361,6 +362,8 @@ const KAKAO_NLU_MARKS_V229148 = Object.freeze({
   // 줄은 메모 ‘서버 오류 수리비’ 에 오류로 셌다(V148:C-46). 그런 답은 만든 곳이 결과를 적는다. 이 둘은 이름(intent)을 바꾸지 않는다(빈 이름 —
   // skill-handler.js metricIntent 는 빈 표시 이름을 건너뛴다).
   flow_question: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),
+  fx_shown: Object.freeze({ intent: "FX_LINE", result: "ok", reason: "handled" }),
+  fx_ask: Object.freeze({ intent: "FX_LINE", result: "clarify", reason: "guided_clarification" }),
   // V22.9.153(Codex 검토 P2): 저장 직전 안전망이 저장하지 않고 되묻는 답(kakao/request-guards.js kakaoRecordGuardReplyV229120 — 예전 종류와 V22.9.153 의 새 종류 모두).
   // 앞 판들은 글로 읽어 ‘?’·고르는 말이 없는 안전망 답을 ok 로 셌다. 이름은 바꾸지 않는다(기록으로 읽힌 글이면 TRANSACTION 그대로).
   record_guard: Object.freeze({ intent: "", result: "clarify", reason: "guided_clarification" }),

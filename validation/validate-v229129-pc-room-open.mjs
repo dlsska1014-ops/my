@@ -791,7 +791,8 @@ await roomFixture(async (fx, { hh, server }) => {
   check(() => ok(!/makeUserSession|ab_user=/.test(body.slice(0, body.indexOf("// @build:exports-start"))), "원본: 방 표식 길은 세션을 만들지 않는다"), "entry no session");
   const oauth = read("src/modules/auth/kakao-oauth.js");
   const guardAt = oauth.indexOf("if (autoMode && !isKakaoTalkInAppBrowser(request)) {");
-  const sessionAt = oauth.indexOf("const session = await makeUserSession(env, user.id);");
+  // V22.9.188: 세션 문자열은 가계부 목록과 함께 만들기 시작해 두고, 쓰는(쿠키에 적는) 자리는 이 조건 뒤 그대로다. 만들기는 세션 판 읽기 하나와 서명뿐이라 아무 데도 남지 않는다.
+  const sessionAt = oauth.indexOf("const session = await sessionMaking;");
   const createAt = oauth.indexOf("if (emptyAccount && noLinkOffer && isKakaoTalkInAppBrowser(request)) {");
   check(() => ok(guardAt > 0 && createAt > guardAt && sessionAt > guardAt, "원본: 콜백의 ‘그 방을 읽을 수 있을 때만’ 조건이 가계부 만들기·세션 만들기보다 앞에 있다"), "callback guard order");
   check(() => ok(/const roomEntryAuto = [^;]*sec-fetch-site[^;]*!getCookie\(request, "ab_kakao_auto"\)[^;]*kakaoRoomQuietLoginEnabledV229129\(env\);/.test(oauth), "원본: 시작 처리의 PC 조건 = 방 표식 주소 + 바로 연 이동 + 되풀이 쿠키 없음 + 운영 스위치"), "start condition");
