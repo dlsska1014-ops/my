@@ -49,19 +49,30 @@ function rememberKakaoShownNumberV229189(talk = {}, date = "", seq = 0, row = nu
   day.set(Number(seq), { id: String(row?.id || ""), at, ...(was ? { was: String(was), hold: asked ? KAKAO_SHOWN_ASK_HOLD_MS_V229189 : KAKAO_SHOWN_OTHERS_HOLD_MS_V229189, by: asked ? "" : String(talk.userKey || "") } : {}) });
 }
 
+// 수정 창에서 지운 기록: 그날 목록을 읽지 않아 번호를 이어받은 기록을 모른다 — 앞서 본 다음 번호의 기록이 그것이다(본 적이 없으면 그 번호를 비운다).
+function rememberKakaoShownDeletedV229189(talk = {}, date = "", seq = 0, deleted = "", at = Date.now()) {
+  const next = KAKAO_SHOWN_V229189.get(kakaoShownKeyV229189(talk))?.days.get(date)?.get(Number(seq) + 1);
+  rememberKakaoShownNumberV229189(talk, date, seq, next?.id && at - next.at < KAKAO_SHOWN_WINDOW_MS_V229189 ? { id: next.id } : null, { deleted, at });
+}
+
 // rows = 지금 그날 목록(번호 순), bare = 날짜 없이 번호만 적은 말인가(‘오늘 삭제 01번’·번호와 금액을 적은 단추는 아니다).
 // amount = 번호와 함께 적은 금액(물은 답의 단추가 이 꼴이다). 금액이 어느 기록인지 알려 주므로, 앞서 본 기록이 그 금액으로 다른 번호에 있을 때만 묻는다(잇달아 누른 같은 단추는 V22.9.185 가 가른다).
-// 돌려주는 값: null = 묻지 않아도 된다. { day, id } = 앞서 본 번호는 다른 날(day)의 것이다. { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
+// 돌려주는 값: null = 묻지 않아도 된다. { day, id, same } = 앞서 본 번호는 다른 날(day)의 것이다(same = 아래 꼴이거나 null). { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
 function kakaoShownMismatchV229189(talk = {}, { date = "", seq = 0, rows = [], bare = false, amount = undefined, now = Date.now() } = {}) {
   const seen = KAKAO_SHOWN_V229189.get(kakaoShownKeyV229189(talk)), fresh = (item) => !!item && now - item.at < KAKAO_SHOWN_WINDOW_MS_V229189;
   if (!seen || !(Number(seq) >= 1)) return null;
   const mine = seen.looked.get(talk.userKey), looked = fresh(mine) ? mine : seen.last;
+  const same = kakaoShownSameDayV229189(seen, talk, { date, seq, rows, amount, now });
+  // 다른 날의 번호를 봤어도 같은 날의 어긋남을 함께 돌려준다(same) — 다른 날 쪽만 보면, 그 기록이 옮겨지거나 지워진 뒤 묻지 않고 딴 기록을 지웠다(V189:F-11).
   if (bare && fresh(looked) && looked.date !== date) {
     const other = seen.days.get(looked.date)?.get(Number(seq));
-    if (fresh(other) && other.id) return { day: looked.date, id: other.id };
+    if (fresh(other) && other.id && String(rows[Number(seq) - 1]?.id || "") !== other.id) return { day: looked.date, id: other.id, same };
   }
+  return same;
+}
+function kakaoShownSameDayV229189(seen, talk, { date, seq, rows, amount, now }) {
   const entry = seen.days.get(date)?.get(Number(seq));
-  if (!fresh(entry)) return null;
+  if (!entry || now - entry.at >= KAKAO_SHOWN_WINDOW_MS_V229189) return null;
   const held = amount === undefined && entry.was && now - entry.at < entry.hold && (!entry.by || entry.by !== String(talk.userKey || ""));
   const id = held ? entry.was : entry.id, current = rows[Number(seq) - 1] || null;
   if (!id || String(current?.id || "") === id) return null;
@@ -72,6 +83,7 @@ function kakaoShownMismatchV229189(talk = {}, { date = "", seq = 0, rows = [], b
 }
 // @build:exports-start
 export {
-  kakaoShownMismatchV229189, rememberKakaoShownListV229189, rememberKakaoShownNumberV229189,
+  kakaoShownMismatchV229189, rememberKakaoShownDeletedV229189, rememberKakaoShownListV229189,
+  rememberKakaoShownNumberV229189,
 };
 // @build:exports-end
