@@ -176,7 +176,8 @@ await withClock("2026-07-15", () => fixture(async (fx) => {
   ok(setup.html.includes('href="/my/backup-login?') && setup.html.includes("로그인 이름·비밀번호 정하기"), "비밀번호 칸은 내 계정·보안으로 보낸다");
   ok(/ab_setup=house-home\.password;/.test(setup.setCookie) && /ab_bk=0; Max-Age=1209600/.test(setup.setCookie), "설정 화면은 판정 쿠키와 ‘비밀번호 없음’(ab_bk=0) 을 적는다");
   ok(/ab_bk=0; Max-Age=1209600/.test(security.setCookie), "내 계정·보안 화면도 비밀번호 유무(없음)를 쿠키에 적는다");
-  ok(read("src/modules/auth/kakao-oauth.js").includes("cookies.push(backupLoginKnownCookie(await hasBackupLoginIdentity(env, user)))"), "카카오 로그인 콜백이 로그인 때 비밀번호 유무를 한 번 확인해 적는다");
+  // V22.9.188: 확인은 가계부 목록과 함께 시작해 두고 쿠키를 적는 자리에서 기다린다(한 번 확인하는 것은 그대로).
+  ok([...read("src/modules/auth/kakao-oauth.js").matchAll(/hasBackupLoginIdentity\(env, user\)/g)].length === 1 && read("src/modules/auth/kakao-oauth.js").includes("cookies.push(backupLoginKnownCookie(await backupReading))"), "카카오 로그인 콜백이 로그인 때 비밀번호 유무를 한 번 확인해 적는다");
   ok(!/무료/.test(visible(setup.html)), "설정 화면에 ‘무료’ 가 없다");
   db.accountbook_user_identities.push({ user_id: "user-bin", provider: "local", provider_subject: "bin", login_name: "bin", credential_hash: "h", credential_salt: "s", credential_iterations: 100000, credential_version: 2 });
   const doneSetup = await page(fx, `/my/setup?${M}&${H}`);

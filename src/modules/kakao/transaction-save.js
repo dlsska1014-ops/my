@@ -65,6 +65,8 @@ import {
   kakaoFirstCardLineV229187, kakaoFirstCardOnV229187, kakaoFirstCardReplyV229187,
   kakaoRoomRecordCountV229187,
 } from "./first-minutes-v229187.js";
+import { kakaoFxReplyV229188 } from "./fx-line-v229188.js";
+import { kakaoSplitShareLineV229188 } from "./split-share-v229188.js";
 import { normalizeText } from "../nlu/amount-parser.js";
 import { currentMonthKst, formatDate, nowKstDate } from "../nlu/date-payment.js";
 import { escapeHtml, numberWithCommas, sameTransactionCore } from "../domain/transactions-core.js";
@@ -250,6 +252,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     return Array.isArray(rows) ? kakaoHouseholdReplyName(household, rows) : String(household.name || "가계부");
   };
   if (!parsedList.length) {
+    // V22.9.188: 외화 말이면 환산 금액과 단추(또는 외화 쓰는 법)로 답한다 — 방이 막 준비된 답의 첫 카드보다 먼저다. 준비 한 줄과 약관은 예전처럼 앞 말풍선이 맡는다.
+    const fxReply = await kakaoFxReplyV229188(env, { utterance, room: !!(context.groupKey || household.bot_group_key), handlerStartedAt });
+    if (fxReply) return fxReply;
     const guide = kakaoNoMatchGuide(utterance, origin, { room: !!(context.groupKey || household.bot_group_key) });
     // V22.9.187(첫 10분 설계서 3-2): 이 말로 방 가계부가 막 준비됐으면(roomFirstV229187 — skill-handler.js) 인사·모르는 말의 답은 첫 카드다. 준비 한 줄과 약관은 앞 말풍선이 맡는다.
     const firstLine = context.roomFirstV229187 === "created" && kakaoFirstCardOnV229187(env) ? kakaoFirstCardLineV229187(utterance, guide) : "";
@@ -559,6 +564,9 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
   if (newCount === 1) {
     const summary = [`${firstNotice}${numberedLine} · ${icon} ${typeText} 저장했어요${householdRow}`];
     if (feedbackLine) summary.push(feedbackLine);
+    // V22.9.188: ‘저녁 80000원 4명 정산’ 처럼 사람 수와 나누라는 말을 함께 적은 지출이면 한 사람 몫 한 줄(저장하는 값은 적은 금액 그대로 — kakao/split-share-v229188.js).
+    const shareLine = saved.type === "expense" && !unread.length ? kakaoSplitShareLineV229188(utterance, saved.amount) : "";
+    if (shareLine) summary.push(`🧮 ${shareLine}`);
     // V22.9.179 Codex 재검토(제품 P3-1): 99번을 넘는 번호는 둘째 기록이어도 웹 안내를 붙인다(번호 명령으로는 고칠 수 없다).
     const guide = onSaved || firstReplyV229187 || !seq || seq > 99 || ownSeq === 1 || dayPrefix ? editGuide : "";
     // V22.9.187(설계서 3-7): 이 방의 첫 기록 답에는 다른 사람이 어떻게 함께 적는지 한 줄을 붙인다(막 참여한 분의 답에는 앞 말풍선이 함께 쓰는 사람 수를 말하고, ‘기록만’ 인 분께는 권한 줄이 있다).

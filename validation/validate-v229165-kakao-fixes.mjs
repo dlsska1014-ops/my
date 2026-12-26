@@ -921,7 +921,9 @@ await withClock(TODAY, () => check(() => {
 
 // ── K3 띄어 쓴 건물 번호 ───────────────────────────────────────────────────────────────────────────────────────
 const building = (number, word) => `건물 번호로 보이는 ‘${number} ${word}’${word === "동" ? "을" : "를"} 금액으로 읽어서 저장하지 않았어요.\n번호에 붙여 ‘${number}${word}’ 처럼 다시 보내 주세요.\n예: ${number}${word} 관리비 50000원`;
-const CURRENCY = "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원";
+// V22.9.188 외화 한 줄: 저장하지 않는 것은 그대로다. 정한 꼴이 아닌 외화는 쓰는 법, 정한 꼴 한 건은 환산 금액인데 이 장면에는 환율이 없어 NO_RATE 다(환산 답은 validate-v229188-fx-line).
+const CURRENCY = "외화는 ‘라멘 2400엔’처럼 한 건씩 보내 주세요. 원화로 바꿔 보여 드려요.\n다른 통화는 원화로 적어 주세요(예: 커피 13000원).\n이번 메시지는 저장하지 않았어요.";
+const NO_RATE = "지금은 환율을 불러오지 못했어요. 원화로 바꿔 적어 주세요(예: 커피 13000원).\n이번 메시지는 저장하지 않았어요.";
 const K3_ASK = [
   ["101 동 관리비 50000원", building("101", "동")],
   ["102 동 택배비 3000원", building("102", "동")],
@@ -973,7 +975,7 @@ const K3_SAME = [
 ];
 const K3_OTHER_ASK = [
   // 띄어 쓴 외화 ‘N 동’ 은 앞 판 외화 되묻기가 먼저 받는다(조사가 붙은 ‘N 동에’ 도).
-  ["쌀국수 50000 동", CURRENCY],
+  ["쌀국수 50000 동", NO_RATE],
   ["쌀국수 5000 동 커피 3000원", CURRENCY],
   ["101 동에 관리비 50000원", CURRENCY],
 ];
@@ -1028,16 +1030,19 @@ const W5_SAME = [
   ["적금 이자 30000원 입금", "income|30000|이자배당|적금 이자"],
 ];
 const ASK_CALLS = { "1:1": 3, "방": 7 };
+// V22.9.188: 정한 꼴의 외화 한 건은 모르는 말과 같은 길(가계부·열린 창 확인)로 가서 환산 금액을 답한다 — 그 길의 실측(개인 6 → 처음 읽기 포함 8, 방 9) 이하.
+const FX_CALLS = { "1:1": 8, "방": 9 };
 for (const where of ["1:1", "방"]) {
   const askCases = [...K3_ASK.map(([u, t]) => [u, t, "K3"]), ...K3_OTHER_ASK.map(([u, t]) => [u, t, "K3 외화"]), ...K4_ASK.map((u) => [u, PAID_BY_OTHER, "K4"]), ...W5_ASK.map(([u, t]) => [u, t, "W5"])];
   for (const [utterance, want, tag] of askCases) {
     await scene(async (fx) => {
       const room = where === "방" ? await newRoom(fx) : "";
       const reply = await say(fx, utterance, { room });
-      notePath(`${where} 되묻기`, reply.calls);
+      const cap = (want === NO_RATE ? FX_CALLS : ASK_CALLS)[where];
+      notePath(`${where} ${want === NO_RATE ? "외화 답" : "되묻기"}`, reply.calls);
       check(() => eq(reply.plain, want, `${tag} [${where}] ‘${utterance}’ 되묻기 글`), tag);
       check(() => eq(`${reply.added.length}/${reply.txWrites}/${dayRows(fx).length}`, "0/0/0", `${tag} [${where}] ‘${utterance}’ 저장하지 않음(저장된 행 0)`), tag);
-      check(() => ok(reply.calls <= ASK_CALLS[where], `${tag} [${where}] ‘${utterance}’ 되묻기 DB 호출 ${reply.calls} ≤ ${ASK_CALLS[where]}`), tag);
+      check(() => ok(reply.calls <= cap, `${tag} [${where}] ‘${utterance}’ 되묻기 DB 호출 ${reply.calls} ≤ ${cap}`), tag);
       if (where === "방" && tag === "K3") check(() => ok(reply.raw.includes("예: @말해가계부 "), "K3 [방] 예시 줄에 봇 부르기"), tag);
       if (where === "1:1" && want.startsWith("수입인지 지출인지")) check(() => eq(labels(reply).join(" | "), `지출로 기록→지출 ${utterance} | 수입으로 기록→수입 ${utterance}`, `W5 [1:1] ‘${utterance}’ 구분 단추`), tag);
     });
@@ -1104,7 +1109,7 @@ for (const where of ["1:1", "방"]) {
   const dates = PATH_CALLS[`${where} 날짜 되묻기(버린 조각)`] || [];
   check(() => ok(dates.length === 6 && dates.every((n) => n <= ASK_CALLS[where]), `DB 호출 [${where}] 버린 조각 날짜 되묻기 ${JSON.stringify(dates)} ≤ ${ASK_CALLS[where]}`), "DB 호출");
   const list = PATH_CALLS[`${where} 되묻기`] || [];
-  check(() => ok(list.length === K3_ASK.length + K3_OTHER_ASK.length + K4_ASK.length + W5_ASK.length && list.every((n) => n <= ASK_CALLS[where]), `DB 호출 [${where}] 되묻기 ${list.length}건 모두 ≤ ${ASK_CALLS[where]}`), "DB 호출");
+  check(() => ok(list.length + (PATH_CALLS[`${where} 외화 답`] || []).length === K3_ASK.length + K3_OTHER_ASK.length + K4_ASK.length + W5_ASK.length && list.every((n) => n <= ASK_CALLS[where]), `DB 호출 [${where}] 되묻기 ${list.length}건 모두 ≤ ${ASK_CALLS[where]}`), "DB 호출");
 }
 
 if (failures.length) {

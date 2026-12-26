@@ -93,13 +93,14 @@ import {
   inferKakaoCreateKind, isKakaoBudgetPlainTargetV229181, isKakaoBudgetYearMonthCommand,
   isKakaoRoomRestartCommandV229133, kakaoActiveHouseholds, kakaoAutoSelectSoleCandidateV229162,
   kakaoAutoSelectSoleHouseholdV229162, kakaoAutoSelectThenSaveV229162,
-  kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167, kakaoCategoryAliasV229167,
-  kakaoCreateKindPromptText, kakaoDateSummaryParts, kakaoHouseholdReplyName,
-  kakaoInviteManagementText, kakaoInviteNotAllowedText, kakaoManageableHouseholds,
-  kakaoMemberPolicyReply, kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote,
-  kakaoUnlinkedGroupStartText, parseBudgetMonthHint, parseDirectBudgetSetCommand,
-  parseInviteCodeJoinCommand, parseKakaoSummaryRange, resolveBudgetCategoryName,
-  sanitizeHouseholdNameInput, saveKakaoBudget, setKakaoSelectedHouseholdLockedV229162,
+  kakaoBudgetAmountTooLargeText, kakaoBudgetCategoryWordsOfV229167, kakaoBudgetShiftReplyV229188,
+  kakaoBudgetShiftV229188, kakaoCategoryAliasV229167, kakaoCreateKindPromptText,
+  kakaoDateSummaryParts, kakaoHouseholdReplyName, kakaoInviteManagementText,
+  kakaoInviteNotAllowedText, kakaoManageableHouseholds, kakaoMemberPolicyReply,
+  kakaoSelectedHouseholdKey, kakaoStartText, kakaoTotalBudgetNote, kakaoUnlinkedGroupStartText,
+  parseBudgetMonthHint, parseDirectBudgetSetCommand, parseInviteCodeJoinCommand,
+  parseKakaoSummaryRange, resolveBudgetCategoryName, sanitizeHouseholdNameInput, saveKakaoBudget,
+  setKakaoSelectedHouseholdLockedV229162,
 } from "./household-budget-commands.js";
 import {
   KAKAO_BUDGET_ASK_RECORD_V229159, KAKAO_BUDGET_ASK_SET_V229159, KAKAO_CHOICE_NOT_SAVED_V229159,
@@ -160,6 +161,9 @@ import {
   KAKAO_ROOM_MADE_LINE_V229187, isKakaoLedgerWordV229187, kakaoFirstCardOnV229187,
   kakaoFirstCardReplyV229187, kakaoRoomEmptyV229187,
 } from "./first-minutes-v229187.js";
+import {
+  kakaoFxAskReplyV229188, kakaoFxOnV229188, kakaoFxWordTextV229188, readKakaoFxV229188,
+} from "./fx-line-v229188.js";
 import {
   kakaoTypeChoiceExamplesV229167, parseMultipleTransactions, parseTransaction,
 } from "../nlu/transaction-parser.js";
@@ -405,7 +409,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // V22.9.153(Codex 검토 P2): 늦은 답의 해석·안전망·확인 명령 날짜는 받은 때의 날로 본다(본 처리가 저장·판정한 날과 같게 — nlu/date-payment.js withKstNowAtV229153).
   // V22.9.168 검토 R2-12(a)(Codex 재검토): 길이 결정이 본인 확인 명령보다 먼저다(라우터와 같은 차례 — 1,500자를 넘는 ‘본인 … 확인 123456’ 의 늦은 답도 길이 안내).
   const deferredReplyV229153 = roomReauthCommandV229154 && !tooLongV229168 ? kakaoText(roomReauthGuardTextV229154("deferred"))
-    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168, rangeOn: kakaoRangeSettleOnV229178(env), ask: env.__AB_KAKAO_REQUEST?.bulkAskV229178 || null }));
+    : withKstNowAtV229153(receivedAtMsV229153, () => kakaoDeferredReply(utterance, payload, { tooLong: tooLongV229168, rangeOn: kakaoRangeSettleOnV229178(env), ask: env.__AB_KAKAO_REQUEST?.bulkAskV229178 || null, fxOn: kakaoFxOnV229188(env) }));
   const deferred = await kakaoTermsNoticeResponseV229118(await kakaoGroupCompatibleResponse(deferredReplyV229153, payload, origin), env, origin, payload);
   // V22.9.118 독립 검토 P3: 4초 뒤에 첫 사용이 정해져 이 지연 답에 안내가 없었으면 다음 답에도 오지 않는다 — 동작은 그대로 두고 운영 이벤트 한 건만 남긴다.
   const noticeInDeferred = (await deferred.clone().text()).includes(KAKAO_TERMS_NOTICE_LINE_V229118);
@@ -794,9 +798,10 @@ async function kakaoAskTargetReplyV229185(env, household = {}, user = {}, ask = 
 // V22.9.165 Codex 처음 검토 K1-①: 라우터(handleKakaoSkill) 앞머리의 판정을 한 함수로 모은다 — 라우터와 분류 단계 단추(edit-flow-v4.js openKakaoCategoryStepV229165 — 단추 글이
 // 열린 창의 분류 고르기로 그대로 닿는 이름만 단추로 낸다, kakaoCategoryStepButtonReachesV229165)가 같은 판정을 쓴다. DB 를 부르지 않는다. 판정·순서는 예전 라우터 그대로다
 // (본인 확인 번호·되묻기 앞 거절 셋(early)이면 그 뒤 판정은 하지 않는다 — 라우터가 바로 답한다).
-function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { tooLong } = {}) {
+// V22.9.188: fxOn = 외화 한 줄(fx-line-v229188.js)이 켜져 있는가 — 읽히는 외화 말은 기록 0건으로 두고(facts.fxV229188) 모르는 말과 같은 길로 보낸다.
+function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { tooLong, fxOn = false } = {}) {
   const raw = String(rawText || "");
-  const utterance = kakaoSettlementJoinTapV229176(normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim())), payload);
+  let utterance = kakaoSettlementJoinTapV229176(normalizeKakaoButtonLabel(stripLeadingCommand(raw.trim())), payload);
   // V22.9.168 T5: 저장 직전 안전망의 길이 상한(1,500자)보다 긴 말은 해석·본인 확인 번호·흐름보다 먼저 짧은 안내로 답한다(request-guards.js kakaoTooLongV229168 —
   // 예전에는 안전망이 판정하지 않아 그대로 저장됐다). 라우터가 바로 답한다 — DB 를 부르지 않는다.
   // V22.9.168 검토 R1-12·R1-13: 길이는 단추 이름 다듬기(앞 그림 글자 떼기) 전의 받은 글로 잰다(kakaoTooLongV229168 이 봇 부르기·명령 머리만 뗀다 — 예전에는 다듬은 뒤에 재
@@ -815,7 +820,7 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // 수정 창의 ‘선택’ 단계는 이 명령을 예전처럼 기록 경로로 넘기고, ‘수정’ 없이 온 ‘N번 …’ 은 그 창의 답으로 보아 붙잡는다.
   const explicitEdit = /^\/?수정\s+\d{1,3}\s*번/.test(stripKakaoBotMention(raw.trim()));
   // V22.9.93 Q-35: 고치고 지우는 말은 전각 숫자와 끝 문장부호를 다듬어 읽는다(저장 원문은 utterance 그대로다).
-  const commandText = kakaoEditInputTextV4(utterance);
+  let commandText = kakaoEditInputTextV4(utterance);
   const separatePurchaseCommand = parseKakaoSeparatePurchaseCommand(utterance);
   // V22.9.173: 여러 기록을 한꺼번에 바꾸는 말과 그 확인 단추(settle-commands-v229173.js)는 기록으로 읽지 않는다 — 이름에 든 수(‘지수 10 지출 모두 …’)가 금액으로 읽혀
   // 방 기록·첫 기록 길이 명령보다 먼저 저장했다. 그 꼴은 글 전체가 맞아야 하고, 금액이 든 말(‘정산 완료 3만원’)은 그 꼴이 아니다.
@@ -831,11 +836,14 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // 늦은 답에만 받은 때를 써서, 12월 31일 23:59:59 에 받고 본문을 읽는 사이 자정을 넘기면 저장일은 1월 1일·늦은 답 단추는 12월 31일이었다. 동기 작업 한 번 동안만
   // 쓰고 되돌린다(nlu/date-payment.js withKstNowAtV229153 — 다른 요청·비동기 뒤로 새지 않는다).
   const atReceivedV229153 = (task) => withKstNowAtV229153(receivedAtMs, task);
-  const preParsedList = notRecord ? [] : atReceivedV229153(() => parseMultipleTransactions(utterance, payload));
+  // V22.9.188: 읽히는 외화 한 건(‘라멘 2400엔’·‘호텔 $180’)이면 이 말로 저장할 기록은 없다. 기호는 낱말로 바꿔 두 꼴이 같은 길로 간다. 열린 수정 창·예산 단계·새 사람의 첫 안내는 예전처럼 먼저 받는다.
+  const fxV229188 = fxOn && !notRecord && !exactBudget ? readKakaoFxV229188(utterance) : null;
+  if (fxV229188) { utterance = kakaoFxWordTextV229188(fxV229188, utterance); commandText = kakaoEditInputTextV4(utterance); }
+  const preParsedList = notRecord || fxV229188 ? [] : atReceivedV229153(() => parseMultipleTransactions(utterance, payload));
   // V22.9.76 카카오 감사 3: "어제수정 01번 금액 5000"·"10월20일수정 …"처럼 날짜와 수정 명령을 붙여 쓴 말은 아래 두
   // 기록 거절 안내가 아니라 수정 흐름으로 보낸다.
   const editLikeUtterance = !notRecord && looksLikeKakaoEditCommandV4(commandText);
-  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, exactBudget, early: "" };
+  const facts = { raw, utterance, roomReauth: null, explicitEdit, commandText, separatePurchaseCommand, settleBulkCommand, preParsedList, editLikeUtterance, exactBudget, fxV229188, early: "" };
   // 한 건 해석(parseTransaction)은 아래 두 거절 판정이 같은 결과를 본다 — 한 번만 읽는다.
   let alone = null;
   const parsedAlone = () => (alone ||= atReceivedV229153(() => parseTransaction(utterance, payload)));
@@ -867,7 +875,9 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   // V22.9.120 통합 수정: 판정한 오늘을 이 요청에 남겨, 같은 요청의 거절 답 예시(V22.9.119, response-builders.js)를 안전망으로 다시 볼 때 같은 날을 쓴다.
   const guardTodayV229120 = atReceivedV229153(() => formatDate(nowKstDate()));
   // V22.9.181 R3: 단톡방의 맨 ‘30만원’·‘50만원’·‘100만원’(앞 판의 예산 금액 단추가 보내던 글)도 저장하기 직전에 한 번 묻는다(budget-buttons-v229181.js).
-  const recordGuard = !notRecord ? kakaoRoomBareAmountAskV229181(raw, payload) || atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
+  let recordGuard = !notRecord ? kakaoRoomBareAmountAskV229181(raw, payload) || atReceivedV229153(() => kakaoRecordGuardV229120(utterance, preParsedList, guardTodayV229120)) : null;
+  // V22.9.188: ‘커피 60 리라’·‘딤섬 150 홍콩달러, 커피 20 홍콩달러’ 의 작은 수는 외화라서 막은 것으로 답한다(‘정말 60원이면 원을 붙여 달라’ 가 아니다).
+  if (fxOn && recordGuard?.kind === "small_amount" && foreignCurrencyAmountIn(utterance, { words: true })) recordGuard = { ...recordGuard, kind: "currency" };
   // V22.9.133(사용자 2026-11-20 "한 번 눌러 새로 시작"): 가계부가 삭제·해제된 방의 ‘이 방에서 새로 시작’ — 정확히 그 말일 때만이다. ‘시작’ 이 든 말이라
   // 설명서·시작·공개 안내·열린 수정 창 판별보다 먼저 가려 두고, 처리는 사용자 행을 얻은 뒤(아래 시작 명령 앞)에서 한다.
   const roomRestartCommand = !strongTransactionInput && !separatePurchaseCommand && !editLikeUtterance && isKakaoRoomRestartCommandV229133(utterance);
@@ -875,6 +885,13 @@ function kakaoRouteFactsV229165(rawText = "", payload = {}, receivedAtMs = 0, { 
   const manualTopic = strongTransactionInput || roomRestartCommand ? ""
     : kakaoManualTopic(raw) || kakaoManualTopic(utterance) || (isInputExampleCommand(utterance) ? "record" : "");
   return Object.assign(facts, { strongTransactionInput, guardToday: guardTodayV229120, recordGuard, roomRestartCommand, manualTopic: utterance ? manualTopic : "" });
+}
+
+// V22.9.188: 외화 답의 단추가 보낼 문장이 라우터에서 되묻기·명령·안내로 빠지지 않고 한 건의 기록으로 읽히면 그 기록, 아니면 null(저장 직전 안전망까지 같은 판정이다. DB 를 부르지 않는다).
+function kakaoRecordSentenceRowV229188(sentence = "", payload = {}, receivedAtMs = 0) {
+  const facts = kakaoRouteFactsV229165(sentence, payload, receivedAtMs);
+  if (facts.early || facts.roomReauth || facts.recordGuard || facts.manualTopic || facts.exactBudget || facts.editLikeUtterance || facts.separatePurchaseCommand || facts.settleBulkCommand) return null;
+  return facts.preParsedList.length === 1 && !facts.preParsedList.blocked ? facts.preParsedList[0] : null;
 }
 
 // V22.9.181 R2: 열린 수정 창을 닫지 못해 새 물음을 열지 않은 답.
@@ -922,7 +939,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
   // V22.9.165 Codex 처음 검토 K1-①: 앞머리 판정(본인 확인 번호·기록 해석·되묻기 앞 거절 셋·저장 직전 안전망·방 새로 시작·설명서)은 kakaoRouteFactsV229165 한 곳에서
   // 한다 — 분류 단계 단추(edit-flow-v4.js)가 같은 판정으로 단추 글이 열린 창에 닿는지 본다. 판정·답·순서는 예전 그대로다(설명은 그 함수에 옮겼다).
   // V22.9.168 검토 R1-13: 공통 입구가 정한 길이 결정(tooLong)을 넘긴다.
-  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs, { tooLong });
+  const routeFacts = kakaoRouteFactsV229165(String(payload?.userRequest?.utterance || payload?.utterance || ""), payload, receivedAtMs, { tooLong, fxOn: kakaoFxOnV229188(env) });
+  if (routeFacts.fxV229188 && env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.fxV229188 = { fx: routeFacts.fxV229188, receivedAtMs };
   const { utterance, commandText, separatePurchaseCommand, preParsedList, editLikeUtterance } = routeFacts;
   // V22.9.168 T5: 1,500자를 넘는 말은 읽지 않고 나눠 보내 달라고만 답한다(저장 직전 안전망의 되묻기와 같은 표시 — 되묻기로 센다).
   if (routeFacts.early === "too_long") {
@@ -959,7 +977,8 @@ async function handleKakaoSkill(request, env, { canDeferSave = false, usage = nu
     if (text.startsWith("날짜를")) markKakaoNluOutcomeV229148(env, "record_guard", text);
     return kakaoText(text);
   }
-  if (routeFacts.early === "foreign") return kakaoText(kakaoForeignAmountText(origin));
+  // V22.9.188: 고치는 말·예산 말의 외화는 예전 글, 기록하려던 말이면 외화 한 줄의 쓰는 법이다.
+  if (routeFacts.early === "foreign") return kakaoFxOnV229188(env) && !editLikeUtterance && !/예산/.test(utterance) ? kakaoFxAskReplyV229188(env, { room: !!getKakaoBotGroupKey(payload) }) : kakaoText(kakaoForeignAmountText(origin));
   if (routeFacts.early === "amount_cut") return kakaoRecordGuardReplyV229120(kakaoCutAmountGuardV229181(utterance), "", env);
   const { strongTransactionInput, recordGuard, roomRestartCommand, guardToday: guardTodayV229120 } = routeFacts;
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.todayV229120 = guardTodayV229120;
@@ -1821,7 +1840,8 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     if (guided) return kakaoText(guided.text, guided.quickReplies || []);
   }
 
-  const directBudget = parseDirectBudgetSetCommand(utterance);
+  const budgetShift = kakaoBudgetShiftV229188(utterance);
+  const directBudget = budgetShift ? budgetShift.command : parseDirectBudgetSetCommand(utterance);
   if (directBudget) {
     // V22.9.113(Gemini ① 재확인 안내): ‘동아리 예산 회식 50000원’처럼 ‘예산’ 앞뒤에 말이 더 붙어 분류가 두 낱말 이상이면 지출을 적으려던 말일 수 있다.
     // 설계대로 저장하지 않되(지출로 짐작해 저장하면 ‘식비 예산 매달 30만원’이 30만원 지출이 된다 — 픽스처 대조) 되돌아갈 길을 한 줄 덧붙인다.
@@ -1833,6 +1853,9 @@ ${kakaoMemberAliasChangedHeadV229152(directAlias, "변경")}\n\n${kakaoMemberAli
     // V22.9.167 검토 R1-2: 명령이 적은 분류 이름(별칭을 쓰기 전)을 넘긴다 — 그 가계부에 같은 이름의 분류(사용자 분류 ‘카페’)가 있으면 그 분류가 먼저다.
     const category = await resolveBudgetCategoryName(env, household.id, kakaoBudgetCategoryWordsOfV229167(directBudget) || directBudget.category);
     if (!category) return kakaoText(`등록된 카테고리를 찾지 못했어요.${expenseRetryHint}\n‘예산설정’을 입력해 단계별로 선택해 주세요.`, [["예산설정", "예산설정"]]);
+    // V22.9.188: ‘예산 10만원 올려줘’ 는 정하지 않고 지금 예산과 함께 되묻는다(예전에는 예산이 10만 원으로 덮였다).
+    const shiftAsk = budgetShift ? await kakaoBudgetShiftReplyV229188(env, { householdId: household.id, shift: budgetShift, category, room: !!botGroupKey }) : null;
+    if (shiftAsk) return kakaoText(shiftAsk.text, shiftAsk.quickReplies);
     await saveKakaoBudget(env, household.id, directBudget.month, category, directBudget.amount);
     // V22.9.180(Codex 처음 검토 P2-1): 예산 설정 단계가 열린 채 금액 있는 예산 명령으로 예산을 정했으면 그 단계를 닫는다(읽었던 흐름 상태가 그대로일 때만 — V22.9.159 와 같은 함수).
     // 예전에는 붙여 쓴 ‘예산설정 50만원’ 이 지출로 저장되며 그 저장 답이 단계를 닫았고, 이 판에서 예산이 되면서 단계가 남아 다음 말(‘식비’)을 옛 단계가 받았다. 단계가 없으면 DB 를 부르지 않는다.
@@ -1957,6 +1980,8 @@ ${formatRecentTransactions(rows)}`);
   if (!preParsedList.length && preParsedList.blocked?.message === "amount_unit_required") {
     // V22.9.34 감사 N11: 가계부 선택 같은 흐름을 먼저 본 뒤, 저장 직전에 한 자리 금액을 다시 묻는다.
     const small = preParsedList.blocked.amount;
+    // V22.9.188: ‘커피 60 리라’ 에 ‘60원이면 원을 붙여 달라’ 고 하지 않는다.
+    if (kakaoFxOnV229188(env) && foreignCurrencyAmountIn(utterance, { words: true })) return kakaoFxAskReplyV229188(env, { room: !!botGroupKey });
     return kakaoText(kakaoPlainAmountHintV229185(utterance) || `금액이 ${small}원으로 읽혀 저장하지 않았어요. 정말 ${small}원이면 "${small}원"처럼 원을 붙여 다시 보내 주세요.`);
   }
   // V22.9.181 R5: 금액만 보낸 답(‘2천만 3천원’)인데 받을 단계가 없으면 여기서 되묻는다(고치는 말은 아래가 제 말로 답한다).
@@ -2001,5 +2026,8 @@ ${formatRecentTransactions(rows)}`);
   return await saveKakaoParsedTransactionsReply(env, saveContext);
 }
 // @build:exports-start
-export { handleKakaoSkillStable, kakaoCategoryStepButtonReachesV229165, normalizeKakaoButtonLabel };
+export {
+  handleKakaoSkillStable, kakaoCategoryStepButtonReachesV229165, kakaoRecordSentenceRowV229188,
+  normalizeKakaoButtonLabel,
+};
 // @build:exports-end

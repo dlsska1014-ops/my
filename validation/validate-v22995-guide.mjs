@@ -41,7 +41,12 @@ const FOREIGN_TEXT = "외화 금액은 원화로 바꿔 적어 주세요";
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 
 // ── 카카오 요청(1:1 직접·단톡방) ─────────────────────────────────────────
-const clearGuards = () => { for (const name of ["__AB_SKILL_RATE_BUCKETS", "__AB_TRAFFIC_BUCKETS", "__AB_KAKAO_REPEAT_GUARD", "__AB_KAKAO_INFLIGHT"]) globalThis[name]?.clear(); };
+// V22.9.188 외화 한 줄: 지어낸 환율(1통화 = 몇 원)로 받기를 대신한다. 답은 ‘… → N원’·환율 줄·기록하는 단추다(저장하지 않는다).
+const FX_RATES = { JPY: 8, USD: 1300, EUR: 1400, CNY: 200, VND: 0.05, THB: 40, TWD: 40, HKD: 160, PHP: 20, SGD: 1000 };
+const fxFetch = (inner) => async (input, init) => String(input?.url || input).startsWith("https://api.frankfurter.dev/") ? new Response(JSON.stringify(Object.entries(FX_RATES).map(([quote, won]) => ({ date: "2026-07-14", base: "KRW", quote, rate: 1 / won }))), { headers: { "content-type": "application/json" } }) : inner(input, init);
+const fxShown = (result, line, button) => result.text.startsWith(`${line}\n💱 `) && result.text.includes("아직 저장하지 않았어요") && result.buttons.some((b) => b.label === button);
+const FX_ASK = "외화는 ‘라멘 2400엔’처럼 한 건씩 보내 주세요. 원화로 바꿔 보여 드려요.";
+const clearGuards = () => { for (const name of ["__AB_KAKAO_FX_RATES_V229188", "__AB_SKILL_RATE_BUCKETS", "__AB_TRAFFIC_BUCKETS", "__AB_KAKAO_REPEAT_GUARD", "__AB_KAKAO_INFLIGHT"]) globalThis[name]?.clear(); };
 async function kakao(fx, utterance, room) {
   const key = room ? "room-owner-v22995" : "kakao_login:2265";
   const user = { id: key, type: "botUserKey", properties: { botUserKey: key } };
@@ -73,6 +78,7 @@ async function scene(room, utterances, setup = []) {
     const savedFetch = globalThis.fetch;
     try {
       fx.env.SKILL_RATE_LIMIT = 10000;
+      globalThis.fetch = fxFetch(globalThis.fetch);
       if (room) fx.env.KAKAO_SKILL_SECRET = "validate-v22995-secret";
       for (const text of [...(room ? ["주차 3000"] : ["오늘기록", "2"]), ...setup]) { clearGuards(); await kakao(fx, text, room); }
       const before = new Map(fx.db.transactions.filter(liveRow).map((row) => [keyOf(row), row.amount]));
@@ -106,7 +112,7 @@ const fromAsset = (source, name) => {
 };
 const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns"];
 const homeOld = await assetText("/assets/mobile-home-v22993.js");
-const homeNew = await assetText("/assets/mobile-home-v229187.js");
+const homeNew = await assetText("/assets/mobile-home-v229188.js");
 function webFunctions(source) {
   const context = vm.createContext({});
   vm.runInContext(WEB_FNS.map((name) => fromAsset(source, name)).join("\n") + "\n;globalThis.__fns={normalizeInputText,quickAmountCount,parseMobileAmountText};", context);
@@ -126,6 +132,13 @@ const rulesFrom = (source) => { const context = vm.createContext({ window: {} })
 const CURRENCY = ["커피 $100", "커피 $ 100", "커피 100$", "커피 100 $", "US$ 5 커피", "커피 US$5", "€3 젤라또", "젤라또 3€", "£12 기념품", "기념품 12 £",
   "¥1000 라멘", "라멘 1000¥", "USD 100 커피", "커피 100usd", "커피 100 USD", "EUR 25 택시", "택시 25 eur", "JPY 3000 편의점", "편의점 3000jpy", "CNY 50 간식",
   "간식 50 CNY", "GBP 8 커피", "커피 8gbp", "어제 커피 $4.5", "점심 $12 카드", "숙소 $120, 택시 $15", "호텔 1박 200 USD", "면세점 $59.99", "환전 수수료 USD 3", "커피 ＄100"];
+// 그 가운데 정한 꼴(숫자 앞이나 뒤의 $)로 한 건인 말: [환산 줄, 단톡방 단추, 1:1 단추].
+const R20_SHOWN = {
+  "커피 $100": ["커피 100달러 → 130,000원", "커피 130000원", "130,000원 저장"], "커피 $ 100": ["커피 100달러 → 130,000원", "커피 130000원", "130,000원 저장"], "커피 ＄100": ["커피 100달러 → 130,000원", "커피 130000원", "130,000원 저장"],
+  "커피 100$": ["커피 100달러 → 130,000원", "커피 130000원", "130,000원 저장"], "커피 100 $": ["커피 100달러 → 130,000원", "커피 130000원", "130,000원 저장"],
+  "US$ 5 커피": ["5달러 커피 → 6,500원", "6500원 커피", "6,500원 저장"], "커피 US$5": ["커피 5달러 → 6,500원", "커피 6500원", "6,500원 저장"],
+  "어제 커피 $4.5": ["어제 커피 4.5달러 → 5,850원", "7/14 커피 5850원", "5,850원 저장"], "점심 $12 카드": ["점심 12달러 카드 → 15,600원", "점심 15600원 카드", "15,600원 저장"], "면세점 $59.99": ["면세점 59.99달러 → 77,987원", "면세점 77987원", "77,987원 저장"],
+};
 // 외화 표시처럼 보이지만 숫자에 붙지 않았거나 다른 낱말인 문장(되묻지 않는다). ‘5달러’ 같은 한글 통화 이름은 이번 규칙 밖이다.
 const NOT_FOREIGN = ["커피 4500", "₩5000 커피", "커피 5000￦", "USB 10000", "EURO 2024 티켓 30000", "ABCUSD 100", "100 used", "커피 4500 (USDA 인증)", "커피 $ 사이즈 업 500", "커피 4,500원 $", "커피 5달러", "아이폰 케이스 15000"];
 function corpus() {
@@ -185,7 +198,7 @@ const TABLE = [
   ["수정 01번 금액 13000", "오늘 01번 기록의 금액을 13,000원으로 고쳐요", (r) => r.rows.length === 0 && r.removed.length === 0 && r.changed.length === 1 && r.changed[0].amount === 13000, ["주차 3000"]],
   ["방금 거 지워줘", "가장 최근 기록을 지워요", (r) => r.rows.length === 0 && r.removed.length === 1 && r.text.includes("복구"), ["주차 3000"]],
   ["예산 식비 300000", "이번 달 식비 예산 300,000원 설정(기록 아님)", (r) => r.rows.length === 0 && r.removed.length === 0 && r.changed.length === 0 && r.text.includes("식비 예산")],
-  ["커피 $100", "저장하지 않고 다시 물어요", (r) => r.rows.length === 0 && r.text.includes(FOREIGN_TEXT) && exampleButton(r) && noUrlInText(r)],
+  ["커피 $100", "저장하지 않고 원화로 바꾼 금액을 보여 줘요", (r, room) => r.rows.length === 0 && fxShown(r, "커피 100달러 → 130,000원", room ? "커피 130000원" : "130,000원 저장") && noUrlInText(r)], // V22.9.188
   ["월급 300", "수입 300원으로 저장돼요", (r) => r.rows.length === 1 && r.rows[0].amount === 300 && r.rows[0].type === "income"],
   // V22.9.126: 줄마다 날짜가 다른 기록은 저장하지 않고 되묻는다(그 전에는 두 건 모두 3일로 저장됐다 — V93:Q-104, 매달 1·2일에만 앞날 안전망이 되물었다 — V122:K-7).
   ["3일 커피 4000\n5일 택시 8000", "저장하지 않고 다시 물어요", (r) => r.rows.length === 0 && r.removed.length === 0 && r.changed.length === 0 && r.text.includes("날짜가 둘 이상 적혀 있어서 저장하지 않았어요.")],
@@ -201,7 +214,7 @@ await section("R-14 /kakao-guide 표", async () => {
   ok(added.length > 500 && !/계좌|\d{2,3}-\d{3,4}-\d{4}|@[a-z0-9.-]+\.[a-z]{2,}/i.test(added), "R-14 새 절에 계좌·전화번호·메일 같은 개인 정보가 없다");
   for (const [label, room] of PATHS) for (const [sentence, , expected, setup] of TABLE) {
     const result = await scene(room, [sentence], setup || []);
-    ok(expected(result), `R-14 ${label} ‘${sentence.replace("\n", "⏎")}’ 의 실제 결과가 표와 같다 — 새 기록 ${show(result.rows.map((row) => [row.amount, row.type, row.category, row.memo, row.transaction_date, row.payment_method]))} · 지움 ${result.removed.length} · 고침 ${result.changed.length} · 답 ${result.text.slice(0, 120)}`);
+    ok(expected(result, room), `R-14 ${label} ‘${sentence.replace("\n", "⏎")}’ 의 실제 결과가 표와 같다 — 새 기록 ${show(result.rows.map((row) => [row.amount, row.type, row.category, row.memo, row.transaction_date, row.payment_method]))} · 지움 ${result.removed.length} · 고침 ${result.changed.length} · 답 ${result.text.slice(0, 120)}`);
   }
 });
 
@@ -228,8 +241,10 @@ await section("R-20 카카오 외화 되묻기", async () => {
   for (const text of NOT_FOREIGN) ok(!foreignCurrencyAmountIn(text), `R-20 ‘${text}’ 은 외화 금액으로 보지 않는다`);
   for (const [label, room] of PATHS) for (const text of CURRENCY) {
     const result = await scene(room, [text]);
-    ok(result.rows.length === 0 && result.text.includes(FOREIGN_TEXT) && result.text.includes("커피 130000원") && exampleButton(result) && noUrlInText(result),
-      `R-20 ${label} ‘${text}’ 은 저장하지 않고 원화로 적어 달라고 되묻는다(버튼 ‘입력 예시 보기’, 글에 주소 없음): 새 기록 ${result.rows.length} · ${result.text.slice(0, 100)}`);
+    // V22.9.188 외화 한 줄: 정한 꼴(R20_SHOWN)이면 원화로 바꾼 금액과 단추, 아니면 쓰는 법을 답한다. 어느 쪽이든 저장하지 않는다.
+    const shown = R20_SHOWN[text];
+    ok(result.rows.length === 0 && (shown ? fxShown(result, shown[0], room ? shown[1] : shown[2]) : result.text.startsWith(FX_ASK) && result.buttons.some((b) => b.label === "기록하기") === room) && noUrlInText(result),
+      `R-20 ${label} ‘${text}’ 은 저장하지 않고 ${shown ? "원화로 바꾼 금액을 보인다" : "외화 쓰는 법을 답한다"}(글에 주소 없음): 새 기록 ${result.rows.length} · ${result.text.slice(0, 100)}`);
   }
   for (const [label, room] of PATHS) for (const [text, amount] of [["₩5000 커피", 5000], ["커피 5000￦", 5000]]) {
     const result = await scene(room, [text]);
@@ -319,7 +334,7 @@ await section("공지 띠", async () => {
     ok(!(await pub("/kakao-guide")).includes("abNoticeBand"), "공지 빈칸뿐인 NOTICE_TEXT 는 그리지 않는다");
     fx.env.NOTICE_TEXT = "점검 안내";
     const health = await app.fetch(new Request(`${BASE}/health`), fx.env, ctx);
-    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229187.js`), fx.env, ctx);
+    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229188.js`), fx.env, ctx);
     ok(!String(health.headers.get("content-type")).includes("text/html") && !(await health.text()).includes("abNoticeBand") && !(await asset.text()).includes("abNoticeBand"), "공지 HTML 이 아닌 답(/health·자산)에는 붙이지 않는다");
   });
 });

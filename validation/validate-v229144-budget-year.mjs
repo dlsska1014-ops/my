@@ -267,7 +267,8 @@ await withClock("2026-12-05", () => fixture(async (fx) => {
 const handler = read("src/modules/kakao/skill-handler.js");
 // V22.9.181 R4: 달력 답과 ‘날짜를 정확히 읽지 못해 …’ 답을 한 자리에서 고르고(kakaoInvalidDateTextV229181), 막을지는 늦은 답과 같은 함수로 정한다(request-guards.js kakaoInvalidDateV229181).
 const calendarAt = handler.indexOf('if (routeFacts.early === "invalid_date") {');
-const budgetAt = handler.indexOf("const directBudget = parseDirectBudgetSetCommand(utterance);");
+// V22.9.188: ‘예산 10만원 올려줘’ 를 먼저 가려 두 갈래로 읽는다 — 단언의 뜻(차례)은 그대로.
+const budgetAt = handler.indexOf("const directBudget = budgetShift ? budgetShift.command : parseDirectBudgetSetCommand(utterance);");
 ok(calendarAt > 0 && budgetAt > calendarAt, "skill-handler: 달력 답이 예산 처리기보다 앞에 있다(그래서 예외가 필요하다)");
 // V22.9.173: 조건의 첫 낱말이 notRecord(기록으로 읽지 않는 말 — 두 칸 구매 명령과, 여러 기록을 한꺼번에 바꾸는 말)가 됐다. 달력에 없는 날이 든 말의 예외는 여전히 하나다.
 ok(handler.lastIndexOf("if (!notRecord && !editLikeUtterance && kakaoInvalidDateV229181(utterance, preParsedList, parsedAlone, exactBudget)) {", calendarAt) > 0, "skill-handler: 달력 답 조건은 기록으로 읽지 않는 말·고치는 말을 빼고 늦은 답과 같은 판정이다");

@@ -319,7 +319,7 @@ const W4_ROWS = [
 ];
 const SEARCH_MARK = "(function(){var q=document.getElementById('v8Search');";
 await section("W4 빠른 검색", async () => {
-  const shell = await assetText("/assets/mobile-home-shell-v229187.js");
+  const shell = await assetText("/assets/mobile-home-shell-v229188.js");
   const start = shell.text.indexOf(SEARCH_MARK);
   ok(start > 0, "W4 홈 셸 자산에 빠른 검색 스크립트가 있다");
   if (start < 0) return;
@@ -329,7 +329,7 @@ await section("W4 빠른 검색", async () => {
   const script = `${shell.text.slice(start, tailAt)}})();`;
   parseExpressionAt(script, 0, { ecmaVersion: "latest" });
   ok(!script.includes("(main||x).textContent"), "W4 행 본문의 글 전체(textContent — 화면 읽기 전용 글까지)를 찾지 않는다");
-  const homeJs = await assetText("/assets/mobile-home-v229187.js");
+  const homeJs = await assetText("/assets/mobile-home-v229188.js");
   ok(homeJs.status === 200 && homeJs.text.includes(shell.text.slice(start, tailAt)), "W4 홈 스크립트 자산(mobile-home-v229165)에도 같은 검색 조각이 실린다");
   await fixture(async (fx) => {
     resetIsolate();
@@ -562,7 +562,7 @@ await section("W5 웹 저장(서버)", async () => {
 });
 
 await section("W5 웹 빠른 입력(가짜 브라우저 — 홈 스크립트 자산)", async () => {
-  const home = await assetText("/assets/mobile-home-v229187.js");
+  const home = await assetText("/assets/mobile-home-v229188.js");
   ok(home.text.includes(foreignCurrencyAmountIn.toString()) && home.text.includes(quickLoanInterestIncome.toString()), "W5 홈 스크립트 자산에 판정 함수 두 벌이 그대로 실린다");
   const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth",
     "joinSpacedKoreanAmount", "inputPaymentPatterns", "foreignCurrencyAmountIn", "quickLoanInterestIncome"];
@@ -705,7 +705,8 @@ const R2_LOAN = [
 ];
 // 제목 꼴 묶음(따옴표·꺾쇠 — R2-W1): 웹은 묶음을 빼고 밖의 원화 금액으로 저장하고, 카카오는 묶음 속 통화 낱말도 보아 묻는다. 운영(V22.9.164)과 같은 갈림이다(이 판이 바꾸지 않음).
 const R2_TITLE = [["도서 「100엔으로 사는 법」 12000원", 12000], ['도서 "100엔으로 사는 법" 12000원', 12000], ["책 『100달러 창업』 15000원", 15000]];
-const R2_CURRENCY_ASK = /원화가 아닌 금액으로 보여서 저장하지 않았어요/;
+// V22.9.188 외화 한 줄: 카카오의 답은 쓰는 법 또는 환산 금액(이 장면에는 환율이 없어 ‘지금은 환율을 …’)이다. 저장하지 않는 것은 그대로다.
+const R2_CURRENCY_ASK = /^(?:외화는 ‘라멘 2400엔’처럼 한 건씩 보내 주세요\. 원화로 바꿔 보여 드려요\.\n|지금은 환율을 불러오지 못했어요\. )[\s\S]*이번 메시지는 저장하지 않았어요\./;
 const R2_NOT_UNDERSTOOD = /무슨 뜻인지 이해하지 못했어요/;
 const R2_TYPE_ASK = /수입인지 지출인지 헷갈려서 아직 저장하지 않았어요|아직 쓰거나 받지 않은 돈/;
 const R2_WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText",
@@ -719,7 +720,7 @@ const r2QuickPage = (homeText) => {
   return { browser, submit, block, after: () => String(browser.fields.after.textContent || ""), type: (text) => { browser.smart.value = text; browser.run("state.apply(false)"); } };
 };
 await section("R2 외화·대출 이자 네 길(카카오 1:1·방·웹 빠른 입력·웹 서버 저장)", async () => {
-  const home = await assetText("/assets/mobile-home-v229187.js");
+  const home = await assetText("/assets/mobile-home-v229188.js");
   await fixture(async (fx) => {
     resetIsolate();
     fx.env.KAKAO_SKILL_SECRET = SECRET;
@@ -737,7 +738,7 @@ await section("R2 외화·대출 이자 네 길(카카오 1:1·방·웹 빠른 �
     for (const [text, want] of R2_FX) {
       for (const where of ["1:1", "방"]) {
         const r = await kakao(text, where);
-        if (want === "붙임") ok(r.added.length === 0 && R2_NOT_UNDERSTOOD.test(r.text), `R2 외화(붙여 씀) 카카오 ${where} ‘${text}’ 은 저장하지 않는다(이해하지 못함 답 — 운영 그대로) — 저장 ${r.saved || "없음"} · ${r.text.slice(0, 40)}`);
+        if (want === "붙임") ok(r.added.length === 0 && R2_CURRENCY_ASK.test(r.text) && !R2_NOT_UNDERSTOOD.test(r.text), `R2 외화(붙여 씀) 카카오 ${where} ‘${text}’ 은 저장하지 않는다(V22.9.188 부터 이해하지 못함 답이 아니라 외화 답) — 저장 ${r.saved || "없음"} · ${r.text.slice(0, 40)}`);
         else if (want === "외화") ok(r.added.length === 0 && R2_CURRENCY_ASK.test(r.text), `R2 외화 카카오 ${where} ‘${text}’ 은 저장하지 않고 원화를 묻는다 — 저장 ${r.saved || "없음"} · ${r.text.slice(0, 40)}`);
         else if (typeof want === "object") {
           eq(r.added.map((row) => `${row.type}/${row.amount}`), [`expense/${want.save}`], `R2 외화(읽지 못한 조각) 카카오 ${where} ‘${text}’ 은 읽은 ${want.save}원 지출 행 하나만 저장한다`);
@@ -857,8 +858,8 @@ await section("R2-W7·W8·W9·두 비용 키워드 세 길(카카오 저장·웹
 await section("자산 주소", async () => {
   const MOVED = [
     ["/assets/ab-category-rules-v229162.js", "/assets/ab-category-rules-v229167.js", "87b967adacbe8e237a7f9ad6af9b3fad528986067d3b5681a76bebc643ca14ed"],
-    ["/assets/mobile-home-shell-v229162.js", "/assets/mobile-home-shell-v229187.js", "ae4e40fbbf6ebd4f72e5255c4f3e0732828e6588900820e370d65cbf0518316c"],
-    ["/assets/mobile-home-v229160.js", "/assets/mobile-home-v229187.js", "300c8e30cb3cc9e8f5b901ca23da9d86dd2c8123fc6c77cb25ed10c09184e5e5"],
+    ["/assets/mobile-home-shell-v229162.js", "/assets/mobile-home-shell-v229188.js", "ae4e40fbbf6ebd4f72e5255c4f3e0732828e6588900820e370d65cbf0518316c"],
+    ["/assets/mobile-home-v229160.js", "/assets/mobile-home-v229188.js", "300c8e30cb3cc9e8f5b901ca23da9d86dd2c8123fc6c77cb25ed10c09184e5e5"],
   ];
   for (const [oldPath, newPath, oldSha] of MOVED) {
     const fresh = await assetText(newPath);
@@ -873,7 +874,7 @@ await section("자산 주소", async () => {
   ok(rules.text.includes("\"로블록스\"") && !oldRules.text.includes("\"로블록스\""), "자산 새 분류 규칙 주소에만 새 낱말이 있다");
   await fixture(async (fx) => {
     const home = await page(fx, "/app?household_id=house-home&month=2026-07");
-    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229187.js"') && !String(home.html).includes("mobile-home-shell-v229162.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
+    ok(String(home.html).includes('src="/assets/mobile-home-shell-v229188.js"') && !String(home.html).includes("mobile-home-shell-v229162.js"), "자산 홈 화면은 새 홈 셸 주소를 부른다");
   });
 });
 

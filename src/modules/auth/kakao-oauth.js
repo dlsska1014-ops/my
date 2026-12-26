@@ -409,7 +409,10 @@ async function handleKakaoLoginCallback(request, env, url) {
       return autoFallback();
     }
     // V22.9.104 L-3: 방금 남긴 안내 확인 기록은 쿠키 ab_cs=1 로 이어진다(기록이 실패하면 쿠키를 적지 않는다 — 다음 로그인이 다시 읽는다).
-    const consentRecorded = createdUser?.id ? await recordSignupConsent(env, createdUser.id, "kakao") : false;
+    // V22.9.188: 아래에서 서로 기다릴 까닭이 없는 일을 함께 시작한다(before = 시작만 해 두고 쓰는 자리에서 기다린다. 쓰기 전에 다른 까닭으로 끝나도 처리되지 않은 거절이 되지 않게 표시한다).
+    // 답·쿠키·실패했을 때의 갈래는 예전 그대로다. 읽는 것과 이 사람의 안내 확인 기록 하나뿐이고, 세션 문자열은 쿠키로 줄 때까지 아무 데도 남지 않는다.
+    const before = (job) => { job.catch(() => {}); return job; };
+    const consentRecording = createdUser?.id ? before(recordSignupConsent(env, createdUser.id, "kakao")) : null;
     if (!user?.id) throw kakaoStageError("account", "Kakao user provisioning failed");
     // V22.9.81 U-23: 프로필 이름 끝의 ‘(통합됨)’은 계정 통합 표식이라 떼고 쓴다(사용자를 만들 때와 같다). 그대로 쓰면 세션 확인이
     // 통합된 계정으로 보고 로그인을 거절했고, 다음 로그인에는 저장된 이름이 자리표시가 아니라서 풀리지 않았다.
@@ -423,9 +426,12 @@ async function handleKakaoLoginCallback(request, env, url) {
       user = { ...user, nickname: profileName };
     }
     // V22.9.104 L-3: 세션을 만들 때 안내 확인 기록을 한 번 읽어(새 계정은 방금 남긴 결과) 홈 띠 쿠키(ab_cs)를 적는다. 가계부 목록과 함께 읽는다.
+    const loginNext = stateProof.mode === "login" ? safeUserReturnPath(String(stateProof.next || ""), "") : "";
+    const linkChecking = before(kakaoAccountLinkProofAfterKakao(env, { userId: user.id, kakaoId: profile.kakaoId, offerUserId: user.id, mode: "login", next: loginNext || "/my" }));
+    const sessionMaking = before(makeUserSession(env, user.id)), backupReading = before(hasBackupLoginIdentity(env, user));
     const [existingHouseholds, consentRead] = await Promise.all([
       fetchUserHouseholds(env, user.id),
-      createdUser?.id ? (consentRecorded ? true : null) : readSignupConsentState(env, user.id),
+      consentRecording ? consentRecording.then((recorded) => (recorded ? true : null)) : readSignupConsentState(env, user.id),
     ]);
     // V22.9.104 통합 검토 → V22.9.114: 화면 있는 로그인(screenLogin, 안내 한 줄을 본 로그인)인데 이미 있던 계정에 기록이 없으면(V22.9.95 전에 만든 계정,
     // 단톡방에서 먼저 써 봇이 만든 계정) 여기서 남긴다. 남기지 않으면 홈에서 안내 띠를 또 본다. 저장에 실패하면 ab_cs=0(띠가 다시 받는다).
@@ -433,13 +439,12 @@ async function handleKakaoLoginCallback(request, env, url) {
     const consentState = consentRead === false && screenLogin && !createdUser?.id
       ? await recordSignupConsent(env, user.id, "kakao")
       : consentRead;
-    const loginNext = stateProof.mode === "login" ? safeUserReturnPath(String(stateProof.next || ""), "") : "";
     // V22.9.91 계정 잇기: 이 카카오 계정의 단톡방 기록 계정이 따로 있으면(잇기 제안) 합치기 단계(/my/account-link/run)로 보낸다.
     // 제안 표는 이 카카오 id 로 방금 확인했을 때만 합치기 표를 준다. 읽지 못하면 지금처럼 가계부로 간다.
     // V22.9.117: 같은 웹 계정의 다른 카카오 로그인이면 표를 주지 않는다(other_login_needs_confirm) — /my 의 확인 화면에서 단추를 눌러야 잇는다.
     let linkProof = null;
     try {
-      linkProof = await kakaoAccountLinkProofAfterKakao(env, { userId: user.id, kakaoId: profile.kakaoId, offerUserId: user.id, mode: "login", next: loginNext || "/my" });
+      linkProof = await linkChecking;
     } catch (linkErr) {
       // V22.9.148(Codex 6차 검토 — V148:C-61): Worker 진단(추적 번호)을 DB 오류 글 앞에 둔다 — 관제 가리기는 첫 ‘Supabase 상태: ’ 뒤를 글 끝까지 응답 본문으로 본다.
       rememberOpsEvent({ kind: "kakao_account_link_check_failed", severity: "warn", path: "/auth/kakao/callback", method: "GET", detail: `trace=${traceId};${safeError(linkErr)}` });
@@ -490,14 +495,14 @@ async function handleKakaoLoginCallback(request, env, url) {
     // 방금 만든 첫 가계부로 갈 때는 돌아갈 곳의 household_id 를 뺀다(그 가계부의 참여자가 아니라 404 화면이 나온다, 독립 검토 P3-1).
     const firstNext = firstHousehold ? withoutHouseholdIdV229104(loginNext) : "";
     const next = existingHouseholds.length ? (loginNext || "/my") : firstHousehold ? (firstNext && firstNext !== "/my" ? firstNext : "/app") : "/my/households?first=1#create";
-    const session = await makeUserSession(env, user.id);
+    const session = await sessionMaking;
     const cookies = [
       ...clearOauthCookies,
       `ab_user=${encodeURIComponent(session)}; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Lax`,
     ];
     // V22.9.102 가계부 기본 설정 띠: 내 계정 로그인 비밀번호 유무를 로그인 때 한 번 확인해 쿠키(ab_bk=1/0, 14일)에 적는다. 홈은 이 쿠키만 보고
     // ‘로그인 비밀번호’ 항목을 띄운다(DB 읽기 0회). 확인에 실패하면 쿠키를 적지 않는다(모름 = 띄우지 않음).
-    try { cookies.push(backupLoginKnownCookie(await hasBackupLoginIdentity(env, user))); } catch (_) {}
+    try { cookies.push(backupLoginKnownCookie(await backupReading)); } catch (_) {}
     // 동의 기록을 읽지 못했으면(모름) 이 브라우저에 남은 앞 사람의 ab_cs 를 지운다(모름 = 팝업 없음, 독립 검토 P3-4).
     cookies.push(consentState === null ? clearConsentStateCookie() : consentStateCookie(consentState));
     // 다시 카카오로 로그인했으니 자동 로그인 멈춤(로그아웃 off·비회원 skip)을 푼다. 쿠키가 있을 때만 지운다.

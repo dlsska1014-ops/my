@@ -97,7 +97,8 @@ async function run(id, path, turns, { late = false } = {}) {
 const ONE = ["오늘기록"];
 const TEXT = {
   range: "금액이 범위로 적혀 있어서 저장하지 않았어요.\n실제로 쓴 금액 하나로 다시 보내 주세요.\n예: 택시 9500원",
-  currency: "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원",
+  // V22.9.188: 외화 한 줄 — 저장하지 않는 것은 그대로이고 글이 읽는 꼴을 알리는 글로 바뀌었다(끄면 앞 판 글 — validate-v229188-fx-line).
+  currency: "외화는 ‘라멘 2400엔’처럼 한 건씩 보내 주세요. 원화로 바꿔 보여 드려요.\n다른 통화는 원화로 적어 주세요(예: 커피 13000원).\n이번 메시지는 저장하지 않았어요.",
   change: "낸 돈과 거스름돈이 함께 적혀 있어서 저장하지 않았어요.\n실제로 쓴 금액만 다시 보내 주세요.\n예: 편의점 6800원",
   discount: "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원",
   unit: "개당 가격과 개수가 함께 적혀 있어서 저장하지 않았어요.\n합계 금액으로 다시 보내 주세요.\n예: 치킨 2마리 36000원",
@@ -107,6 +108,7 @@ const TEXT = {
   // 여러 건으로 읽힌 말: 앞에 붙인 ‘수입’ 이 첫 건에만 닿으므로 두 단추 대신 한 건씩 보내 달라고 한다.
   type_conflict: "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.\n예: 수입 중고 자전거 15만원",
 };
+const SHARE = { "삼겹살 84000 4명이서 n빵함": "4명이 나누면 한 사람 21,000원이에요.", "점심 36000 셋이 나눠서 냈어": "3명이 나누면 한 사람 12,000원이에요." };
 // 3차 C: skill-handler.js 의 한 자리 금액 답(amount_unit_required)과 같은 글.
 const SMALL_TEXT = (n) => `금액이 ${n}원으로 읽혀 저장하지 않았어요. 정말 ${n}원이면 "${n}원"처럼 원을 붙여 다시 보내 주세요.`;
 // V22.9.181 R5: 띄어 쓴 천 단위(‘저녁 15 000원’)는 15원이냐고 묻지 않고 금액을 끝까지 읽지 못했다고 알린다(저장하지 않는 것은 예전과 같다 — 금액 0 = 이 글, 단추 없음).
@@ -366,7 +368,9 @@ for (const path of ["direct", "room"]) {
     const r = await run(`${kind}-${utterance}`, path, [utterance]);
     const reply = r.replies[0];
     check(() => eq(r.addedPerTurn[0].length, 0, `${path} [${kind}] ‘${utterance}’: 저장 없음 — ${JSON.stringify(r.addedPerTurn[0])}`), "block");
-    check(() => ok(reply.text.startsWith(TEXT[kind]), `${path} [${kind}] ‘${utterance}’: 안내 글 — ${JSON.stringify(reply.text.slice(0, 90))}`), "block");
+    // V22.9.188: 사람 수와 금액 하나를 적은 나누기에는 둘째 줄에 한 사람 몫이 붙는다(SHARE).
+    const [firstLine, ...restLines] = TEXT[kind].split("\n"), wantText = SHARE[utterance] ? [firstLine, SHARE[utterance], ...restLines].join("\n") : TEXT[kind];
+    check(() => ok(reply.text.startsWith(wantText), `${path} [${kind}] ‘${utterance}’: 안내 글 — ${JSON.stringify(reply.text.slice(0, 90))}`), "block");
     check(() => eq(JSON.stringify(reply.labels), JSON.stringify(ONE), `${path} [${kind}] ‘${utterance}’: 단추`), "block");
     check(() => ok(!/https?:\/\//.test(reply.text), `${path} [${kind}] ‘${utterance}’: 글에 주소 없음`), "block");
     check(() => eq(r.touchedSeed, 0, `${path} [${kind}] ‘${utterance}’: 예전 기록 그대로`), "block");

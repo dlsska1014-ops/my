@@ -62,6 +62,10 @@ import {
   kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoOtherDayV229185, kakaoRowsBySpanV229187,
 } from "./plain-talk-v229185.js";
 import {
+  KAKAO_FX_ASK_TEXT_V229188, kakaoFxOnV229188, readKakaoFxV229188,
+} from "./fx-line-v229188.js";
+import { kakaoSplitShareLineV229188 } from "./split-share-v229188.js";
+import {
   KAKAO_CLAUSE_SEPARATOR_V229165, KAKAO_LIST_MARKER_PREFIX, attachDateOnlyPieces,
   cardDigitsShapesV229153, cardSmsDatesV229122, extractLeadingDateHint, findAmountTokenSpans,
   hasDateHint, isDateOnlyPiece, parseMultipleTransactions, parseTransaction, splitAmountSemicolons,
@@ -419,7 +423,8 @@ function kakaoRecordChangeListCommandV229126(text = "") {
 }
 
 // V22.9.178(Codex 재검토 P1-3·P2-10): rangeOn = 기간 정산이 켜져 있는가, ask = 이 요청이 읽은 열린 정산 확인(guided-flow-state.js) — 정산 처리기의 늦은 답이 쓴다.
-function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = true, ask = null } = {}) {
+// V22.9.188: fxOn = 외화 한 줄이 켜져 있는가. 읽히는 외화 말은 저장하지 않으므로 다시 물어보라고 답한다(‘저장 확인이 늦어지고 있어요’ 가 아니다).
+function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = true, ask = null, fxOn = false } = {}) {
   // V22.9.168 검토 R1-13: 1,500자를 넘는 말은 본 처리(라우터)와 같은 짧은 안내다 — 해석하지 않는다(예전에는 해석 뒤 ‘저장 확인이 늦어지고 있어요’ 로 답했다).
   if (typeof tooLong === "boolean" ? tooLong : kakaoTooLongV229168(utterance)) return kakaoText(KAKAO_TOO_LONG_TEXT_V229168);
   // V22.9.181 R3: 예산 설정의 전용 단추(budget-buttons-v229181.js). 확인 단추는 처리가 끝까지 가므로 다시 누르지 말고 남은예산에서 보게 한다. 금액 단추는 다시 눌러도 같은 확인 질문이다.
@@ -437,7 +442,7 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   // V22.9.181 R1: 저장하지 않을 말(명령에 가까운 말·명령과 기록이 섞인 글 — kakao/command-guard-v229181.js)의 늦은 답도 본 처리와 같은 안내다(‘저장 확인이 늦어지고 있어요’ 가 아니다).
   const commandGuardV229181 = separate ? { kind: "" } : kakaoCommandGuardV229181(utterance);
   if (commandGuardV229181.kind) return kakaoText(kakaoCommandGuardTextV229181(commandGuardV229181.kind), kakaoCommandGuardQuickRepliesV229181(commandGuardV229181.kind));
-  const recordRows = separate ? [] : parseMultipleTransactions(text, payload);
+  const recordRows = separate || (fxOn && readKakaoFxV229188(text)) ? [] : parseMultipleTransactions(text, payload);
   // V22.9.168 검토 R2-12(b)(Codex 재검토): 본 처리의 라우터(skill-handler.js kakaoRouteFactsV229165)와 같은 자리에서 같은 답이다 — 해석기가 지출·수입 구분을 물을 글(구분 되묻기)이면
   // 기록하지 말라는 말·예시라는 말의 안내(kakaoNoRecordGuardV229168 — R1-15)가 먼저다. 예전에는 늦은 답만 ‘환불 아직 15000원 기록하지 마’ 에 ‘잠시 뒤 같은 내용을 다시 보내 주세요’ 였다.
   // 기록으로 읽힌 글은 아래 안전망(같은 판정이 맨 앞)이 같은 답을 한다. 고치는 말·별도 구매 추가는 라우터처럼 이 판정을 건너뛴다.
@@ -452,12 +457,14 @@ function kakaoDeferredReply(utterance = "", payload = {}, { tooLong, rangeOn = t
   // 안전망은 DB 를 읽지 않는 판정이라 늦은 답에서도 저장 지점과 같은 결과다. 앞선 관문이 받는 말은 보지 않는다(kakaoDeferredGuardSkipV229120).
   const guard = !separate && recordRows.length && !kakaoDeferredGuardSkipV229120(text, payload, recordRows) ? kakaoRecordGuardV229120(text, recordRows) : null;
   if (guard) return kakaoRecordGuardReplyV229120(guard);
-  if (separate?.token || recordRows.length) {
+  // V22.9.188(V22.9.187 시험 방에서 찾음): 금액이 든 고치기·지우기(‘수정 05번 금액 8000’·‘04번 50000원 삭제’)는 기록으로도 읽힌다 — 새 기록의 확인 글이 아니라 아래 기록 변경 확인 글로 답한다.
+  const changing = !separate?.token && kakaoRecordChangeCommandV229126(text);
+  if (separate?.token || (recordRows.length && !changing)) {
     const commands = kakaoRecordCheckCommands(utterance, payload);
     return kakaoText(`기록 저장 확인이 조금 늦어지고 있어요 😊\n같은 내용을 다시 보내지 말고 잠시 뒤 ${commands.map(command => `‘${command}’`).join(" 또는 ")}에서 확인해 주세요.`, commands.map(command => [command, command]));
   }
   // V22.9.126 FC-1: 기록을 바꾸는 명령에는 그 명령을 다시 보내는 단추·문장을 주지 않는다(길이와 상관없이). 목록에서 결과만 확인하게 한다.
-  if (kakaoRecordChangeCommandV229126(text)) {
+  if (changing) {
     const listCommand = kakaoRecordChangeListCommandV229126(text);
     if (kakaoRecordNoChangeCommandV229126(text)) return kakaoText(`확인이 조금 늦어지고 있어요 😊\n잠시 뒤 ‘${listCommand}’에서 확인해 주세요.`, [[listCommand, listCommand]]);
     return kakaoText(`기록 변경 확인이 조금 늦어지고 있어요 😊\n같은 명령을 다시 보내지 말고 잠시 뒤 ‘${listCommand}’에서 확인해 주세요. 다시 보내면 다른 기록까지 바뀔 수 있어요.`, [[listCommand, listCommand]]);
@@ -1362,7 +1369,8 @@ function kakaoGuardCurrencyV229126(t, spans, startAt) {
 function kakaoForeignAmountWordV229164(text = "") {
   const t = kakaoGuardNormV229120(text);
   const spans = kakaoGuardMoneySpansV229126(t);
-  return spans.length > 0 && kakaoGuardCurrencyV229126(t, spans, new Map(spans.map((span) => [span.start, span])));
+  // V22.9.188: 기록과 같은 공용 판정도 함께 본다(‘100 홍콩달러’·‘100 리라’ 가 100원 예산이 됐다).
+  return spans.length > 0 && (kakaoGuardCurrencyV229126(t, spans, new Map(spans.map((span) => [span.start, span]))) || foreignCurrencyAmountIn(t, { words: true }));
 }
 // discount: 할인 말이 돈다운 금액과 붙어 있고(낱말 바로 뒤 금액 ‘쿠폰 3천’·‘- 쿠폰1000’, 금액 바로 뒤 낱말 ‘5천원 쿠폰’·‘100원 할인’) 글에 금액이 둘 이상.
 // ‘포인트 충전 30000’·‘쿠폰북 3000’·‘할인마트 5000’ 은 낱말이 금액과 붙지 않는다. 퍼센트(‘20%할인’)와 ‘할인 1도 없이’ 의 1 은 금액이 아니다.
@@ -1891,7 +1899,11 @@ function kakaoGuardMoreV229126(text, rows) {
     // 내 몫인지 알 수 없다 — ‘치킨 24000원 반띵’·‘택시 12000원 엔빵’·‘치킨 24000원 더치페이’ 는 전액이 저장됐다. 몫을 셈해 저장하지 않고 같은 되묻기로 보낸다
     // (V22.9.126 의 ‘회식 n빵 23000’ 그대로 저장도 이 판에서 묻는다). ‘반반(치킨)’ 은 나눈 말이 아니고, ‘반띵해서 15000 냈어’·‘더치페이 내 몫 15000원’ 은 그대로다.
     const lone = splitHard && amounts() === 1 && !share;
-    if ((splitHard && mine.length && amounts() >= 2 && !share) || (heads && !share) || lone) return ask("split", "여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 금액만 다시 보내 주세요.\n예: 택시 6200원");
+    if ((splitHard && mine.length && amounts() >= 2 && !share) || (heads && !share) || lone) {
+      // V22.9.188: 사람 수와 금액 하나를 적었으면 한 사람 몫을 셈해 보여 준다(저장하지 않는 것은 그대로다 — kakao/split-share-v229188.js).
+      const shareLine = rows.length === 1 && amounts() === 1 ? kakaoSplitShareLineV229188(t, rows[0].amount) : "";
+      return ask("split", `여럿이 나눠 낸 돈으로 보여서 저장하지 않았어요.\n${shareLine ? `${shareLine}\n` : ""}내가 낸 금액만 다시 보내 주세요.\n예: 택시 6200원`);
+    }
   }
   // 합이 맞는 총액은 해석기가 이미 빼고 내역만 읽었다(‘커피 3000 택시 8000 총 11000원’ → 두 건) — 그 꼴은 그대로 저장한다.
   const sum = rows.reduce((acc, row) => acc + Number(row.amount), 0);
@@ -4294,8 +4306,10 @@ function kakaoGuardHeadLineV229141(text, rows, today) {
 // 안전망 답 대부분을 ok 로 셌다). env 를 넘기지 않는 늦은 답(kakaoDeferredReply)은 응답 결과가 늘 deferred 다.
 function kakaoRecordGuardReplyV229120(guard, sessionNotice = "", env = null) {
   const notice = String(sessionNotice || "").replace("수정은 끝내고, 보낸 내용을 새 기록으로 처리했어요.", "수정은 끝냈어요.");
-  const text = `${notice}${guard.text}`;
-  if (env) markKakaoNluOutcomeV229148(env, "record_guard", text);
+  // V22.9.188: 외화 한 줄이 켜져 있으면 외화로 막은 답도 읽는 꼴을 알리는 같은 글이다(늦은 답은 env 가 없어 예전 글).
+  const fxAsk = !!env && guard.kind === "currency" && kakaoFxOnV229188(env);
+  const text = `${notice}${fxAsk ? KAKAO_FX_ASK_TEXT_V229188 : guard.text}`;
+  if (env) markKakaoNluOutcomeV229148(env, fxAsk ? "fx_ask" : "record_guard", text);
   return kakaoText(text, guard.quickReplies);
 }
 // @build:exports-start

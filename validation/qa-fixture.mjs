@@ -446,6 +446,8 @@ export async function createV2265QaFixture(options = {}) {
   };
   const mockSupabaseFetchV22994 = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url);
+    // V22.9.188: 외화 한 줄의 환율은 검사에서 받으러 나가지 않는다(받지 못한 때의 답이 된다 — 환율이 있는 장면은 검사가 이 위에서 가짜 값을 준다).
+    if (url.hostname === "api.frankfurter.dev") return new Response("", { status: 503 });
     if (url.hostname !== "mock.supabase.co") return originalFetch(input, init);
     const method = String(init.method || "GET").toUpperCase();
     const data = init.body ? JSON.parse(String(init.body)) : null;

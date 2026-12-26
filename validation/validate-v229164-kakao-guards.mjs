@@ -128,7 +128,10 @@ const notePath = (name, calls) => { (PATH_CALLS[name] ||= []).push(calls); };
 // ── 되묻기 글(이미 있는 글 + 새 글) ───────────────────────────────────────────────────────────────────────────────
 const TYPE_ASK_MANY = "수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n기록을 한 건씩, 앞에 ‘지출’ 이나 ‘수입’ 을 붙여 다시 보내 주세요.\n예: 수입 중고 자전거 15만원";
 const typeAsk = (utterance) => `수입인지 지출인지 헷갈려서 아직 저장하지 않았어요.\n쓴 돈이면 ‘지출 ${utterance}’, 들어온 돈이면 ‘수입 ${utterance}’처럼 앞에 구분을 붙여 다시 보내 주세요.`;
-const CURRENCY = "원화가 아닌 금액으로 보여서 저장하지 않았어요.\n원으로 바꾼 금액으로 다시 보내 주세요.\n예: 기념품 43500원";
+// V22.9.188 외화 한 줄: 저장하지 않는 것은 그대로다. 정한 꼴이 아닌 외화는 쓰는 법(CURRENCY), 정한 꼴 한 건(FX_READ)은 환율로 바꾼 금액을 보이는데 이 장면에는 환율이 없어 NO_RATE 다(환산 답은 validate-v229188-fx-line).
+const CURRENCY = "외화는 ‘라멘 2400엔’처럼 한 건씩 보내 주세요. 원화로 바꿔 보여 드려요.\n다른 통화는 원화로 적어 주세요(예: 커피 13000원).\n이번 메시지는 저장하지 않았어요.";
+const NO_RATE = "지금은 환율을 불러오지 못했어요. 원화로 바꿔 적어 주세요(예: 커피 13000원).\n이번 메시지는 저장하지 않았어요.";
+const FX_READ = ["쌀국수 50000 동", "호텔 100 불", "50000 동 사용"];
 const notDone = (said) => `‘${said}’ 부분이 아직 쓰거나 받지 않은 돈으로 보여서 기록하지 않았어요.\n이미 쓰거나 받은 돈이면 ‘커피 4500원’처럼 보내 주세요.\n미리 적어 둘 거면 ‘내일 관리비 187000원’처럼 날짜를 붙여 주세요.`;
 const PAID_BY_OTHER = "다른 사람이 낸 돈으로 보여서 저장하지 않았어요.\n내가 낸 돈이면 앞에 ‘지출’ 을 붙여 다시 보내 주세요.\n예: 지출 밥 12000원";
 const DISCOUNT = "할인·쿠폰·포인트 금액이 함께 적혀 있어서 저장하지 않았어요.\n실제로 낸 금액만 다시 보내 주세요.\n예: 다이소 7000원";
@@ -200,7 +203,7 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
     }, { today });
     await scene(async (fx) => {
       // K2 띄어 쓴 외화
-      for (const u of ["쌀국수 50000 동", "100 페소", "기념품 100 페소", "호텔 100 불", "호텔 100 링깃", "인형 5000 루피", "50000 동 사용"]) await expectAsk(fx, where, today, u, CURRENCY, "K2 외화");
+      for (const u of ["쌀국수 50000 동", "100 페소", "기념품 100 페소", "호텔 100 불", "호텔 100 링깃", "인형 5000 루피", "50000 동 사용"]) await expectAsk(fx, where, today, u, FX_READ.includes(u) ? NO_RATE : CURRENCY, "K2 외화");
       for (const [u, amount] of [["101동 관리비 50000원", 50000], ["101동 관리비 50000", 50000], ["100엔샵 3000원", 3000], ["3동 2호 택배 3000원", 3000], ["불고기 15000원", 15000], ["15000 불고기", 15000], ["택시 8000 동대문", 8000], ["커피 3000 동안 마심", 3000], ["1000 불량품", 1000], ["루피 인형 5000원", 5000]]) {
         await expectSave(fx, where, today, u, [`${today}|expense|${amount}`], "K2 대조");
       }
@@ -209,7 +212,7 @@ for (const today of ["2026-12-07", "2026-12-01", "2027-01-02"]) {
       // 건물 번호 되묻기가 받는다(저장 0 — 붙여 보내 달라는 답, validate-v229165-kakao-fixes). 여기서는 외화로 묻지 않는 것과 그 되묻기를 본다.
       for (const [u, number] of [["101 동 1203호 관리비 187000", "101"], ["101 동 관리비 50000원", "101"], ["102 동 택배비 3000원", "102"]]) {
         const reply = await once(fx, where, today, u);
-        check(() => ok(plain(where, reply.first) !== CURRENCY && plain(where, reply.first).startsWith(`건물 번호로 보이는 ‘${number} 동’을 금액으로 읽어서 저장하지 않았어요.`) && reply.added.length === 0,
+        check(() => ok(![CURRENCY, NO_RATE].includes(plain(where, reply.first)) && plain(where, reply.first).startsWith(`건물 번호로 보이는 ‘${number} 동’을 금액으로 읽어서 저장하지 않았어요.`) && reply.added.length === 0,
           `K2 대조 [${where} ${today}] ‘${u}’ 외화로 묻지 않고 건물 번호 되묻기(저장 0) (${head(reply.first)} · ${rows(reply)})`), "K2 대조");
       }
       // Codex 처음 검토 K2: 5자리·쉼표 수나 붙여 쓴 큰 수의 ‘동’, 다른 금액에 원이 붙은 말의 띄어 쓴 ‘동’, 통화 낱말 뒤 ‘짜리’ 활용.
@@ -813,7 +816,8 @@ for (const where of ["1:1", "방"]) {
   const guide = PATH_CALLS[`${where} 정산 안내`] || [];
   check(() => ok(guide.length > 0 && Math.max(...guide) < b["정산"], `T-R2 [${where}] 정산 달 안내 DB 호출 ${JSON.stringify(guide)} < 바탕 정산 ${b["정산"]}(정산 읽기 없음)`), "T-R2 호출");
   // Codex 재검토 T-R2: 되묻기·정산 달 안내는 그 길의 바탕 실측(되묻기 = 이미 있던 되묻기 길, 안내 = 처음 고친 판의 안내 길)을 넘지 않는다 — 말마다(가장 큰 값만이 아니라).
-  const askOver = CALLS[where].ask.filter((item) => item[0] > ASK_CALLS[where]);
+  // V22.9.188: 정한 꼴의 외화 한 건은 라우터가 바로 되묻지 않고 모르는 말과 같은 길(가계부·열린 창 확인)로 가서 환산 금액을 답한다 — 되묻기 상한 대신 바탕의 한 건 저장보다 적은지(위 askTop)를 본다.
+  const askOver = CALLS[where].ask.filter((item) => item[0] > ASK_CALLS[where] && !FX_READ.some((text) => item[1].endsWith(text)));
   check(() => ok(CALLS[where].ask.length > 50 && askOver.length === 0, `T-R2 [${where}] 되묻기 DB 호출 모두 ≤ ${ASK_CALLS[where]} (넘은 말 ${askOver.length}: ${askOver.slice(0, 3).map((x) => `${x[0]} ‘${x[1]}’`).join(" · ")})`), "T-R2 호출");
   check(() => ok(guide.length > 0 && guide.every((n) => n <= GUIDE_CALLS[where]), `T-R2 [${where}] 정산 달 안내 DB 호출 ${JSON.stringify(guide)} 모두 ≤ ${GUIDE_CALLS[where]}`), "T-R2 호출");
   const twoWay = PATH_CALLS[`${where} 수정 창 두 길 안내`] || [];
