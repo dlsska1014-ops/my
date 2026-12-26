@@ -47,7 +47,7 @@ import { KAKAO_SETTLEMENT_DEFAULT_NAME_V229134 } from "./simple-commands.js";
 import { isKakaoNoTalkV229185 } from "./plain-talk-v229185.js";
 import { normalizeText, parseAmountValue } from "../nlu/amount-parser.js";
 import {
-  addDays, currentMonthKst, formatDate, nowKstDate, validMonth,
+  addDays, currentMonthKst, formatDate, nowKstDate, qaFixedNowMs, validMonth, withKstNowAtV229153,
 } from "../nlu/date-payment.js";
 import { nextMonthStart, numberWithCommas } from "../domain/transactions-core.js";
 // @build:imports-end
@@ -926,11 +926,14 @@ function kakaoBudgetShiftV229188(text = "") {
 async function kakaoBudgetShiftReplyV229188(env, { householdId = "", shift = {}, category = "", room = false } = {}) {
   const { command, up } = shift;
   const total = category === "__total", name = total ? "" : `${category} `;
-  // 권하는 말은 이 판이 같은 달·같은 분류로 읽는 것만이다 — 달을 빼고 적으면 다음 달 이야기를 하다가 이번 달 예산이 바뀐다. 없으면 달을 적지 않은 말 대신 ‘예산설정’ 을 권한다.
-  const now = currentMonthKst(), [year, month] = command.month.split("-").map(Number);
-  const say = (part, amount, spoken = `${amount}원`) => ["", "다음달 ", `${month}월 `, `${year}년 ${month}월 `].filter((word) => word || command.month === now).map((word) => `${word}${part}예산 ${spoken}`)
-    .find((set) => { const read = parseDirectBudgetSetCommand(set); return !!read && read.month === command.month && read.amount === amount && read.category === (part === name ? command.category : part.trim()); }) || "";
-  const example = (part = name) => { const set = say(part, 600000, "60만원"); return set ? `(예: ${set})` : "(‘예산설정’에서 정할 수 있어요)"; };
+  // 권하는 말에는 늘 달을 적는다 — 빼거나 ‘다음달’ 이라고 적으면, 달이 바뀐 뒤에 눌렀을 때 다른 달의 예산이 바뀐다. 지금도 40일 뒤에도 같은 달·분류·금액으로 읽히는 말만 권하고, 없으면 ‘예산설정’ 을 권한다.
+  const [year, month] = command.month.split("-").map(Number);
+  const say = (part, amount) => [`${month}월 `, `${year}년 ${month}월 `].map((when) => `${when}${part}예산 ${amount % 10000 ? `${amount}원` : `${amount / 10000}만원`}`)
+    .find((set) => [0, 40].every((days) => withKstNowAtV229153(qaFixedNowMs() + days * 86400000, () => {
+      const read = parseDirectBudgetSetCommand(set);
+      return !!read && read.month === command.month && read.amount === amount && read.category === (part === name ? command.category : part.trim());
+    }))) || "";
+  const example = (part = name) => { const set = say(part, 600000); return set ? `(예: ${set})` : "(‘예산설정’에서 정할 수 있어요)"; };
   const reply = (lines, set = "") => {
     const text = lines.join("\n");
     markKakaoNluOutcomeV229148(env, "flow_question", text);

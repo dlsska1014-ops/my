@@ -19,7 +19,7 @@ const plan = (fx) => fx.db.accountbook_budgets.filter((row) => String(row.househ
 const body = (reply) => reply.text.replaceAll("@말해가계부 ", "").replace(/\n+단톡방에서는 말 앞에 [^\n]*$/, "");
 
 // ── A 예산 올려줘·줄여줘 ──
-const NOT_YET = "아직 바꾸지 않았어요.";
+const NOT_YET = "아직 바꾸지 않았어요.", man = (amount) => `${amount / 10000}만원`;
 for (const [way, room] of [["1:1", false], ["단톡방", true]]) {
   await scene(async (fx, tell) => {
     await tell("생수 910원"); await tell("예산 50만원");
@@ -27,35 +27,38 @@ for (const [way, room] of [["1:1", false], ["단톡방", true]]) {
     for (const [text, next] of [["예산 10만원 올려줘", 600000], ["예산 10만원 줄여줘", 400000], ["예산을 10만원 올려주세요", 600000], ["예산 10만원만 줄여줘", 400000], ["예산 10만원 더 올려줘", 600000], ["예산 10만원 늘려줘", 600000], ["예산 10만원 낮춰줘", 400000], ["예산 10만원 깎아줘", 400000], ["예산설정 10만원 올려줘", 600000], ["전체 예산 10만원 올려줘", 600000], ["이번 달 예산 10만원 내려줘", 400000]]) {
       const before = snapshot(fx), reply = await tell(text);
       ok(difference(before, snapshot(fx)).untouched, `A ${way} ‘${text}’ 아무것도 바꾸지 않는다`);
-      eq(body(reply), `지금 2026-12 전체 월 예산은 500,000원이에요. ${NOT_YET}\n${next.toLocaleString("en-US")}원으로 정하려면 이렇게 보내 주세요(예: 예산 ${next}원).`, `A ${way} ‘${text}’ 답`);
-      eq([reply.nlu, reply.buttons.map((b) => [b.label, b.say || b.label])], ["clarify", [[`예산 ${next}원`, `예산 ${next}원`]]], `A ${way} ‘${text}’ 단추와 관제 결과`);
+      eq(body(reply), `지금 2026-12 전체 월 예산은 500,000원이에요. ${NOT_YET}\n${next.toLocaleString("en-US")}원으로 정하려면 이렇게 보내 주세요(예: 12월 예산 ${man(next)}).`, `A ${way} ‘${text}’ 답`);
+      eq([reply.nlu, reply.buttons.map((b) => [b.label, b.say || b.label])], ["clarify", [[`12월 예산 ${man(next)}`, `12월 예산 ${man(next)}`]]], `A ${way} ‘${text}’ 단추와 관제 결과`);
     }
     // 올리고 줄이는 말과 말끝을 하나씩
     if (!room) for (const [verbs, next] of [[["올려", "늘려", "추가해", "추가 해", "증액해", "더해"], 600000], [["줄여", "낮춰", "내려", "깎아", "빼", "감액해"], 400000]]) for (const [i, verb] of verbs.entries()) for (const end of i ? ["줘", " 주세요"] : ["줘", " 줘", "줘요", "주세요", " 주라", "줄래", "줄래요"]) {
       const before = snapshot(fx), reply = await tell(`예산 10만원 ${verb}${end}`);
-      eq([difference(before, snapshot(fx)).untouched, reply.buttons[0]?.label], [true, `예산 ${next}원`], `A ‘예산 10만원 ${verb}${end}’`);
+      eq([difference(before, snapshot(fx)).untouched, reply.buttons[0]?.label], [true, `12월 예산 ${man(next)}`], `A ‘예산 10만원 ${verb}${end}’`);
     }
-    // 상한을 넘는 금액은 권하지 않는다
-    eq([body(await tell("예산 999999999999원 올려줘")).includes("999999999999"), plan(fx)], [false, ["2026-12|__total|500000"]], `A ${way} 상한을 넘는 금액은 권하지 않는다`);
-    const pressed = await tell("예산 600000원"); ok(pressed.text.includes("설정 금액: 600,000원"), `A ${way} 단추를 누르면 정해진다`, pressed.text); eq(plan(fx), ["2026-12|__total|600000"], `A ${way} 단추 뒤 예산`);
+    // 더해서 상한(20억 원)을 넘으면 권하지 않는다. 꼭 상한이면 권한다. 만 원으로 떨어지지 않는 금액은 원까지 적는다.
+    eq(body(await tell("예산 1999500001원 올려줘")), `지금 2026-12 전체 월 예산은 500,000원이에요. ${NOT_YET}\n정할 금액을 보내 주세요(예: 12월 예산 60만원).`, `A ${way} 상한을 넘는 금액`);
+    eq(body(await tell("예산 1999500000원 올려줘")).split("\n")[1], "2,000,000,000원으로 정하려면 이렇게 보내 주세요(예: 12월 예산 200000만원).", `A ${way} 꼭 상한인 금액`);
+    eq(body(await tell("예산 12345원 올려줘")).split("\n")[1], "512,345원으로 정하려면 이렇게 보내 주세요(예: 12월 예산 512345원).", `A ${way} 원까지 적는 금액`);
+    eq(plan(fx), ["2026-12|__total|500000"], `A ${way} 여기까지 예산 그대로`);
+    const pressed = await tell("12월 예산 60만원"); ok(pressed.text.includes("설정 금액: 600,000원"), `A ${way} 단추를 누르면 정해진다`, pressed.text); eq(plan(fx), ["2026-12|__total|600000"], `A ${way} 단추 뒤 예산`);
     // 금액을 정해서 말하면 예전처럼 정한다
     for (const [text, amount] of [["예산 70만원으로 올려줘", 700000], ["예산 65만원으로 줄여줘", 650000], ["예산 60만원으로 해줘", 600000], ["예산 55만원 해줘", 550000]]) { await tell(text); eq(plan(fx), [`2026-12|__total|${amount}`], `A ${way} ‘${text}’ 는 그 금액으로 정한다`); }
     // 줄이면 0 아래가 되거나 예산이 없는 달·분류
-    eq(body(await tell("예산 60만원 줄여줘")), `지금 2026-12 전체 월 예산은 550,000원이에요. ${NOT_YET}\n정할 금액을 보내 주세요(예: 예산 60만원).`, `A ${way} 0원 아래로는 권하지 않는다`);
-    eq(body(await tell("다음달 예산 10만원 줄여줘")), "2027-01 전체 월 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 다음달 예산 60만원).", `A ${way} 예산이 없는 달`);
+    eq(body(await tell("예산 60만원 줄여줘")), `지금 2026-12 전체 월 예산은 550,000원이에요. ${NOT_YET}\n정할 금액을 보내 주세요(예: 12월 예산 60만원).`, `A ${way} 0원 아래로는 권하지 않는다`);
+    eq(body(await tell("다음달 예산 10만원 줄여줘")), "2027-01 전체 월 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 1월 예산 60만원).", `A ${way} 예산이 없는 달`);
     // 권한 말을 그대로 보내면 이야기하던 달·분류의 예산만 바뀐다(예전 답은 달을 빼고 적어 이번 달 예산이 바뀌었다)
     for (const [text, want] of [["다음달 예산 10만원 줄여줘", "2027-01|__total|600000"], ["4월 예산 10만원 줄여줘", "2027-04|__total|600000"], ["2027년 9월 예산 10만원 줄여줘", "2027-09|__total|600000"], ["다음달 교통 예산 10만원 줄여줘", "2027-01|교통|600000"], ["11월 예산 10만원 줄여줘", "2026-11|__total|600000"]]) {
       const kept = fx.db.accountbook_budgets.map((row) => ({ ...row })), was = plan(fx), said = body(await tell(text)).match(/\(예: ([^)]+)\)/)?.[1] || "";
       await tell(said); eq(plan(fx).filter((row) => !was.includes(row)), [want], `A ${way} ‘${text}’ 이 권한 ‘${said}’`); eq(was.filter((row) => !plan(fx).includes(row)), [], `A ${way} ‘${text}’ 다른 예산은 그대로`);
       fx.db.accountbook_budgets.splice(0, fx.db.accountbook_budgets.length, ...kept);
     }
-    eq(body(await tell("식비 예산 5만원 줄여줘")), "2026-12 식비 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 식비 예산 60만원).", `A ${way} 예산이 없는 분류`);
+    eq(body(await tell("식비 예산 5만원 줄여줘")), "2026-12 식비 예산이 아직 없어요. 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 12월 식비 예산 60만원).", `A ${way} 예산이 없는 분류`);
     eq(plan(fx), ["2026-12|__total|550000"], `A ${way} 되물은 말들 뒤에도 예산 그대로`);
     // 예산이 없는데 더하는 말: 앞 판이 정하던 ‘올려줘’ 는 예전처럼 그 금액으로 정하고(올려도 새로 정해도 같은 금액), 앞 판이 읽지 않던 ‘추가해줘·늘려줘’ 는 그 금액으로 정하는 단추만 보인다
-    for (const [text, name] of [["식비 예산 20만원 추가해줘", "식비 "], ["교통 예산 20만원 늘려줘", "교통 "], ["다음달 예산 20만원 더해줘", "다음달 "]]) {
-      const before = snapshot(fx), reply = await tell(text), label = name === "다음달 " ? "2027-01 전체 월" : `2026-12 ${name.trim()}`;
+    for (const [text, name] of [["식비 예산 20만원 추가해줘", "12월 식비 "], ["교통 예산 20만원 늘려줘", "12월 교통 "], ["다음달 예산 20만원 더해줘", "1월 "], ["내년 11월 예산 20만원 더해줘", "2027년 11월 "]]) {
+      const before = snapshot(fx), reply = await tell(text), label = name === "1월 " ? "2027-01 전체 월" : name === "2027년 11월 " ? "2027-11 전체 월" : name.replace("12월 ", "2026-12 ").trim(), set = `${name}예산 20만원`;
       ok(difference(before, snapshot(fx)).untouched, `A ${way} ‘${text}’ 아무것도 바꾸지 않는다`);
-      eq([body(reply), reply.buttons.map((b) => b.label)], [`${label} 예산이 아직 없어요. 정하지 않았어요.\n200,000원으로 정하려면 이렇게 보내 주세요(예: ${name}예산 200000원).`, `${name}예산 200000원`.length <= 14 ? [`${name}예산 200000원`] : room ? ["기록하기"] : ["예산설정"]], `A ${way} ‘${text}’ 답과 단추`);
+      eq([body(reply), reply.buttons.map((b) => b.label)], [`${label} 예산이 아직 없어요. 정하지 않았어요.\n200,000원으로 정하려면 이렇게 보내 주세요(예: ${set}).`, set.length <= 14 ? [set] : room ? ["기록하기"] : ["예산설정"]], `A ${way} ‘${text}’ 답과 단추`);
     }
     // 물음표로 끝난 말은 예산이 없어도 정하지 않는다(앞 판도 그랬다)
     for (const text of ["교통 예산 5만원 올려줄래?", "교통 예산 5만원 올려줘?", "4월 예산 10만원 올려주세요？"]) { const before = snapshot(fx), reply = await tell(text); ok(difference(before, snapshot(fx)).untouched && body(reply).includes("아직 없어요. 정하지 않았어요."), `A ${way} ‘${text}’ 묻는 말은 정하지 않는다`, reply.text); }
@@ -64,20 +67,28 @@ for (const [way, room] of [["1:1", false], ["단톡방", true]]) {
     // 분류 예산·다음 달 예산
     await tell("식비 예산 30만원"); await tell("다음달 식비 예산 20만원");
     const food = await tell("식비 예산 5만원 올려줘");
-    eq([body(food), food.buttons[0].label], [`지금 2026-12 식비 예산은 300,000원이에요. ${NOT_YET}\n350,000원으로 정하려면 이렇게 보내 주세요(예: 식비 예산 350000원).`, "식비 예산 350000원"], `A ${way} 분류 예산`);
+    eq([body(food), food.buttons[0].label], [`지금 2026-12 식비 예산은 300,000원이에요. ${NOT_YET}\n350,000원으로 정하려면 이렇게 보내 주세요(예: 12월 식비 예산 35만원).`, "12월 식비 예산 35만원"], `A ${way} 분류 예산`);
     const later = await tell("다음달 식비 예산 5만원 줄여줘");
-    eq(body(later), `지금 2027-01 식비 예산은 200,000원이에요. ${NOT_YET}\n150,000원으로 정하려면 이렇게 보내 주세요(예: 다음달 식비 예산 150000원).`, `A ${way} 다음 달 분류 예산`);
+    eq(body(later), `지금 2027-01 식비 예산은 200,000원이에요. ${NOT_YET}\n150,000원으로 정하려면 이렇게 보내 주세요(예: 1월 식비 예산 15만원).`, `A ${way} 다음 달 분류 예산`);
     ok(later.buttons.every((b) => b.label.length <= 14), `A ${way} 단추 이름 14자 안`);
-    await tell("다음달 식비 예산 150000원"); ok(plan(fx).includes("2027-01|식비|150000"), `A ${way} 권한 말을 그대로 보내면 그 달에 정해진다`, plan(fx).join(" "));
+    await tell("1월 식비 예산 15만원"); ok(plan(fx).includes("2027-01|식비|150000"), `A ${way} 권한 말을 그대로 보내면 그 달에 정해진다`, plan(fx).join(" "));
     // 분류별 예산이 있는 달의 전체 예산: 합계를 알리고 분류를 묻는다
-    eq(body(await tell("예산 10만원 올려줘")), "2026-12 예산은 분류별 예산을 더한 300,000원이에요. 바꾸지 않았어요.\n바꿀 분류와 금액을 보내 주세요(예: 식비 예산 60만원).", `A ${way} 분류별 예산이 있는 달`);
+    eq(body(await tell("예산 10만원 올려줘")), "2026-12 예산은 분류별 예산을 더한 300,000원이에요. 바꾸지 않았어요.\n바꿀 분류와 금액을 보내 주세요(예: 12월 식비 예산 60만원).", `A ${way} 분류별 예산이 있는 달`);
     // 읽지 못하면 지어내지 않는다
     const broken = await tell("식비 예산 5만원 올려줘", { hook: ({ url, method }) => method === "GET" && /accountbook_budgets/.test(url.pathname) ? failure() : null });
-    eq(body(broken), "지금은 예산을 읽지 못해서 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 식비 예산 60만원).", `A ${way} 예산을 읽지 못함`);
+    eq(body(broken), "지금은 예산을 읽지 못해서 바꾸지 않았어요.\n정할 금액을 보내 주세요(예: 12월 식비 예산 60만원).", `A ${way} 예산을 읽지 못함`);
     // 정했다는 말·묻는 말·지출은 예전 그대로
     const kept = plan(fx); for (const text of ["예산 10만원 잡음", "예산이 10만원이야?", "예산 10만원으로 할까"]) await tell(text); eq(plan(fx), kept, `A ${way} 알리는 말·묻는 말은 예산을 바꾸지 않는다`);
   }, { room });
 }
+// 권한 말을 달이 바뀐 뒤에 보내도 이야기하던 달의 예산만 바뀐다(하루 뒤·40일 뒤). 새해·연말·먼 달까지.
+for (const [day, budgets, text, want] of [["2026-12-31", ["예산 50만원"], "예산 10만원 올려줘", "2026-12|__total|600000"], ["2026-12-31", ["다음달 예산 50만원"], "다음달 예산 10만원 올려줘", "2027-01|__total|600000"], ["2026-12-31", [], "다음달 예산 5만원 추가해줘", "2027-01|__total|50000"], ["2027-01-31", ["식비 예산 30만원"], "식비 예산 5만원 줄여줘", "2027-01|식비|250000"], ["2027-02-28", ["작년 10월 예산 50만원"], "작년 10월 예산 10만원 올려줘", "2026-10|__total|600000"], ["2026-12-31", ["7월 예산 50만원"], "7월 예산 10만원 올려줘", "2026-07|__total|600000"], ["2026-12-31", ["내년 6월 예산 50만원"], "내년 6월 예산 10만원 올려줘", "2027-06|__total|600000"]]) for (const later of [1, 40]) await withClock(day, () => fixture((fx) => quietly(async () => {
+  resetIsolate(); openSkill(fx); const tell = (said) => say(fx, said, { room: false });
+  await tell("생수 910원"); for (const set of budgets) await tell(set);
+  const was = plan(fx), said = body(await tell(text)).match(/\(예: ([^)]+)\)/)?.[1] || "";
+  globalThis.__AB_QA_FIXED_NOW_MS += later * 86400000; await tell(said);
+  eq(plan(fx).filter((row) => !was.includes(row)), [want], `A ${day} ‘${text}’ → ${later}일 뒤 ‘${said}’`); ok(was.length === plan(fx).length - (budgets.length ? 0 : 1), `A ${day} ‘${text}’ → ${later}일 뒤 예산의 수`, plan(fx).join(" ")); resetIsolate();
+})));
 // 권한: 소유자·관리자가 아니면 예전 글
 await scene(async (fx, tell) => { await tell("생수 910원"); await tell("예산 50만원"); fx.db.household_members.filter((row) => String(row.household_id) === book(fx)).forEach((row) => { row.role = "member"; }); const reply = await tell("예산 10만원 올려줘"); ok(reply.text.startsWith("예산은 가계부 소유자 또는 관리자만"), "A 구성원은 예전처럼 막는다", reply.text); eq(plan(fx), ["2026-12|__total|500000"], "A 구성원의 말 뒤 예산 그대로"); });
 
@@ -86,11 +97,12 @@ for (const [text, amount, want] of [["저녁 80000원 4명 정산", 80000, "4명
   ["저녁 80000원 4명", 80000, ""], ["저녁 80000원 정산", 80000, ""], ["저녁 80000원 1명 정산", 80000, ""], ["저녁 80000원 31명 정산", 80000, ""], ["저녁 80000원 어른 4명 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 4명과 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 셋 아이 2명 정산", 80000, ""], ["저녁 80000원 어른 2명 아이 둘 정산", 80000, ""], ["저녁 80000원 4명이랑 2명 정산", 80000, ""], ["저녁 80000원 5명 빼고 4명 정산", 80000, ""], ["각자 20000원 저녁 4명 정산", 20000, ""], ["각각 20000원 저녁 4명 정산", 20000, ""], ["각 20000원 저녁 4명 정산", 20000, ""], ["한 사람 20000원 저녁 4명 정산", 20000, ""], ["한 명 20000원 저녁 4명 정산", 20000, ""], ["1인 20000원 저녁 4명 정산", 20000, ""], ["떡볶이 4인분 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["인각사 저녁 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["넷마블 30000원 3명 정산", 30000, "3명이 나누면 한 사람 10,000원이에요."], ["저녁 20000원씩 4명 정산", 20000, ""], ["저녁 4명 정산 내 몫 20000원", 20000, ""], ["저녁 80000원 4명 정산 완료", 80000, ""], ["저녁 80000원 4명 정산금", 80000, ""], ["저녁 80000원 4명 정산함", 80000, ""], ["떡볶이 4인분 20000원 정산", 20000, ""], ["4인실 80000원 정산", 80000, ""], ["피자 30000원 3명 나눠 먹음", 30000, ""], ["껌 3원 4명 정산", 3, ""], ["저녁 4명 정산", 0, ""]]) {
   eq(kakaoSplitShareLineV229188(text, amount), want, `B 셈: ‘${text}’`);
 }
+for (const other of ["어른둘", "아이셋", "친구넷", "어른하나", "성인다섯", "아이둘과"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 ${other} 4명 정산`, 80000), "", `B 붙여 쓴 사람 수: ‘${other} 4명’`);
 // 사람 수로 보이는 말이 하나 더 있으면(조사가 붙어도) 셈하지 않는다. 한 사람 몫을 적은 말도 그렇다.
-for (const other of ["1명과", "12명이서", "2명이", "3명은", "2명에", "2사람", "3인이서", "3인과", "5인", "한 명", "두 명", "세명", "네 사람", "다섯 명", "여섯명", "일곱 명", "여덟 명", "아홉 명", "열 명", "두 분", "세 분이", "세 분과", "두 분께", "하나", "둘", "셋", "넷", "다섯", "여섯", "둘이", "셋과", "둘하고", "둘은", "둘도"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 어른 ${other} 4명 정산`, 80000), "", `B 사람 수가 둘: ‘어른 ${other} 4명’`);
-for (const own of ["각자", "각각", "각", "한 사람", "한사람", "한 명", "한명이", "한 사람은", "한 명은", "한 사람에", "한 사람이", "한 사람는", "한 사람 몫", "한 사람몫", "1인", "1명", "1 사람", "인당", "명당", "사람당", "내 몫", "제 몫", "나의 몫", "내 거"]) eq(kakaoSplitShareLineV229188(`저녁 ${own} 20000원 4명 정산`, 20000), "", `B 한 사람 몫을 적은 말: ‘${own} 20000원’`);
+for (const other of ["1명과", "12명이서", "2명이", "3명은", "2명에", "2사람", "3인이서", "3인과", "5인", "한 명", "두 명", "세명", "네 사람", "다섯 명", "여섯명", "일곱 명", "여덟 명", "아홉 명", "열 명", "두 분", "세 분이", "세 분과", "두 분께", "하나", "둘", "셋", "넷", "다섯", "여섯", "둘이", "셋과", "둘하고", "둘은", "둘도", "3분", "3분과", "3 분이", "2분께"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 어른 ${other} 4명 정산`, 80000), "", `B 사람 수가 둘: ‘어른 ${other} 4명’`);
+for (const own of ["각자", "각각", "각", "한 사람", "한사람", "한 명", "한명이", "한 사람은", "한 명은", "한 사람에", "한 사람이", "한 사람는", "한 사람 몫", "한 사람몫", "1인", "1명", "1 사람", "1인기준", "1인 기준", "한 사람 기준", "한 사람당", "한 명앞", "인당", "명당", "사람당", "내 몫", "제 몫", "나의 몫", "내 거"]) eq(kakaoSplitShareLineV229188(`저녁 ${own} 20000원 4명 정산`, 20000), "", `B 한 사람 몫을 적은 말: ‘${own} 20000원’`);
 for (const word of ["빼고", "제외"]) eq(kakaoSplitShareLineV229188(`저녁 80000원 민수 ${word} 4명 정산`, 80000), "", `B 누구를 뺀 말: ‘${word}’`);
-for (const near of ["4인분", "4인실", "4인용", "2인조", "각도기", "한우", "두부", "둘레길", "셋톱", "넷플릭스", "하나로마트", "다섯손가락", "열무", "세트", "네네치킨", "분식"]) eq(kakaoSplitShareLineV229188(`${near} 80000원 4명 정산`, 80000), "4명이 나누면 한 사람 20,000원이에요.", `B 사람 수가 아닌 말: ‘${near}’`);
+for (const near of ["4인분", "4인실", "4인용", "2인조", "각도기", "한우", "두부", "둘레길", "셋톱", "넷플릭스", "하나로마트", "다섯손가락", "열무", "세트", "네네치킨", "분식", "1인분", "2분기", "2분할", "하나은행", "하나카드", "하나 카드", "하나페이", "1층", "30분"]) eq(kakaoSplitShareLineV229188(`${near} 80000원 4명 정산`, 80000), "4명이 나누면 한 사람 20,000원이에요.", `B 사람 수가 아닌 말: ‘${near}’`);
 for (const [way, room] of [["1:1", false], ["단톡방", true]]) await scene(async (fx, tell) => {
   await tell("생수 910원");
   const saved = async (text, line, row) => { const count = fx.db.transactions.length, reply = await tell(text); eq(fx.db.transactions.slice(count).map((item) => `${item.transaction_date} ${item.type} ${item.amount} ${item.memo}`), row ? [row] : [], `B ${way} ‘${text}’ 저장은 적은 금액 그대로`); eq(reply.text.match(/[^\n]*한 사람 [^\n]*/g), line ? [line] : null, `B ${way} ‘${text}’ 한 줄`); return reply; };

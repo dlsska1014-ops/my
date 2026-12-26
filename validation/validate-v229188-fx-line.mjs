@@ -24,7 +24,7 @@ eq(kakaoFxWordTextV229188(readKakaoFxV229188("커피 100 $ 카드"), "커피 100
 // ── 환율 서버(가짜). rate = 1원이 그 통화로 얼마인가. ──
 const RATE = { JPY: 0.12116, USD: 0.00074812, EUR: 0.00069976, CNY: 0.0050029, VND: 19.47, THB: 0.025435, TWD: 0.024738, HKD: 0.0058679, PHP: 0.047994, SGD: 0.00097232 };
 const server = { mode: "ok", date: "2026-12-24", hits: [], rate: RATE, extra: [], swap: null };
-const rows = (skip = "") => [...Object.entries(server.rate).filter(([quote]) => quote !== skip).map(([quote, rate]) => ({ date: server.date, base: "KRW", quote, rate, ...(quote === "JPY" && server.swap || {}) })), ...server.extra];
+const rows = (keep = () => true) => [...Object.entries(server.rate).filter(([quote]) => keep(quote)).map(([quote, rate]) => ({ date: server.date, base: "KRW", quote, rate, ...(quote === "JPY" && server.swap || {}) })), ...server.extra];
 const listen = () => intercept(async ({ url, method, init }) => {
   if (/(^|\.)supabase\.co$/.test(url.hostname)) return null;
   if (url.hostname !== "api.frankfurter.dev") { server.hits.push(`다른 곳 ${url.hostname}`); return null; }
@@ -32,7 +32,7 @@ const listen = () => intercept(async ({ url, method, init }) => {
   if (server.mode === "down") return new Response("x", { status: 503 });
   if (server.mode === "junk") return new Response("<html>점검</html>");
   if (server.mode === "hang") return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
-  return new Response(JSON.stringify(rows(server.mode === "part" ? "THB" : "")), { headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(rows((quote) => server.mode === "yen" ? quote === "JPY" : server.mode !== "part" || quote !== "THB")), { headers: { "content-type": "application/json" } });
 });
 
 // 답을 글로: 말풍선마다 글과 단추. [이름] = 이름을 그대로 보내는 단추, [이름]“말” = 다른 말을 보내는 단추(1:1), [이름]@ = 입력창에 봇 부르기.
@@ -118,11 +118,13 @@ await scene("C 날 말 하나씩", [
   FIRST, ...[["그끄저께", 23], ["그끄제", 23], ["엊그저께", 24], ["엊그제", 24], ["그저께", 24], ["어저께", 25], ["그제", 24], ["어젯밤", 25], ["엊저녁", 25], ["간밤", 25], ["지난밤", 25], ["지난 밤", 25], ["어제", 25], ["전날", 25], ["오늘", 26], ["금일", 26], ["방금", 26], ["내일", 27], ["모레", 28], ["하루 전", 25], ["이틀 전", 24], ["사흘 전", 23], ["나흘 전", 22], ["닷새 전", 21], ["엿새 전", 20], ["이레 전", 19], ["열흘 전", 16], ["보름 전", 11], ["일주일 전", 19], ["지난주 토요일", 19], ["저번주 금요일", 18], ["이번주 수요일", 23], ["요번주 수요일", 23], ["지난 주 일요일", 20], ["월요일", 21], ["화요일", 22], ["수요일", 23], ["목요일", 24], ["금요일", 25], ["토요일", 26], ["일요일", 20], ["어제는", 25], ["어제도", 25], ["어제엔", 25], ["금요일에", 25]]
     .map(([word, day], i) => [`${word} 라멘 1200엔`, (reply, _fx, label) => eq(reply.buttons.map((b) => b.say || b.label), [`12/${day} 라멘 9904원`], label), { hits: i ? 0 : 1 }]),
   ...["아침", "점심", "저녁", "밤", "새벽", "오전", "오후"].flatMap((part) => [`어제${part} 라멘 1200엔`, `어제 ${part} 라멘 1200엔`, `어제${part}에 라멘 1200엔`, `어제 ${part}에 라멘 1200엔`, `어제 ${part}엔 라멘 1200엔`, `어제 ${part}에는 라멘 1200엔`].map((text) => [text, (reply, _fx, label) => eq(reply.buttons.map((b) => b.say || b.label), [`12/25 ${part} 라멘 9904원`], label)])),
-  ...["그끄저께", "엊그저께", "엊그제", "그저께", "어저께", "어제", "오늘"].map((word) => [`${word}라멘 1200엔`, (reply, _fx, label) => ok(/^12\/2[3-6] 라멘 9904원$/.test(reply.buttons[0]?.say || "") || reply.text.startsWith(ASK), `${label} 날짜로 굳히거나 되묻는다`, JSON.stringify(reply.buttons))]),
+  ...[["그끄저께", 23], ["엊그저께", 24], ["엊그제", 24], ["그저께", 24], ["어저께", 25], ["어제", 25], ["오늘", 26]].map(([word, day]) => [`${word}라멘 1200엔`, (reply, _fx, label) => eq(reply.buttons.map((b) => b.say || b.label), day ? [`12/${day} 라멘 9904원`] : [], `${label} 그 날로 굳힌다`)]),
   ["금요일에는 라멘 1200엔", (reply, _fx, label) => eq(reply.buttons.map((b) => b.say || b.label), ["12/25 금요일에는 라멘 9904원"], `${label} 원화 기록과 같은 메모로 날짜만 굳힌다`)],
 ], { group: false });
 // 원화 금액은 환율로 한 번 나누고 한 번 반올림한 값이다(환율을 먼저 반올림하면 큰 금액이 어긋난다). 바라는 값은 정수로 따로 셈한다.
 const wonOf = (value, code) => { const [whole, part = ""] = String(RATE[code]).split("."), scale = 10n ** BigInt(part.length); const top = BigInt(value) * scale, bottom = BigInt(whole + part); return Number((top * 2n + bottom) / (bottom * 2n)).toLocaleString("en-US"); };
+// 꼭 0.5원인 금액: 뒤집은 환율을 먼저 다듬으면 1원 모자란다.
+for (const [rate, text, won, sentence] of [[0.12288, "라멘 192엔", "1,563", "라멘 1563원"], [0.112, "라멘 105엔", "938", "라멘 938원"], [0.12, "라멘 300엔", "2,500", "라멘 2500원"]]) await scene(`C 반올림(${rate})`, [() => { server.rate = { ...RATE, JPY: rate }; }, FIRST, [text, `→ ${won}원`, { hits: 1 }], [sentence, `${won}원`, { saved: [`${DAY} expense ${won.replace(",", "")} 라멘`] }]], { group: false });
 await scene("C 큰 금액", [
   FIRST, ...[["호텔 1000만동", "VND", 10000000], ["집기 12345만동", "VND", 123450000], ["숙소 98765달러", "USD", 98765], ["기계 9876543엔", "JPY", 9876543], ["장비 87654유로", "EUR", 87654], ["가구 765432위안", "CNY", 765432], ["공사 7654321바트", "THB", 7654321], ["공연 654321대만달러", "TWD", 654321]].map(([text, code, value], i) => [text, `→ ${wonOf(value, code)}원`, { hits: i ? 0 : 1 }]),
 ], { group: false });
@@ -145,6 +147,12 @@ await scene("C 새 단톡방", [
   ["라멘 2400엔", (reply, fx, label) => { const shown = draw(reply); ok(JSON.stringify(shown).includes("이용약관에 동의한 것으로"), `${label} 약관 말풍선`, shown.join("|")); eq(shown.at(-1), roomShown("라멘 2,400엔 → 19,809원", YEN, "라멘 19809원")[0], `${label} 끝 말풍선`); eq(fx.db.transactions.filter((row) => row.memo === "라멘").length, 0, `${label} 저장 없음`); }, { hits: 1 }],
   ["라멘 19809원", "19,809원", { saved: [`${DAY} expense 19809 라멘`] }],
 ]);
+// 가계부가 아직 없는 1:1 의 첫 말이면 앞 판처럼 첫 안내를 낸다(환율도 받지 않는다). 첫 기록 뒤부터 환산한다.
+await scene("C 새 1:1", [
+  ["라멘 2400엔", "‘커피 4500원’처럼 첫 기록을 보내면 바로 시작돼요.", { nlu: "FIRST_CONTACT/clarify" }],
+  ["라멘 19809원", "19,809원", { saved: [`${DAY} expense 19809 라멘`] }],
+  ["라멘 2400엔", "라멘 2,400엔 → 19,809원", { hits: 1, nlu: "FX_LINE/ok" }],
+], { group: false });
 // 열린 단계가 먼저다: 고치는 창·예산 단계에서 온 외화 말은 새 기록도 고침도 되지 않는다. 고치는 말·예산 말의 외화는 예전 글이다.
 await scene("C 고치기와 예산", [
   FIRST,
@@ -158,7 +166,7 @@ await scene("C 고치기와 예산", [
 await scene("D 하루에 한 번", [
   FIRST,
   ["라멘 2400엔", "19,809원", { hits: 1 }],
-  (fx) => { const saved = setting(fx); eq([Object.keys(saved.won).sort(), saved.won.JPY, saved.at.slice(0, 10)], [Object.keys(RATE).sort(), [8.25354902608, "2026-12-24"], DAY], "D 받은 환율을 설정 한 줄에 둔다"); eq(Object.keys(saved).sort(), ["at", "won"], "D 그 줄에는 받은 때와 환율뿐이다"); },
+  (fx) => { const saved = setting(fx); eq([Object.keys(saved), Object.keys(saved.rates).sort(), saved.rates.JPY], [["rates"], Object.keys(RATE).sort(), [0.12116, "2026-12-24", globalThis.__AB_QA_FIXED_NOW_MS]], "D 받은 환율을 온 값·기준일·받은 때로 설정 한 줄에 둔다"); },
   () => { eq(server.hits, ['GET https://api.frankfurter.dev/v2/rates?base=KRW&quotes=JPY,USD,EUR,CNY,VND,THB,TWD,HKD,PHP,SGD {"accept":"application/json"}'], "D 환율 서버에 보내는 것은 통화 이름뿐이다"); server.rate = { ...RATE, JPY: 0.125 }; server.date = "2026-12-25"; },
   wait(10 * HOUR), ["우동 1000엔", "8,254원"],
   () => { globalThis.__AB_KAKAO_FX_RATES_V229188.clear(); }, ["우동 1000엔", "8,254원"], // 다른 Worker: 저장된 줄을 읽는다
@@ -171,27 +179,35 @@ await scene("D 받지 못함", [
 await scene("D 알 수 없는 답", [FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }]], { group: false, mode: "junk" });
 await scene("D 답이 없음(1.2초 뒤 포기)", [FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }]], { group: false, mode: "hang" });
 await scene("D 일부만 옴", [
-  FIRST, ["라멘 2400엔", "19,809원", { hits: 1 }], (fx) => eq(setting(fx), null, "D 열 통화가 다 오지 않으면 두지 않는다"),
-  // 온 통화는 다시 받지 않고도 이어 쓰고, 오지 않은 통화만 환율이 없다고 한다. 10분 뒤에는 다시 받는다.
+  FIRST, ["라멘 2400엔", "19,809원", { hits: 1 }], (fx) => eq(Object.keys(setting(fx).rates).sort(), Object.keys(RATE).filter((code) => code !== "THB").sort(), "D 온 통화만 둔다"),
+  // 온 통화는 하루 동안 다시 받지 않고 쓰고, 오지 않은 통화만 환율이 없다고 한다. 그 통화를 물으면 10분에 한 번 다시 받는다.
   ["빵 2400엔", "19,809원"], ["마사지 300바트", [NO_RATE]], ["호텔 $180", "240,603원"],
-  wait(11 * 60000), ["빵 1200엔", "9,904원", { hits: 1 }], wait(11 * 60000), () => { server.mode = "ok"; }, ["마사지 300바트", "11,795원", { hits: 1 }], ["빵 1300엔", "10,730원"],
+  wait(11 * 60000), ["빵 1200엔", "9,904원"], ["마사지 300바트", [NO_RATE], { hits: 1 }], ["마사지 300바트", [NO_RATE]], wait(11 * 60000), () => { server.mode = "ok"; }, ["마사지 300바트", "11,795원", { hits: 1 }], ["빵 1300엔", "10,730원"], (fx) => eq(Object.keys(setting(fx).rates).length, 10, "D 빠졌던 통화가 줄에 더해진다"),
 ], { group: false, mode: "part" });
 await scene("D 이상한 값", [
   () => { server.rate = { ...RATE, JPY: 0.0012116 }; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["호텔 $180", "240,603원"],
-  (fx) => eq(setting(fx), null, "D 터무니없는 값이 든 줄은 두지 않는다"),
+  (fx) => eq([setting(fx).rates.JPY, Object.keys(setting(fx).rates).length], [undefined, 9], "D 터무니없는 값은 두지 않는다"),
 ], { group: false });
-const saveLine = (days, rate = 8) => (fx) => putSetting(fx, KEY, JSON.stringify({ at: new Date(globalThis.__AB_QA_FIXED_NOW_MS - days * 24 * HOUR).toISOString(), won: Object.fromEntries(Object.keys(RATE).map((code) => [code, [code === "JPY" ? rate : 1 / RATE[code], new Date(globalThis.__AB_QA_FIXED_NOW_MS - days * 24 * HOUR).toISOString().slice(0, 10)]])) }));
+const ago = (days) => globalThis.__AB_QA_FIXED_NOW_MS - days * 24 * HOUR, dayAgo = (days) => new Date(ago(days)).toISOString().slice(0, 10);
+const putRates = (rates) => (fx) => putSetting(fx, KEY, JSON.stringify({ rates: typeof rates === "function" ? rates() : rates }));
+const saveLine = (days, rate = 0.125) => putRates(() => Object.fromEntries(Object.keys(RATE).map((code) => [code, [code === "JPY" ? rate : RATE[code], dayAgo(days), ago(days)]])));
 await scene("D 저장된 줄이 새것이면 받지 않는다", [FIRST, saveLine(0.5), ["라멘 2400엔", "→ 19,200원"]], { group: false, mode: "down" });
 await scene("D 이레 안의 값", [FIRST, saveLine(6), ["라멘 2400엔", "→ 19,200원", { hits: 1 }]], { group: false, mode: "down" });
 await scene("D 이레를 넘긴 값", [FIRST, saveLine(9), ["라멘 2400엔", [NO_RATE], { hits: 1 }]], { group: false, mode: "down" });
 await scene("D 저장된 줄이 깨졌거나 이상함", [FIRST, (fx) => putSetting(fx, KEY, "{깨짐"), ["라멘 2400엔", "19,809원", { hits: 1 }]], { group: false });
 // 받은 때가 새것이어도 이 통화의 쓸 값이 없으면 다시 받아 고친다(받지 못하면 쓰지 않는다).
-await scene("D 저장된 값이 터무니없음", [FIRST, saveLine(0.5, 80), ["라멘 2400엔", "19,809원", { hits: 1 }], (fx) => eq(setting(fx).won.JPY, [8.25354902608, "2026-12-24"], "D 이상한 줄은 새 줄로 바뀐다"), ["빵 2400엔", "19,809원"]], { group: false });
-await scene("D 저장된 값이 터무니없고 받지도 못함", [FIRST, saveLine(0.5, 80), ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], ["마사지 300바트", "→ 11,795원"]], { group: false, mode: "down" });
-await scene("D 저장된 줄에 환율이 없음", [FIRST, (fx) => putSetting(fx, KEY, JSON.stringify({ at: new Date(globalThis.__AB_QA_FIXED_NOW_MS).toISOString(), won: {} })), ["라멘 2400엔", "19,809원", { hits: 1 }]], { group: false });
+await scene("D 저장된 값이 터무니없음", [FIRST, saveLine(0.5, 0.0125), ["라멘 2400엔", "19,809원", { hits: 1 }], (fx) => eq(setting(fx).rates.JPY.slice(0, 2), [0.12116, "2026-12-24"], "D 이상한 값은 새 값으로 바뀐다"), ["빵 2400엔", "19,809원"]], { group: false });
+await scene("D 저장된 값이 터무니없고 받지도 못함", [FIRST, saveLine(0.5, 0.0125), ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], ["마사지 300바트", "→ 11,795원"]], { group: false, mode: "down" });
+for (const [name, rates] of [["빈 줄", {}], ["없음", null], ["목록", []], ["받은 때가 없음", { JPY: [0.125, "2026-12-25"] }], ["받은 때가 글자", { JPY: [0.125, "2026-12-25", "어제"] }], ["받은 때가 앞날", () => ({ JPY: [0.125, "2026-12-25", ago(-1)] })], ["기준일이 앞날", () => ({ JPY: [0.125, "2026-12-27", ago(0)] })], ["값이 글자", () => ({ JPY: ["0.125", "2026-12-25", ago(0)] })]]) await scene(`D 저장된 줄이 상함(${name})`, [FIRST, putRates(rates), ["라멘 2400엔", "19,809원", { hits: 1 }]], { group: false });
+// 통화마다 기준일이 늦은 값이 이긴다(같으면 늦게 받은 값). 새로 받은 답이 더 오래됐거나 쓸 수 없으면 있던 값을 쓴다.
+await scene("D 더 오래된 답", [FIRST, putRates(() => ({ JPY: [0.1, "2026-12-25", ago(1.1)] })), ["우동 1000엔", "→ 10,000원", { hits: 1 }], ["우동 1000엔", "12월 25일 기준 환율"], ["호텔 $180", "240,603원"], (fx) => eq([setting(fx).rates.JPY, setting(fx).rates.USD[1]], [[0.1, "2026-12-25", ago(0)], "2026-12-24"], "D 더 새것인 값은 그대로 두고 나머지만 바꾼다")], { group: false });
+await scene("D 앞날 답과 쓸 수 있는 옛 값", [() => { server.date = "2026-12-27"; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-25", ago(1.1)] })), ["우동 1000엔", "→ 10,000원", { hits: 1 }], ["우동 1000엔", "→ 10,000원"], (fx) => eq(Object.keys(setting(fx).rates), ["JPY"], "D 쓸 수 없는 답은 줄을 바꾸지 않는다"), wait(11 * 60000), ["우동 1000엔", "→ 10,000원", { hits: 1 }]], { group: false });
+await scene("D 같은 기준일의 새 값", [() => { server.mode = "yen"; server.rate = { ...RATE, JPY: 0.125 }; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-24", ago(1.1)] })), ["우동 1000엔", "→ 8,000원", { hits: 1 }], ["빵 1000엔", "→ 8,000원"], wait(11 * 60000), ["떡 1000엔", "→ 8,000원"], (fx) => { putRates({ JPY: [0.1, "2026-12-24", ago(0.9)] })(fx); globalThis.__AB_KAKAO_FX_RATES_V229188.set("rates", { JPY: [0.125, "2026-12-24", ago(1.2)] }); }, ["초밥 1000엔", "→ 10,000원"]], { group: false });
+await scene("D 한 통화만 옴", [() => { server.mode = "yen"; }, FIRST, putRates({}), ["라멘 2400엔", "19,809원", { hits: 1 }], ["마사지 300바트", [NO_RATE]], wait(11 * 60000), ["라멘 1200엔", "9,904원"], ["마사지 300바트", [NO_RATE], { hits: 1 }], () => { server.mode = "ok"; }, wait(11 * 60000), ["마사지 300바트", "11,795원", { hits: 1 }]], { group: false });
+await scene("D 다른 Worker 가 받아 둔 값", [FIRST, ["라멘 2400엔", "19,809원", { hits: 1 }], wait(25 * HOUR), (fx) => putRates(() => ({ ...setting(fx).rates, JPY: [0.1, "2026-12-26", ago(0)] }))(fx), ["우동 1000엔", "→ 10,000원"], ["마사지 300바트", "11,795원", { hits: 1 }], ["우동 1000엔", "→ 10,000원"], (fx) => eq(setting(fx).rates.JPY.slice(0, 2), [0.1, "2026-12-26"], "D 더 새것인 엔은 덮지 않는다")], { group: false });
 // 환율 서버의 이상한 답: 앞날의 기준일·한 통화에 다른 값 둘·글자로 적은 수·달력에 없는 날은 쓰지 않는다. 같은 값이 두 번 온 것은 괜찮다.
 const YEN_ROW = { date: "2026-12-24", base: "KRW", quote: "JPY", rate: 0.12116 };
-await scene("D 앞날의 기준일", [() => { server.date = "2026-12-27"; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], wait(15 * HOUR), ["라멘 2400엔", "12월 27일 기준 환율"]], { group: false });
+await scene("D 앞날의 기준일", [() => { server.date = "2026-12-27"; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], wait(15 * HOUR), ["라멘 2400엔", "12월 27일 기준 환율", { hits: 1 }]], { group: false });
 for (const [name, patch, want] of [["다른 값 둘", [{ ...YEN_ROW, rate: 0.08 }], [NO_RATE]], ["같은 값 둘", [YEN_ROW], "19,809원"], ["바탕 통화가 다른 줄", [{ ...YEN_ROW, base: "USD", rate: 0.08 }], "19,809원"]]) await scene(`D ${name}`, [() => { server.extra = patch; }, FIRST, ["라멘 2400엔", want, { hits: 1 }], ["호텔 $180", "240,603원"]], { group: false });
 for (const [name, change] of [["글자로 적은 수", { rate: "0.12116" }], ["달력에 없는 날", { date: "2026-02-31" }], ["날짜가 아닌 글", { date: "어제" }], ["0", { rate: 0 }]]) await scene(`D ${name}`, [() => { server.swap = change; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["호텔 $180", "240,603원"]], { group: false });
 await scene("D 설정을 읽지도 쓰지도 못함", [
@@ -214,7 +230,7 @@ for (const [text] of WON) ok(!foreignCurrencyAmountIn(text, { words: true }), `B
 // 목록을 하나씩: 영문 코드는 수 앞뒤(CAD·PHP 는 수 뒤에서만, 프로그램 이름이 이어지면 아니다), 나라 이름은 통화 낱말이 바로 이어질 때만, 짧은 낱말은 말끝을 바꿔 가며 본다.
 const fxWord = (text, want, label) => eq(foreignCurrencyAmountIn(text, { words: true }), want, `B ${label}: ‘${text}’`);
 for (const code of ["HKD", "TWD", "NTD", "SGD", "THB", "VND", "IDR", "MYR", "AUD", "NZD", "CHF"]) { fxWord(`딤섬 1500 ${code}`, true, "코드가 수 뒤"); fxWord(`딤섬 1500${code.toLowerCase()} 저녁`, true, "붙여 쓴 소문자 코드"); fxWord(`딤섬 ${code} 1500`, true, "코드가 수 앞"); fxWord(`딤섬 ${code}X 1500`, false, "다른 낱말"); }
-for (const code of ["CAD", "PHP"]) { fxWord(`커피 1500 ${code}`, true, "수 뒤"); fxWord(`${code} 1500`, false, "수 앞은 프로그램 이름"); for (const word of ["책", "교재", "강의", "강좌", "학원", "수업", "인강", "스터디", "도면", "출력", "설계", "프로그램", "개발", "자격증", "시험", "작업", "외주", "파일", "변환", "유지보수", "유지 보수", "의뢰", "용역", "과외", "코딩", "서버", "호스팅", "홈페이지", "웹", "사이트", "플러그인", "모듈", "라이선스", "라이센스", "구독", "소프트웨어", "수정", "모델링", "렌더링", "도안", "제도", "인쇄", "제본", "실무", "기초", "입문", "문제집", "특강", "세미나", "튜터", "멘토링", "학습", "공부", "교육", "자료", "템플릿", "디자인", "프리랜서", "알바"]) fxWord(`5000 ${code} ${word}`, false, "수 뒤라도 프로그램 이름"); }
+for (const code of ["CAD", "PHP"]) { fxWord(`커피 1500 ${code}`, true, "수 뒤"); fxWord(`${code} 1500`, false, "수 앞은 프로그램 이름"); for (const word of ["책", "교재", "강의", "강좌", "학원", "수업", "인강", "스터디", "도면", "출력", "설계", "프로그램", "개발", "자격증", "시험", "작업", "외주", "파일", "변환", "유지보수", "유지 보수", "의뢰", "용역", "과외", "코딩", "서버", "호스팅", "홈페이지", "웹", "사이트", "플러그인", "모듈", "라이선스", "라이센스", "구독", "소프트웨어", "수정", "모델링", "렌더링", "도안", "제도", "인쇄", "제본", "실무", "기초", "입문", "문제집", "특강", "세미나", "튜터", "멘토링", "학습", "공부", "교육", "자료", "템플릿", "디자인", "프리랜서", "알바", "실습", "연습", "강사비", "강습", "수강료", "클래스", "레슨", "함수책", "코드 리뷰", "프레임워크", "라이브러리", "업그레이드", "설치", "뷰어", "서적", "도서", "전자책", "온라인강의", "온라인 강의", "인터넷 강의", "동영상 강좌"]) for (const gap of [" ", "  ", "\t"]) fxWord(`5000${gap}${code} ${word}`, false, "수 뒤라도 프로그램 이름"); }
 for (const land of "홍콩|대만|타이완|싱가포르|싱가폴|호주|캐나다|뉴질랜드|미국|베트남|필리핀|태국|중국|일본|유럽|영국|말레이시아|인도네시아|인도|스위스|튀르키예|터키|체코|헝가리|폴란드|노르웨이|스웨덴|덴마크|멕시코|러시아|몽골|캄보디아".split("|")) {
   for (const money of ["달러", "페소", "크로네"]) { fxWord(`간식 1500 ${land}${money}`, true, "나라 이름이 붙은 돈"); fxWord(`간식 1500${land} ${money}`, true, "띄어 쓴 나라 이름"); }
   fxWord(`간식 ${land}달러 1500`, true, "나라 이름이 앞에 온 돈"); fxWord(`${land} 간식 1500`, false, "나라 이름만"); fxWord(`1500 ${land} 간식`, false, "수 뒤의 나라 이름만");
