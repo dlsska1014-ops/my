@@ -13,7 +13,7 @@ const ok = (condition, message) => { checks += 1; if (!condition) failures.push(
 // 출처 문서마다 항목 ID 를 뽑는 규칙. 새 감사 문서를 쓰면 여기에 한 줄을 더한다.
 const SOURCES = [
   // V22.9.188: 외화 한 줄을 설계하고 만들면서 찾은 것, 2026-12-26 점검이 고른 작은 고침 다섯과 그때 재현한 결함, 검토에서 찾아 고친 것, 남긴 것.
-  { key: "V188", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_188.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 37 },
+  { key: "V188", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_188.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 38 },
   // V22.9.187: 기록이 없는 단톡방의 첫 10분(2026-12-24 점검에서 찾은 것), V22.9.186 이 넘긴 읽기 오류, 만들면서와 검토에서 찾아 고친 것, 남긴 것.
   { key: "V187", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_187.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 50 },
   // V22.9.186: V22.9.185 가 잘못 바꾼 평소 말(2026-12-24 점검 K1~K7, 이 판을 만들며 V22.9.184·V22.9.185·이 판을 같은 말로 견줘 찾은 것, 남긴 것).

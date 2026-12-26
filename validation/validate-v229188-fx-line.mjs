@@ -297,6 +297,21 @@ await withClock(DAY, () => fixture((fx) => quietly(async () => {
   }
 })));
 
+// ── B 서버가 만든 무작위 값에 든 통화 코드: 확인 번호(16진 열여섯 자리)·초대코드·분류 단추의 표식은 돈이 아니다. 번호를 정해 놓고 본다(무작위로 두면 어쩌다 한 번만 떨어진다) ──
+const NOT_MONEY = "외화는 ‘라멘 2400엔’처럼", TOKENS = ["9f8e7d6c5b45cad0", "a1b2c3d4e5120cad", "ffffffffffff5cad", "120cad1234567890", "5cad5cad5cad5cad", "0123456789abcdef"];
+const token = (id) => (fx) => { const row = fx.db.accountbook_settings.find((r) => r.key.includes(":separate:")); row.value = JSON.stringify({ ...JSON.parse(row.value), confirmation_id: id }); };
+for (const [way, group] of [["1:1", false], ["단톡방", true]]) for (const id of TOKENS) await scene(`B 확인 번호 ${way}`, [
+  FIRST, ["별도 구매 추가 생수 910원", "생수", { any: true }], token(id),
+  [`별도 구매 조회 ${id}`, (reply, _fx, label) => ok(!reply.text.includes(NOT_MONEY), `${label} 외화 안내가 아니다`, reply.text), { any: true }],
+  [`별도 구매 확인 ${id}`, "저장", { saved: [`${DAY} expense 910 생수`] }],
+], { group });
+const CODES = ["AB7CAD22", "AB7THB22", "TWD7ABCD", "EUR7ABCD", "2USDMNP5", "ABCD5PHP", "ab7cad22"], reaches = (code) => (reply, _fx, label) => ok(reply.text.includes(`초대코드 ${code.toUpperCase()}`), `${label} 초대코드로 닿는다`, reply.text);
+await scene("B 초대코드 1:1", [FIRST, ...CODES.flatMap((code) => [`가계부 참여 ${code}`, `참여 ${code}`, `초대코드 ${code}`, `초대코드: ${code}`, `참여코드 ${code}`].map((text) => [text, reaches(code)])), ...CODES.flatMap((code) => [["초대코드로 참여", () => {}, { any: true }], [code, reaches(code), { any: true }]])], { group: false });
+await scene("B 초대코드 단톡방", [FIRST, ...CODES.map((code) => [`단톡방 연결 ${code}`, (reply, _fx, label) => ok(!reply.text.includes(NOT_MONEY), `${label} 외화 안내가 아니다`, reply.text)])]);
+for (const [way, group] of [["1:1", false], ["단톡방", true]]) await scene(`B 단추의 표식 ${way}`, [FIRST, ...["a5cad9", "7thb00", "eur5ab", "k3x9q0"].map((mark) => [`수정 01번 생수 910원 분류 식비 #${mark}`, "단추의 글과 달라 아무것도 바꾸지 않았어요"])], { group });
+// 빼는 것은 그 값뿐이다: 남은 글에 외화가 있거나, 값의 모양이 금액이면 예전처럼 막는다.
+await scene("B 값이 아닌 글", [FIRST, ...["별도 구매 추가 생수 50 CAD", "별도 구매 확인 120cad", "세미나 참여 5000THB", "모임 연결 5000 THB", "23456CAD", "THB23456", "택시 20CAD #a5cad9", "수정 01번 금액 5 CAD", "별도 구매 확인 ffffffffffff5cad 50 CAD"].map((text) => [text, (reply, _fx, label) => ok(/외화는 ‘라멘 2400엔’처럼|외화 금액은 원화로/.test(reply.text), `${label} 외화로 막는다`, reply.text)])], { group: false });
+
 // ── F 호출 수: 저장하지 않는 답이라 첫 기록의 저장소 호출 수와 상관없다. 그날 처음 한 번만 설정 읽기 1번이 늘고, 그 뒤에는 늘지 않는다 ──
 for (const [way, group] of [["1:1", false], ["단톡방", true]]) {
   const counts = {};
