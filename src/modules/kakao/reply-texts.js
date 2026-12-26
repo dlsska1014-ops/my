@@ -1,6 +1,7 @@
 // @build:imports-start
 import { appName } from "../public/site-config.js";
 import { detectKakaoNaturalIntent, normalizeKakaoIntentText } from "./intent-nlu.js";
+import { KAKAO_RECORD_MENTION_BUTTON } from "./response-builders.js";
 import {
   kakaoCutAmountGuardV229181, kakaoManCommaAmountV229182, stripKakaoBotMention,
 } from "./request-guards.js";
@@ -277,6 +278,17 @@ function kakaoHelpTopicV229167(utterance = "", origin = "") {
 // 안내 답의 바로답(도움말 하나 — 지우거나 바꾸는 단추를 달지 않는다).
 const KAKAO_HELP_TOPIC_QUICK_V229167 = Object.freeze([["도움말 보기", "도움말 보기"]]);
 
+// V22.9.187(첫 10분 설계서 3-3): 금액 없이 산 것·들어온 것의 이름 한 낱말만 보낸 말(‘커피’)에는 그 낱말을 넣은 예문으로 답한다 — 예전에는 무엇을 보냈든 ‘점심 12000원 국민카드’ 였다. 어떤 말을
+// 금액 없는 말로 볼지는 넓히지 않는다: 아래 kakaoNoMatchGuideText 가 이미 금액 없음으로 본 말 가운데 열 자까지의 한 낱말이 이름으로 끝나거나(‘이마트’·‘영어학원’) 거기에 값·비·료가 붙었을
+// 때(‘택시비’)만이다. 이름 뒤에 다른 말이 붙으면 예전 글 그대로다 — 그 말을 넣은 예문이 어긋난다(‘커피만원’ 은 이미 금액을 적었고, ‘커피삭제’ 는 시키는 말이고, ‘커피환불 12000원’ 은 지출이
+// 된다). 구분·결제·시키는 말이나 한글 금액이 앞에 붙은 말(‘지출점심’·‘만원커피’)도 같다. 예문은 ‘예) ’ 줄에 둔다 — 단톡방 답은 그 줄에 봇 부르기를 넣는다.
+const KAKAO_NO_AMOUNT_ITEM_V229187 = /^(?!.*(?:지출|수입|결제|카드|현금|페이|계좌|이체|삭제|취소|수정|환불|반품|[백천만]원))[가-힣A-Za-z]*(?:점심|커피|마트|병원|월급|주유|택시|보험|세금|학원|공원|의원|유치원|동물원)(?:값|비용?|료|식사)?$/;
+function kakaoNoAmountItemTextV229187(utterance = "") {
+  const word = normalizeText(stripKakaoBotMention(String(utterance || ""))).replace(/[\s!.~]+$/, "");
+  if (word.length > 10 || !KAKAO_NO_AMOUNT_ITEM_V229187.test(word)) return "";
+  return `‘${word}’ 뒤에 금액을 붙여 한 줄로 보내면 저장돼요.\n예) ${word} ${word.includes("월급") ? "250만원" : "12000원"}`;
+}
+
 // V22.9.148: 글과 함께 어떤 갈래의 답인지(kind)를 돌려준다 — 관제가 못 알아들음(no_match)·금액 없음(no_amount)·단추 이름만(button_label)·
 // 이름·초대 안내(hint)를 따로 센다(runtime/ops-telemetry.js markKakaoNluOutcomeV229148). 답 글은 그대로다.
 function kakaoNoMatchGuideText(utterance = "", origin = "") {
@@ -316,6 +328,8 @@ function kakaoNoMatchGuideText(utterance = "", origin = "") {
   const firstLine = maybeHasMoneyWord
     ? "내용과 금액을 한 문장으로 보내면 바로 기록돼요."
     : "무슨 뜻인지 이해하지 못했어요. 아래처럼 보내 주세요.";
+  const itemTextV229187 = maybeHasMoneyWord ? kakaoNoAmountItemTextV229187(utterance) : "";
+  if (itemTextV229187) return { kind: "no_amount", text: itemTextV229187 };
   // V22.9.67: 알아듣지 못했을 때도 짧게 답하고 버튼으로 다음 행동을 고르게 한다.
   return { kind: maybeHasMoneyWord ? "no_amount" : "no_match", text: [
     firstLine,
@@ -399,7 +413,7 @@ function kakaoGreetingReply(utterance = "") {
   const text = thanks
     ? "저도 고마워요 😊 오늘 쓴 돈이 있으면 바로 적어 주세요.\n예: 커피 4500원"
     : "안녕하세요 😊 무엇을 도와드릴까요?\n\n지출은 이렇게 보내면 바로 기록돼요.\n• 점심 12000원 국민카드\n• 어제 병원 15000원";
-  return { text, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"], ["도움말 보기", "도움말 보기"]] };
+  return { text, quickReplies: [["기록방법", "기록방법"], ["이번달요약", "이번달요약"], ["도움말 보기", "도움말 보기"]], thanksV229187: thanks };
 }
 
 // V22.9.95 R-14: 금액을 못 읽어 되묻는 답(아래 kakaoNoMatchGuide)과 외화 되묻기(kakaoForeignAmountText)에 붙이는 ‘입력 예시 보기’ 버튼.
@@ -420,8 +434,15 @@ function kakaoManCommaAmountTextV229182(utterance = "", origin = "") {
 }
 
 // V22.9.148: 돌려주는 kind 로 관제가 갈래를 센다(인사 greeting, 이름·초대·예산·가계부 안내 hint, 그 밖은 kakaoNoMatchGuideText 의 갈래).
-function kakaoNoMatchGuide(utterance = "", origin = "") {
-  if (isKakaoGreetingUtterance(utterance)) return { ...kakaoGreetingReply(utterance), kind: "greeting" };
+// V22.9.187(첫 10분 설계서 3-2·3-3): 단톡방(room)의 인사·모르는 말·금액 없는 말은 ‘기록하기’(봇 부르기 단추)로 끝난다. 모르는 말·금액 없는 말에서는 웹으로 나가던 ‘입력 예시 보기’ 를 뺐다
+// ([기록방법] 이 같은 것을 채팅에서 알려 준다). 글은 그대로다. 1:1 은 예전 그대로다(봇 부르기 단추가 없는 곳이다).
+// plainV229187 = 까닭이나 다음 할 일을 따로 말하지 않는 답(인사·모르는 말·금액 없는 말의 기본 글)인가 — 방 가계부가 막 준비된 답에서 첫 카드로 바꿀 답을 고를 때 쓴다(first-minutes-v229187.js).
+function kakaoNoMatchGuide(utterance = "", origin = "", { room = false } = {}) {
+  const record = room ? [{ ...KAKAO_RECORD_MENTION_BUTTON }] : [];
+  if (isKakaoGreetingUtterance(utterance)) {
+    const greeting = kakaoGreetingReply(utterance);
+    return { ...greeting, quickReplies: [...greeting.quickReplies, ...record], kind: "greeting", plainV229187: true };
+  }
   const nlu = detectKakaoNaturalIntent(utterance);
   const { text, kind, topic } = kakaoNoMatchGuideText(utterance, origin);
   // V22.9.167 K8 M: 안내 글은 아래 이름·초대·예산·가계부 안내가 덮지 않는다(‘가계부 초기화’ 는 가계부 고르기 안내가 아니라 지우기 안내).
@@ -432,17 +453,17 @@ function kakaoNoMatchGuide(utterance = "", origin = "") {
   }
   // V22.9.182: ‘보험 12만3,400원’ 처럼 읽지 못하는 꼴의 금액이 있으면 아래 안내들의 글(‘내용과 금액을…’·‘예산을 설정할까요…’) 대신 왜 저장하지 않았는지 말한다. 이름 바꾸기 안내(hint)는 그대로다.
   // V22.9.185 N12·N18: 이음표(‘커피 - 4500’)·곱하기(‘입장료 15000*2’)로 적은 금액도 왜 저장하지 않았는지 말한다.
-  const cut = kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, origin) || kakaoPlainAmountHintV229185(utterance);
+  const cutV229182 = (link) => kind === "hint" ? "" : kakaoManCommaAmountTextV229182(utterance, link) || kakaoPlainAmountHintV229185(utterance);
   if (["BUDGET_SETUP","BUDGET_STATUS"].includes(nlu.intent) || /예산/.test(nlu.normalized)) {
-    return { text: cut || "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
+    return { text: cutV229182(origin) || "예산을 설정할까요, 현재 예산을 확인할까요?", quickReplies: [["예산설정", "예산설정"], ["남은예산", "남은예산"]], kind: "hint" };
   }
   if (/가계부/.test(nlu.normalized)) {
-    return { text: cut || "가계부를 새로 만들거나, 초대코드로 참여하거나, 다른 가계부로 전환할 수 있어요.", quickReplies: [["새 가계부", "새 가계부 만들기"], ["코드로 참여", "초대코드로 참여"], ["가계부전환", "가계부전환"]], kind: "hint" };
+    return { text: cutV229182(origin) || "가계부를 새로 만들거나, 초대코드로 참여하거나, 다른 가계부로 전환할 수 있어요.", quickReplies: [["새 가계부", "새 가계부 만들기"], ["코드로 참여", "초대코드로 참여"], ["가계부전환", "가계부전환"]], kind: "hint" };
   }
   // V22.9.95 R-14: 금액을 못 읽은 기본 답(‘내용과 금액을…’·‘무슨 뜻인지…’)에만 버튼을 붙인다. 이름·초대 안내는 그대로다.
-  const example = kind === "no_amount" || kind === "no_match" ? kakaoInputExampleLink(origin) : "";
+  const cut = cutV229182(room ? "" : origin), example = !room && (kind === "no_amount" || kind === "no_match") ? kakaoInputExampleLink(origin) : "";
   // V22.9.148(첫 기록): 못 알아들은 뒤의 바로답은 [기록방법]·[도움말 보기]. 예전의 [오늘기록] 은 첫 기록 전에는 ‘아직 기록이 없어요’ 만 보였다.
-  return { text: cut || text + example, quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"]], kind };
+  return { text: cut || text + example, quickReplies: [["기록방법", "기록방법"], ["도움말 보기", "도움말 보기"], ...record], kind, plainV229187: !cut };
 }
 
 function kakaoInputExampleText(origin = "") {

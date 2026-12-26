@@ -80,13 +80,14 @@ try {
       const outputs = data.template?.outputs || [];
       ok(outputs.length >= 1 && outputs.length <= 3, `${where} ${topic}: 말풍선 1~3개`);
       ok(outputs.every((o) => Object.keys(o).length === 1 && o.textCard), `${where} ${topic}: 모두 textCard`);
-      // V22.9.118 독립 검토 P2: 단톡방 첫 화면(home) 답은 끝에 약관 안내 카드(제목 없음, 이용약관·개인정보처리방침 링크 단추)를 늘 단다 — 그 카드는 따로 보고 아래 규칙은 설명서 카드만 본다.
-      const termsCard = group && topic === "home" ? outputs.at(-1)?.textCard : null;
-      if (termsCard) ok(outputs.length === 2 && termsCard.description === "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요." && JSON.stringify((termsCard.buttons || []).map((b) => [b.label, b.action, b.webLinkUrl])) === JSON.stringify([["이용약관", "webLink", "https://malhaebook.com/terms"], ["개인정보처리방침", "webLink", "https://malhaebook.com/privacy"]]), `${where} ${topic}: 끝 말풍선은 약관 안내 카드`);
+      // V22.9.118 독립 검토 P2: 단톡방 첫 화면(home) 답은 약관 안내 카드(제목 없음, 이용약관·개인정보처리방침 링크 단추)를 늘 단다 — 그 카드는 따로 보고 아래 규칙은 설명서 카드만 본다.
+      // V22.9.187(첫 10분 설계서 3-1): 그 카드는 맨 앞이고 단추 둘이 가로로 나란하다(할 일이 입력창 바로 위에 오게).
+      const termsCard = group && topic === "home" ? outputs[0]?.textCard : null;
+      if (termsCard) ok(outputs.length === 2 && termsCard.description === "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요." && JSON.stringify((termsCard.buttons || []).map((b) => [b.label, b.action, b.webLinkUrl])) === JSON.stringify([["이용약관", "webLink", "https://malhaebook.com/terms"], ["개인정보처리방침", "webLink", "https://malhaebook.com/privacy"]]) && termsCard.buttonLayout === "horizontal", `${where} ${topic}: 맨 앞 말풍선은 약관 안내 카드(가로 단추 둘)`);
       // V22.9.177: 1:1 ‘함께쓰기’ 답은 설명서 카드(앞 판 그대로) 뒤에 [단톡방에 초대하기] 카드(제목 없음, 카카오 공식 챗봇 초대하기 링크 단추 하나)를 단다 — 그 카드는 따로 본다.
       const inviteCard = !group && topic === "together" ? outputs.at(-1)?.textCard : null;
       if (inviteCard) ok(outputs.length === 2 && JSON.stringify(outputs.at(-1)) === JSON.stringify({ textCard: { description: "같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.", buttons: [{ label: "단톡방에 초대하기", action: "webLink", webLinkUrl: "https://pf.kakao.com/_WpNXX/chatbot/invite?referer=chattogether" }], buttonLayout: "vertical" } }), `${where} ${topic}: 끝에 [단톡방에 초대하기] 카드 하나(V22.9.177)`);
-      for (const { textCard: card } of termsCard || inviteCard ? outputs.slice(0, -1) : outputs) {
+      for (const { textCard: card } of termsCard ? outputs.slice(1) : inviteCard ? outputs.slice(0, -1) : outputs) {
         ok(card.title && card.title.length <= 50, `${where} ${topic}: 제목 50자 이하`);
         ok(String(card.description || "").length <= KAKAO_MANUAL_CARD_DESCRIPTION_MAX, `${where} ${topic}: 설명 400자 이하`);
         ok(!/https?:\/\//.test(`${card.title}\n${card.description}`), `${where} ${topic}: 본문에 URL 없음`);
@@ -110,7 +111,10 @@ try {
       }
       if (topic !== "home") {
         // V22.9.72: 처음으로 돌아가는 버튼은 ‘도움말’(1:1) / ‘도움말 보기’(단톡방 — OpenBuilder 가 ‘도움말’을 가로채므로).
-        ok(outputs[0].textCard.buttons.some((b) => b.messageText === (group ? "도움말 보기" : "도움말")), `${where} ${topic}: 설명서 처음으로 돌아가는 버튼`);
+        // V22.9.187(첫 10분 설계서 3-5): 단톡방의 모든 화면은 ‘기록하기’(멘션)로 끝난다. 단추가 이미 다섯이던 세 화면(리포트보기·함께쓰기·웹관리하기)은 그 단추가 ‘도움말 보기’ 자리를 대신한다.
+        const homeButton = outputs[0].textCard.buttons.some((b) => b.messageText === (group ? "도움말 보기" : "도움말"));
+        eq(homeButton, !(group && ["report", "web", "together"].includes(topic)), `${where} ${topic}: 설명서 처음으로 돌아가는 버튼`);
+        if (group) ok(outputs[0].textCard.buttons.at(-1).action === "mention" && outputs[0].textCard.buttons.at(-1).label === "기록하기", `${where} ${topic}: 맨 아래는 기록하기(멘션)`);
       }
     }
   }
@@ -146,13 +150,14 @@ try {
   for (const utterance of ["도움말", "사용법", "가이드", "@말해가계부 도움말"]) {
     for (const group of [true, false]) {
       const { data } = await callSkill(utterance, group);
-      const first = data.template?.outputs?.[0]?.textCard;
+      const first = data.template?.outputs?.at(group ? 1 : 0)?.textCard; // V22.9.187: 단톡방은 약관 안내 카드가 앞이다
       ok(first && first.title === "말해가계부 도움말", `${group ? "단톡방" : "1:1"} ${utterance}: 설명서 첫 화면`);
     }
   }
 
   // OpenBuilder 블록 발화가 스킬로 넘어와도 설명서로 답한다(01_도움말_전체안내 → 첫 화면, 02_기록예시 → 기록하는 법).
-  const firstTitle = async (utterance) => (await callSkill(utterance, true)).data.template?.outputs?.[0]?.textCard?.title || "";
+  // V22.9.187: 단톡방 첫 화면은 약관 안내 카드(제목 없음) 다음이다.
+  const firstTitle = async (utterance) => ((await callSkill(utterance, true)).data.template?.outputs || []).map((o) => o.textCard?.title).find(Boolean) || "";
   for (const utterance of ["처음 사용하는 법", "멍령어 알려줘", "가계부 사용법", "무엇을 할 수 있어", "명령어 알려줘", "가계부 사용법 알려줘", "사용법 알려줘", "메뉴 보여줘", "/도움말", "뭐할수있어", "뭐 할 수 있어", "안내", "설명", "가이드", "사용 방법", "사용법", "사용 설명서", "설명서"]) {
     eq(await firstTitle(utterance), "말해가계부 도움말", `01 블록 발화 ‘${utterance}’ → 설명서 첫 화면`);
   }
@@ -173,8 +178,8 @@ try {
         ok(!PICTO.test(b.label), `${topic}: 버튼 이름에 이모지 없음 (${b.label})`);
       }
     }
-    // V22.9.118 독립 검토 P2: 단톡방 첫 화면(home)만 끝에 약관 안내 카드가 붙어 말풍선이 둘이다(다른 화면은 하나 그대로).
-    eq(data.template.outputs.length, topic === "home" ? 2 : 1, `${topic}: 말풍선 ${topic === "home" ? "둘(설명서 + 약관 안내)" : "하나"}`);
+    // V22.9.118 독립 검토 P2: 단톡방 첫 화면(home)만 약관 안내 카드가 붙어 말풍선이 둘이다(다른 화면은 하나 그대로). V22.9.187: 약관 안내가 앞이다.
+    eq(data.template.outputs.length, topic === "home" ? 2 : 1, `${topic}: 말풍선 ${topic === "home" ? "둘(약관 안내 + 설명서)" : "하나"}`);
   }
   // 예전 말풍선의 이모지 버튼 이름과 짧은 선택지 이름도 원래 화면·명령으로 이어진다.
   // V22.9.72: 화면 제목도 짧은 버튼 이름(예산정하기·리포트보기·정기지출)으로 바뀌었다.
@@ -186,12 +191,12 @@ try {
   // 단톡방 선택지는 글과 버튼을 한 말풍선에 담고, 버튼 이름은 보낼 명령과 같다.
   {
     const start = (await callSkill("시작", true)).data.template.outputs;
-    // V22.9.118 독립 검토 P2: 설명서 글과 버튼은 그대로 한 말풍선이고, 그 뒤에 약관 안내 카드가 하나 붙는다.
+    // V22.9.118 독립 검토 P2: 설명서 글과 버튼은 그대로 한 말풍선이고, 약관 안내 카드가 하나 붙는다. V22.9.187: 약관 안내가 앞이다(할 일이 입력창 바로 위에 오게).
     eq(start.length, 2, "단톡방 시작: 글과 버튼을 한 말풍선에(+ 약관 안내 카드)");
-    eq(start[1]?.textCard?.description, "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.", "단톡방 시작: 둘째 말풍선은 약관 안내");
-    ok(start[0].textCard && start[0].textCard.description && start[0].textCard.buttons.length >= 3, "단톡방 시작: textCard 설명 + 버튼");
+    eq(start[0]?.textCard?.description, "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.", "단톡방 시작: 첫 말풍선은 약관 안내");
+    ok(start[1].textCard && start[1].textCard.description && start[1].textCard.buttons.length >= 3, "단톡방 시작: textCard 설명 + 버튼");
     // V22.9.72: 맨 아래 ‘기록하기’는 멘션 플러그인이라 messageText 가 없다. 메시지 버튼만 본다.
-    ok(start[0].textCard.buttons.filter((b) => b.action === "message").every((b) => b.label === b.messageText), "단톡방 시작: 버튼 이름 = 명령");
+    ok(start[1].textCard.buttons.filter((b) => b.action === "message").every((b) => b.label === b.messageText), "단톡방 시작: 버튼 이름 = 명령");
     ok(!start.some((o) => o.textCard?.title === "👇 눌러서 골라 주세요"), "별도 ‘눌러서 골라 주세요’ 말풍선 없음");
   }
 

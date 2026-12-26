@@ -90,8 +90,8 @@ async function provisionRoom(f) {
   eq(linkedHouseholdId(f, `room-${f.label}`), householdNamed(f, SHARED).id, `${f.label}: room linked to the shared book`);
 }
 
-async function createTrip(f, options = {}) {
-  await say(f, "새 가계부 만들기", options);
+async function createTrip(f, options = {}, word = "새 가계부 만들기") {
+  await say(f, word, options);
   await say(f, "여행", options);
   await say(f, TRIP, options);
   const done = await say(f, "응", options);
@@ -227,9 +227,9 @@ await withFixture("v6", async (f) => {
   ok(!buttonsOf(info.body).includes("단톡방 연결"), "v6: no self-referencing 단톡방 연결 button");
 });
 
-// V7: 연결 전 방 — 새 가계부를 만들면 연결할지 묻고, ‘연결하기’로 바로 연결된다.
+// V7: 연결 전 방 — 새 가계부를 만들면 연결할지 묻고, ‘연결하기’로 바로 연결된다. V22.9.187: 기록 없는 방의 ‘새 가계부 만들기’ 는 ‘따로 만들지 않아도’ 카드로 답하므로(아래 V8) 그 카드의 단추 이름으로 연다.
 await withFixture("v7", async (f) => {
-  const created = await createTrip(f);
+  const created = await createTrip(f, {}, "가계부 하나 더 만들기");
   ok(created.text.includes("이 단톡방은 아직 어떤 가계부에도 연결되지 않았어요."), "v7: unlinked room is described as unlinked");
   ok(created.text.includes(`이 단톡방을 ‘${TRIP}’ 가계부로 연결할까요?`), "v7: unlinked room asks to link the new book");
   const bound = await say(f, "연결하기");
@@ -239,6 +239,19 @@ await withFixture("v7", async (f) => {
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부: …’ 줄이 없다 — 어느 가계부에 갔는지는 그 가계부의 번호와 DB 행으로 본다
   ok(saved.text.startsWith("01번 숙소 · 150,000원") && !saved.text.includes("가계부:") && memosIn(f, TRIP).includes("숙소"), "v7: record after linking goes to the new book");
   eq(f.db.households.filter((h) => h.name === SHARED).length, 0, "v7: no shared book was auto-provisioned on the side");
+});
+
+// V8(V22.9.187): 연결 전 방의 ‘새 가계부 만들기’ — 카드로 답하고 방 가계부는 준비하지 않는다(이용약관 3절). 그다음 첫 기록이 준비한다. 카드의 ‘가계부 하나 더 만들기’ 로 이어 만들면 바꿀지 묻고, ‘연결하기’ 로 바뀐다.
+await withFixture("v8", async (f) => {
+  const card = await say(f, "새 가계부 만들기");
+  ok(card.text.includes("따로 만들지 않아도 바로 쓸 수 있어요") && buttonsOf(card.body).includes("가계부 하나 더 만들기"), "v8: an empty room gets the no-setup card");
+  eq(f.db.households.filter((h) => h.name === SHARED).length, 0, "v8: the card alone provisions no shared book");
+  await provisionRoom(f);
+  const created = await createTrip(f, {}, "가계부 하나 더 만들기");
+  ok(created.text.includes(CREATE_PROMPT), "v8: making one more asks before switching the room");
+  eq(linkedHouseholdId(f, "room-v8"), householdNamed(f, SHARED).id, "v8: the room stays linked until answered");
+  await say(f, "연결하기");
+  eq(linkedHouseholdId(f, "room-v8"), householdNamed(f, TRIP).id, "v8: 연결하기 switches the room");
 });
 
 console.log(`V22.9.68 단톡방 새 가계부 연결 질문 검사 통과 (${checks} checks)`);

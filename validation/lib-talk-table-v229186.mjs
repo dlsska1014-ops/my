@@ -8,6 +8,9 @@ import { resetIsolate, say, SEED, WAYS } from "./lib-save-guard-v229181.mjs";
 export const TABLE_DAY = "2026-12-24";
 export const tableLines = (table) => table.split("\n").filter(Boolean);
 export const bareReply = (text) => String(text).replaceAll("@말해가계부 ", "");
+// 답의 첫 줄 — V22.9.187 부터 단톡방 답에서는 약관 한 줄이 맨 앞 말풍선이라 그 줄은 건너뛴다(준비·참여 안내에 붙은 때는 그 안내가 첫 줄이다).
+const TERMS_LINE = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.";
+export const firstLine = (reply) => bareReply(String((reply.bubbles || []).find((bubble) => bubble !== TERMS_LINE) ?? reply.text).split("\n")[0]);
 export const openSkill = (fx) => Object.assign(fx.env, { KAKAO_SKILL_SECRET: "validate-v229181-save-guard-secret", SKILL_RATE_LIMIT: "1000000", TRAFFIC_GUARD_LIMIT: "1000000" });
 export async function quietly(work) {
   const keep = { log: console.log, warn: console.warn, error: console.error };
@@ -17,7 +20,7 @@ export async function quietly(work) {
 
 // 문장 표. cases = [글, 바람, 이름 뒤에 붙일 말].
 export const sentenceCases = (table) => tableLines(table).filter((line) => !line.startsWith("#")).map((line) => { const at = line.indexOf(" ⇒ "); return [line.slice(0, at), line.slice(at + 3)]; });
-const sentenceRow = (row) => `${row.transaction_date === TABLE_DAY ? "" : `${row.transaction_date} `}${row.type === "income" ? "수입" : "지출"} ${Number(row.amount)} ${row.category} ‘${row.memo || ""}’${row.payment_method ? ` ${row.payment_method}` : ""}`;
+export const sentenceRow = (row) => `${row.transaction_date === TABLE_DAY ? "" : `${row.transaction_date} `}${row.type === "income" ? "수입" : "지출"} ${Number(row.amount)} ${row.category} ‘${row.memo || ""}’${row.payment_method ? ` ${row.payment_method}` : ""}`;
 export async function runSentences({ check, assert }, cases) {
   for (const [way, room] of WAYS) await withClock(TABLE_DAY, () => fixture((fx) => quietly(async () => {
     resetIsolate();
@@ -32,7 +35,7 @@ export async function runSentences({ check, assert }, cases) {
         const reply = await say(fx, text.replace(/\\n/g, "\n"), { room });
         const saved = fx.db.transactions.filter((row) => !ids.has(row.id));
         if (!want.startsWith("물음: ✅")) check(() => assert(JSON.stringify(fx.db.transactions.filter((row) => ids.has(row.id))) === kept, "앞에 있던 기록이 바뀌었다"), `${way} ‘${text}’${note} 은 앞의 기록을 건드리지 않는다`);
-        const got = saved.length ? saved.map(sentenceRow).join(" ＋ ") : `물음: ${bareReply(reply.text.split("\n")[0]).replace(/ 이대로면 날짜가 틀리게 저장돼요\.$/, "")}`;
+        const got = saved.length ? saved.map(sentenceRow).join(" ＋ ") : `물음: ${firstLine(reply).replace(/ 이대로면 날짜가 틀리게 저장돼요\.$/, "")}`;
         check(() => assert(got === want, `${got} (바람 ${want})`), `${way} ‘${text}’${note}`);
         // 저장하지 않은 답에는 번호로 보이는 숫자를 되풀이하지 않는다(방의 다른 사람에게 다시 보이지 않게).
         if (/^물음: .+(?:번호|비번|운송장)[을를] 금액으로 읽어서/.test(got)) check(() => {
@@ -98,7 +101,7 @@ export async function runScenes({ check, assert }, scenes) {
         if (after.names !== before.names) changes.push(`이름 바뀜 ${send}:${after.names.includes(send) ? "그대로" : "없음"}`);
         if (after.households !== before.households) changes.push("가계부 새로");
         if (after.settled !== before.settled) changes.push("정산 표시");
-        const got = `${changes.join(" ＋ ") || "-"} ‖ ${bareReply(reply.text.split("\n")[0])} ‖ ${reply.nlu}${reply.status === 200 ? "" : ` ${reply.status}`}`;
+        const got = `${changes.join(" ＋ ") || "-"} ‖ ${firstLine(reply)} ‖ ${reply.nlu}${reply.status === 200 ? "" : ` ${reply.status}`}`;
         check(() => assert(got === step.slice(cut + 3), `${got} (바람 ${step.slice(cut + 3)})`), `${way} ${scene.name}: ‘${send}’`);
         if (room) check(() => assert(reply.buttons.every((button) => (button.say || button.label) === button.label && button.label.length <= 14), JSON.stringify(reply.buttons)), `${way} ${scene.name}: ‘${send}’ 답의 단추 이름 = 보낼 말(14자 안)`);
       }

@@ -71,6 +71,66 @@ function kakaoMoneyBackV229185(source) {
   return !!sent && kakaoSubjectWordV229185(sent[1]);
 }
 
+// V22.9.187: 글의 금액 자리와 저장할 기록을 글에 나온 차례로 잇는다 — 금액만으로 찾으면 ‘용돈 15000원, 점심 15000원 9000원만 냄’ 에서 점심 대신 앞의 용돈을 고른다. 기록이 되지 않은 금액은 null.
+function kakaoRowsBySpanV229187(rows = [], spans = []) {
+  let next = 0;
+  return spans.map((span) => {
+    const same = (row) => Math.round(Number(row.amount)) === Math.round(Number(span.amount)), index = rows.findIndex((row, at) => at >= next && same(row));
+    if (index >= 0) next = index + 1;
+    return index >= 0 ? rows[index] : rows.find(same) || null;
+  });
+}
+// V22.9.187: 나온 값과 내가 낸 돈을 함께 적은 글(‘점심 15000원 나왔는데 9000원만 냄’·‘저녁 60000원 나와서 각자 15000원 냄’)이 두 건(‘만’ 이 떨어지면 세 건)으로 저장됐다. 낸 돈 하나만 적은 문장을 보여 다시 받는다.
+// 한 마디(쉼표·줄로 나눈 조각 — 이음꼴 뒤의 쉼표는 나누지 않는다)의 마지막 두 금액에서 두 꼴만 본다(앞에 다른 기록이 더 있어도 같다).
+// ① 두 금액 사이가 그 말뿐이고 뒤 금액 바로 뒤가 낸 말로 끝난다. 사이에 산 것이 있으면(‘점심 15000원 나왔고 커피 4500원 냄’) 두 건 그대로다.
+// ② 뒤 금액이 ‘…원만’ 이고 두 금액 사이에 새로 산 것의 이름이 없다(‘저녁 60000원 먹었는데 15000원만 현금’·‘점심 15000원 9000원만 냄’·‘점심 15000원 먹은 거 9000원만 현금’). ‘만’ 은 앞 금액 가운데 그만큼이라는 말이다.
+//    앞 판은 떨어진 ‘만’ 때문에 되묻거나 세 건으로 저장했다. 다른 것을 산 말이 있으면(‘점심 15000원 커피 마시고 9000원만 냄’·‘점심 15000원 커피 9000원만 현금’) 두 건이고,
+//    분류를 알 수 없는 말뿐이거나(‘각자’·‘내가’·‘먹은 것 중에’ — 처음 보는 물건 이름도 여기 든다) 앞 기록의 이름을 다시 적었으면 묻는다.
+//    받은 돈이 든 글도 같다: ‘용돈 50000원 9000원만 받음’ 은 들어온 돈 하나이고, ‘용돈 50000원 9000원만 남음’ 의 9,000원은 쓴 돈이 아니며, ‘회비 50000원 받아야 하는데 9000원만 받음’ 의 50,000원은 아직 받지 않은 돈이다.
+//    두 건 그대로인 것은 받은 돈 바로 뒤나 ‘받고’ 뒤에 쓴 말로 끝나는 글(‘용돈 50000원 받고 9000원만 씀’)뿐이다 — ‘용돈 50000원에서 9000원만 씀’ 의 50,000원은 전에 적은 돈일 수 있다.
+// { memo, amount, paid, income, only, got, more, row, pay } 또는 null. row 는 앞 금액의 기록, memo 는 보낼 문장을 만들 수 있을 때만, paid 는 뒤 금액이 낸(income 이면 받은) 돈으로 끝나는가(‘9000원만 남음’·‘받기로 함’·‘냈으면’ 은 아니다),
+// only 는 그 돈 하나만 보내면 되는 글인가(‘점심 15000원 먹고 9000원만 받음’ 은 앞 금액도 쓴 돈이다), got 은 앞 금액이 받은 돈인 것이 분명한가(‘용돈 50000원 받고 …’·‘… 9000원만 남음’), more 는 이 둘 말고 다른 기록이 더 있는가다.
+const KAKAO_BILL_THEN_V229187 = /^\s?원?\s?(?:쯤|정도|가량)?(?:이|가)?\s?(?:나왔는데|나왔지만|나왔고|나와서|인데|이었는데|였는데)\s(?:(?:내가|제가|나는|난|저는|저만|나만|우리는|각자|각각|나눠서|반반|반만|실제로는?|결국|할인\s?(?:받아서?|받고|해서|돼서)|쿠폰\s?(?:써서|쓰고|으로)|[가-힣A-Za-z]{0,8}(?:카드|페이)로|현금으로)\s){0,3}$/;
+const KAKAO_BILL_PAID_V229187 = /^\s?원?\s?(?:씩|만)?\s?(?:(?:[가-힣A-Za-z]{0,8}(?:카드|페이)|현금|계좌이체)(?:으로|로)?\s?)?(?:냄|냈[가-힣]{0,4}|낸\s?(?:거|것|셈)|(?:결제|계산|지불)(?:\s?(?:함|했[가-힣]{0,4}))?)[\s.,!~ㅋㅎㅠㅜ]*$/;
+const KAKAO_PART_JOIN_V229187 = /^\s?원?\s?(?:쯤|정도|가량)?(?:어치|짜리)?(?:이|가|을|를|에서|인데|이었는데|였는데)?(?=\s)/;
+// ‘…원만’ 앞의 말이 산 것의 이름이 아니라 앞 금액을 이어 말하는 꼴인가: 이음꼴(먹었는데)·맺음꼴(먹었음·나왔다)·‘먹은 거’·‘먹은 것 중에’·‘결제 후’.
+const KAKAO_PART_LEAD_V229187 = /(?:는데|은데|던데|지만|고|서|며|니까|길래|다가|이라|[었았했왔났갔샀됐](?:다|어|음|네|지|어요|습니다)?|먹음|나옴|(?:^|[은는던온산쓴낸])[거것]|(?:^|[거것])중에?|^가운데|(?:^|[은한제])(?:뒤|후|다음))$/;
+// 끝난 일로 맺은 말만 센다 — ‘냈으면’·‘받았다면’·‘받기로 함’·‘내야 함’ 은 끝난 일이 아니다.
+const KAKAO_DONE_V229187 = "(?:음|다|어|네|지|당|어요|네요|죠|습니다)?";
+const KAKAO_PART_WITH_V229187 = "^\\s?원?\\s?씩?\\s?(?:(?:[가-힣A-Za-z]{0,8}(?:카드|페이)|현금|계좌이체)(?:으로|로)?\\s?)?";
+const KAKAO_PART_END_V229187 = "[\\s.,!~ㅋㅎㅠㅜ]*$";
+const KAKAO_PART_PAID_V229187 = new RegExp(`${KAKAO_PART_WITH_V229187}(?:냄|씀|긁음|낸\\s?(?:거|것|셈)|(?:냈|썼|긁었)${KAKAO_DONE_V229187}|(?:결제|계산|지불)(?:\\s?(?:함|했${KAKAO_DONE_V229187}))?)?${KAKAO_PART_END_V229187}`);
+const KAKAO_PART_SPENT_V229187 = new RegExp(`${KAKAO_PART_WITH_V229187}(?:냄|씀|긁음|나감|보냄|갚음|(?:냈|썼|긁었|나갔|보냈|갚았)${KAKAO_DONE_V229187}|(?:결제|계산|지불|지출|사용|소비|이체|송금|저축|저금|적금|투자|기부)(?:\\s?(?:함|했${KAKAO_DONE_V229187}))?)${KAKAO_PART_END_V229187}`);
+const KAKAO_PART_GOT_V229187 = new RegExp(`^\\s?원?\\s?(?:받음|받은\\s?(?:거|것|돈)|들어옴|(?:받았|들어왔)${KAKAO_DONE_V229187}|입금(?:\\s?(?:됨|됐${KAKAO_DONE_V229187}|완료))?)${KAKAO_PART_END_V229187}`);
+const KAKAO_PART_CAME_V229187 = /^(?:받고|받아서|받았는데|들어와서|들어왔는데|생겨서|생겼는데)$/;
+const KAKAO_PART_LEFT_V229187 = new RegExp(`^\\s?원?\\s?(?:남음|남네|남은\\s?(?:거|것)|남았${KAKAO_DONE_V229187})${KAKAO_PART_END_V229187}`);
+function kakaoBillThenPaidV229187(rows = [], source = "") {
+  if (rows.length < 2 || !/나[왔와]|인데|였는데|었는데|원만(?=\s|$)/.test(source)) return null;
+  const cut = (said) => said.replace(/(는데|지만|고|서)\s?,\s(?=\S)/g, "$1 ").split(/,\s|\n/).map((part) => normalizeText(part));
+  const typed = cut(String(source || "").normalize("NFKC")), texts = cut(foldInputWidth(String(source || ""))), spansOf = texts.map((text) => findAmountTokenSpans(text));
+  const read = kakaoRowsBySpanV229187(rows, spansOf.flat());
+  for (const [index, text] of texts.entries()) {
+    const spans = spansOf[index], [bill, paid] = read.splice(0, spans.length).slice(-2);
+    if (spans.length < 2 || !bill || !paid || bill.transaction_date !== paid.transaction_date) continue;
+    const [first, second] = spans.slice(-2), said = typed.length === texts.length ? typed[index] : typed.join(" ");
+    const between = text.slice(first.end, second.start), tail = text.slice(second.end), number = text.slice(second.start, second.end).replace(/\s?원$/, "");
+    const words = between.replace(KAKAO_PART_JOIN_V229187, "").trim().split(" ").filter(Boolean), last = words.at(-1) || "";
+    const whole = KAKAO_BILL_THEN_V229187.test(between) && KAKAO_BILL_PAID_V229187.test(tail) && bill.type === "expense" && paid.type === "expense";
+    // 두 금액 사이에 뒤 금액의 이름이 있으면 다른 기록이다. 이음꼴로 끝나면(‘커피 마시고’) 앞 기록과 다른 분류일 때만. 뒤 금액 다음의 말(‘9000원만 저축’)은 이름으로 보지 않는다.
+    const named = !!last && kakaoKnownPurchaseV229186(words.join(" ")) && !/^기타/.test(paid.category) && !words.includes(String(bill.memo || "").trim()) && !(KAKAO_PART_LEAD_V229187.test(last) && (words.length === 1 || paid.category === "쇼핑" || paid.category === bill.category));
+    const spent = bill.type === "income" && paid.type === "expense" && KAKAO_PART_SPENT_V229187.test(tail) && (KAKAO_PART_CAME_V229187.test(words.join(" ")) || /^\s?원?\s*$/.test(between));
+    // ‘9000원만화책’ 처럼 떼지 않은 만은 물건 이름이다(띄어 쓴 ‘9000원만 만두’ 는 ‘9000원만 커피’ 와 같다). ‘15000원 중에서 9000원만’ 은 총액과 내역을 묻는 답이 맡는다(kakaoDoubleCountV229185).
+    const onlyPart = !/^(?:\s?원)?만/.test(tail) && (said.includes(`${number}원만`) || said.includes(`${number} 원만`)) && !/^중(?:에서?)?$/.test(words.join(" ")) && !named && !spent;
+    if (!whole && !onlyPart) continue;
+    const income = bill.type === "income" || paid.type === "income", settled = (income ? KAKAO_PART_GOT_V229187 : KAKAO_PART_PAID_V229187).test(tail);
+    // 산 것을 적지 않은 글(‘15000원 나왔는데 9000원만 냄’)의 메모는 ‘나왔는데’ 라 예문에 쓰지 않는다.
+    const memo = settled && /[가-힣A-Za-z]/.test(text.slice(spans.length > 2 ? spans.at(-3).end : 0, first.start).replace(/^\s?원/, "")) ? String(bill.memo || "").trim() : "";
+    return { memo: memo && !/^기타/.test(memo) && memo.length <= 20 && !/\d/.test(memo) ? memo : "", amount: Math.round(Number(paid.amount) || 0), paid: settled, income, only: bill.type === paid.type || !last,
+      got: bill.type === "income" && (KAKAO_PART_CAME_V229187.test(words.join(" ")) || KAKAO_PART_LEFT_V229187.test(tail)), more: rows.length > 2, row: bill, pay: paid.payment_method || bill.payment_method || "" };
+  }
+  return null;
+}
+
 // 2) 번호를 금액으로 읽은 글(N11·N15). ‘인증번호 482913’·‘와이파이 비번 87654321’·‘예약번호 84721’ 이 그 숫자의 지출로 저장되고, 단톡방 기록에 번호가 그대로 남았다. 네 자리씩 띄운 카드번호는
 // 네 건이 됐다. 번호 말 바로 뒤(조사·부호까지)의 숫자에 돈 단위가 없고 그 값이 기록 금액일 때만 묻는다(‘비번날 점심 9000원’·‘번호 변경 수수료 1000원’ 은 그대로). 답에 번호를 다시 적지 않는다.
 // V22.9.186 K7: 값으로 보이는 수까지 번호로 막았다 — ‘OTP 발급 5000’(500원 단위 3만 원까지)과 송장 값(‘송장 2500’, 100원 단위 10만 원까지)은 금액이고, 여러 줄로 적은 네 금액과
@@ -413,10 +473,11 @@ function kakaoSideThingV229186(said = "", at = 0, amount = 0) {
 // @build:exports-start
 export {
   isKakaoCancelOneV229185, isKakaoDayListTalkV229185, isKakaoNoTalkV229185, isKakaoStopTalkV229185,
-  isKakaoUndoTalkV229185, isKakaoWipeTalkV229185, kakaoCommaAfterManV229185,
-  kakaoDoubleCountV229185, kakaoEulReulV229185, kakaoFarDayV229185, kakaoFixLatestCommandV229186,
-  kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185, kakaoLostAmountV229185,
-  kakaoManyDeleteV229185, kakaoMoneyBackV229185, kakaoNotYetV229185, kakaoNthWeekV229185,
-  kakaoNumberReadV229185, kakaoOtherDayV229185, kakaoPlainAmountHintV229185,
+  isKakaoUndoTalkV229185, isKakaoWipeTalkV229185, kakaoBillThenPaidV229187,
+  kakaoCommaAfterManV229185, kakaoDoubleCountV229185, kakaoEulReulV229185, kakaoFarDayV229185,
+  kakaoFixLatestCommandV229186, kakaoFixLikeV229185, kakaoFixTargetV229185, kakaoInsteadRowV229185,
+  kakaoLostAmountV229185, kakaoManyDeleteV229185, kakaoMoneyBackV229185, kakaoNotYetV229185,
+  kakaoNthWeekV229185, kakaoNumberReadV229185, kakaoOtherDayV229185, kakaoPlainAmountHintV229185,
+  kakaoRowsBySpanV229187,
 };
 // @build:exports-end

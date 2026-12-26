@@ -403,12 +403,13 @@ await at("2026-11-10", () => fixture(async (fx) => {
 await at("2026-11-10", () => fixture(async (fx) => {
   const room = "9".repeat(64), opener = "d".repeat(64), joiner = "e".repeat(64);
   const first = await say(fx, "회식 80100원", { user: opener, room });
-  t.ok(first.text.includes("저장했어요") && first.text.includes(PIN_TIP), `가계부 없는 방의 첫 기록: 저장 + 고정 안내 (${first.text.split("\n")[0]})`);
+  // V22.9.187(첫 10분 설계서 3-7): 단톡방의 고정 안내는 첫 기록 답에서 그 방의 둘째 기록 답 끝으로 옮겼다(둘째 기록에 붙는 것은 validate-v229187-first-minutes.mjs 가 본다).
+  t.ok(first.text.includes("저장했어요") && !first.text.includes(PIN_TIP), `가계부 없는 방의 첫 기록: 저장, 고정 안내 없음 (${first.text.split("\n")[0]})`);
   const joined = await say(fx, "택시 9100원", { user: joiner, room });
   t.ok(joined.text.includes("저장했어요"), `그 방 둘째 사람의 첫 기록: 저장됨 (${joined.text.split("\n")[0]})`);
-  t.ok(joined.text.split(PIN_TIP).length - 1 <= 1, "둘째 사람의 첫 기록: 고정 안내는 많아야 한 번");
+  t.ok(!joined.text.includes(PIN_TIP), "둘째 사람의 첫 기록: 고정 안내 없음");
   const again = await say(fx, "커피 5200원", { user: opener, room });
-  t.ok(again.text.includes("저장했어요") && !again.text.includes(PIN_TIP), "방을 연 사람의 둘째 기록: 고정 안내 없음");
+  t.ok(again.text.includes("저장했어요") && !again.text.includes(PIN_TIP), "방을 연 사람의 둘째 기록(그 방의 셋째 기록): 고정 안내 없음");
 }));
 // 끄면 첫 기록 답에도 고정 안내가 없다.
 await at("2026-11-10", () => fixture(async (fx) => {

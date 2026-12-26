@@ -633,7 +633,9 @@ for (const [state, wants] of Object.entries(R2_DISCOUNT_CALLS)) for (const [who,
     if (state === "cold") delete globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL; else globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = Date.now() + 3600000;
     try {
       const reply = await say(fx, "할인가 27000원 총 결제금액 27000원", { user, room });
-      check(() => eq(`${reply.added.length}|${reply.first}`, `0|${DISCOUNT_HEAD}`, `${label}: 할인 되묻기 · 저장 없음`), label);
+      // V22.9.187: 새 방의 첫 말이면 되묻는 글 앞에 약관 안내가 붙는다(호출 수는 그대로).
+      const heads = who === "새 방" ? ["말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.", DISCOUNT_HEAD] : [DISCOUNT_HEAD];
+      check(() => eq(`${reply.added.length}|${reply.plain.split("\n").slice(0, heads.length).join("|")}`, `0|${heads.join("|")}`, `${label}: 할인 되묻기 · 저장 없음`), label);
       check(() => eq(`${reply.calls}|${reply.catReads}`, want, `${label}: DB 호출 총수|분류 표 읽기(운영과 같은 값)`), label);
     } finally {
       if (previous === undefined) delete globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL; else globalThis.__AB_CATEGORY_TABLE_ABSENT_UNTIL = previous;
@@ -916,7 +918,7 @@ const WEB_REFUND = "돌려받은 돈인지, 내가 돌려준 돈인지, 아직 �
 await run("자산·웹 빠른 입력", async () => {
   const BUDGET = literalOf(moduleText("client/lucian-d-budget.js"), "BUDGET_PREVIEW_JS_PATH");
   check(() => eq([MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET, AB_CATEGORY_RULES_ASSET_PATH],
-    ["/assets/mobile-home-shell-v229186.js", "/assets/mobile-home-v229186.js", "/assets/accountbook-budget-preview-v229185.js", "/assets/ab-category-rules-v229167.js"],
+    ["/assets/mobile-home-shell-v229187.js", "/assets/mobile-home-v229187.js", "/assets/accountbook-budget-preview-v229187.js", "/assets/ab-category-rules-v229167.js"],
     "자산 주소: 홈 셸·홈 스크립트는 V22.9.181·185·186, 예산 저장 띠는 V22.9.185 에서 다시 올렸고(날짜·금액 읽기), 분류 규칙 자산은 그대로"), "자산");
   const fresh = {};
   for (const path of [MOBILE_HOME_SHELL_JS_ASSET_PATH, MOBILE_HOME_JS_ASSET_PATH, BUDGET]) {

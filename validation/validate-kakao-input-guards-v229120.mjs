@@ -518,7 +518,10 @@ for (const path of ["direct", "room"]) {
 // ── 4. 방을 처음 부른 말이 걸려도 답 뒤에 이 방 가계부에 들인다(첫 호출자 = 소유자), 저장은 하지 않는다 ──────────
 {
   const r = await run("room-first-call-guarded", "room", ["지난주 금욜 영화 15000"], { warm: false });
-  check(() => ok(GUARD.date.test(r.replies[0].text), `방 첫 호출: 날짜 안내 — ${JSON.stringify(r.replies[0].text.slice(0, 80))}`), "room-first");
+  // V22.9.187: 이렇게 들어온 분은 다음 말부터 구성원이라, 약관 안내를 이 답의 맨 앞에 단다.
+  const [terms, ...asked] = r.replies[0].text.split("\n");
+  check(() => eq(terms, "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.", "방 첫 호출: 약관 안내가 맨 앞"), "room-first");
+  check(() => ok(GUARD.date.test(asked.join("\n")), `방 첫 호출: 날짜 안내 — ${JSON.stringify(r.replies[0].text.slice(0, 80))}`), "room-first");
   check(() => eq(r.added.length, 0, "방 첫 호출: 저장하지 않음"), "room-first");
   check(() => eq(r.roomHouseholds, 1, "방 첫 호출: 답 뒤에 이 방의 공동 가계부를 준비"), "room-first");
   check(() => eq(r.roomRoles.join(","), "owner", "방 첫 호출: 부른 사람이 소유자"), "room-first");

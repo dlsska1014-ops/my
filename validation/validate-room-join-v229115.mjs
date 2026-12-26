@@ -164,8 +164,9 @@ await roomFixture(async (fx) => {
   eq(fx.db.households.length, householdsBefore + 1, "1 가계부는 하나만 늘었다");
   eq(roleOf(fx, u1?.id, household?.id), "owner", "1 첫 호출자가 소유자다");
   eq(linkRows(fx).length, 1, "1 방 ↔ 가계부 연결 항목이 하나 생겼다");
-  ok(start.text.includes(`이 방 가계부: ${ROOM_HOUSEHOLD_NAME}`) && start.text.includes("방금 부른 분이 소유자예요"), `1 ‘시작’ 답이 방 가계부와 소유자를 말한다 (${start.text.split("\n").slice(0, 3).join(" / ")})`);
-  ok(start.text.includes("봇을 부르거나 기록하는 사람은 자동으로 구성원이 돼요"), "1 ‘시작’ 답이 호출만으로 참여함을 말한다");
+  // V22.9.187(첫 10분 설계서 3-1): 기록이 없는 방의 ‘시작’·‘도움말’ 은 상태 줄 달린 메뉴 대신 첫 카드(한 줄 보내 보세요)다. 준비·참여 한 줄과 약관은 앞 말풍선이다.
+  ok(start.text.startsWith("이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.\n"), `1 ‘시작’ 답이 방 가계부와 소유자를 말한다 (${start.text.split("\n").slice(0, 3).join(" / ")})`);
+  ok(start.outputs.length === 2 && start.outputs[1]?.textCard?.title === "방금 쓴 돈을 한 줄로 보내 보세요" && start.outputs[1].textCard.description.includes("이 방 누구나 같은 가계부에 함께 적을 수 있어요."), "1 ‘시작’ 답의 첫 카드가 이 방 누구나 함께 적을 수 있음을 말한다");
   eq(fx.db.transactions.filter((row) => row.household_id === household?.id).length, 0, "1 기록은 저장되지 않았다(호출만)");
   ok(start.before <= 34 && start.total <= 44, `1 방 가계부를 만드는 ‘시작’ 의 저장소 호출: 답 전 ${start.before} ≤ 34 · 전체 ${start.total} ≤ 44`);
   fx.measure = { createStart: { before: start.before, total: start.total } };
@@ -173,7 +174,7 @@ await roomFixture(async (fx) => {
   const again = await say(fx, "시작", { user: U.u1, room: ROOM });
   eq(roomHouseholds(fx).length, 1, "1-b 다시 불러도 가계부가 더 생기지 않는다");
   eq(owners(fx, household?.id).length, 1, "1-b 소유자는 한 명이다");
-  ok(again.text.includes("내 권한: 소유자") && !again.text.includes("방금"), "1-b 구성원의 ‘시작’ 은 내 권한만 말한다(다시 들이지 않음)");
+  ok(again.text.startsWith(`이 방 가계부: ${ROOM_HOUSEHOLD_NAME}\n`) && again.outputs.at(-1)?.textCard?.title === "방금 쓴 돈을 한 줄로 보내 보세요" && !again.text.includes("소유자예요"), "1-b 구성원의 ‘시작’ 은 이 방 가계부 이름만 말한다(다시 들이지 않음)");
   ok(again.before <= 12, `1-b 구성원의 ‘시작’ 은 추가 들이기 호출이 없다(답 전 ${again.before} ≤ 12)`);
   fx.measure.memberStart = { before: again.before, total: again.total };
 
@@ -181,7 +182,7 @@ await roomFixture(async (fx) => {
   const help = await say(fx, "도움말", { user: U.u2, room: ROOM });
   const u2 = userByKey(fx, U.u2);
   eq(roleOf(fx, u2?.id, household?.id), "member", "2 ‘도움말’ 을 부른 사람은 구성원이 된다");
-  ok(help.text.includes(`이 방 가계부: ${ROOM_HOUSEHOLD_NAME}`) && help.text.includes("내 권한: 구성원") && help.text.includes("방금 이 방 가계부에 참여했어요"), `2 ‘도움말’ 답이 참여 사실을 말한다 (${help.text.split("\n").slice(0, 3).join(" / ")})`);
+  ok(help.text.startsWith(`이 방 가계부 ‘${ROOM_HOUSEHOLD_NAME}’에 참여했어요.\n`) && help.outputs.at(-1)?.textCard?.title === "방금 쓴 돈을 한 줄로 보내 보세요", `2 ‘도움말’ 답이 참여 사실을 말한다 (${help.text.split("\n").slice(0, 3).join(" / ")})`);
   ok(help.before <= 30 && help.total <= 40, `2 연결된 방에 들이는 호출: 답 전 ${help.before} ≤ 30 · 전체 ${help.total} ≤ 40`);
   fx.measure.joinHelp = { before: help.before, total: help.total };
 
@@ -207,8 +208,8 @@ await roomFixture(async (fx) => {
   const manual = await say(fx, "사용설명서", { user: U.u4, room: ROOM });
   const u4 = userByKey(fx, U.u4);
   eq(roleOf(fx, u4?.id, household?.id), "member", "4 ‘사용설명서’ 를 부른 사람도 답 뒤에 구성원이 된다");
-  // V22.9.118 독립 검토 P2: 단톡방 설명서 첫 화면 답은 끝에 약관 안내 카드(한 줄 + 이용약관·개인정보처리방침 단추)를 늘 단다 — 설명서 카드와 참여 한 줄 없음은 그대로.
-  ok(manual.outputs[0]?.textCard?.title === "말해가계부 도움말" && manual.outputs.length === 2 && manual.outputs[1]?.textCard?.description === "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요." && !manual.text.includes("참여했어요"), "4 설명서 답은 예전 그대로(한 줄 없음, 답 뒤 처리) + 끝에 약관 안내 카드");
+  // V22.9.118 독립 검토 P2: 단톡방 설명서 첫 화면 답은 약관 안내 카드(한 줄 + 이용약관·개인정보처리방침 단추)를 늘 단다 — 설명서 카드와 참여 한 줄 없음은 그대로. V22.9.187: 약관 카드가 앞이다.
+  ok(manual.outputs[1]?.textCard?.title === "말해가계부 도움말" && manual.outputs.length === 2 && manual.outputs[0]?.textCard?.description === "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요." && !manual.text.includes("참여했어요"), "4 설명서 답은 예전 그대로(한 줄 없음, 답 뒤 처리) + 앞에 약관 안내 카드");
   eq(manual.before, 0, "4 설명서 답 전에는 저장소를 부르지 않는다(답을 늦추지 않음)");
   ok(manual.total <= 40, `4 설명서 뒤 들이기 전체 호출 ${manual.total} ≤ 40`);
   fx.measure.manualDeferred = { before: manual.before, total: manual.total };
@@ -335,6 +336,8 @@ await roomFixture(async (fx) => {
   const ownerLeave = await post(fx, "/my/household/leave", { household_id: household.id, month: "2026-11", understand_history: "1" }, { cookie: await fx.cookieFor(u4.id) });
   ok(ownerLeave.status === 303 && ownerLeave.location.includes("err=household_leave_owner_blocked") && roleOf(fx, u4.id, household.id) === "owner", "15-b 소유자는 나갈 수 없다(양도 안내)");
   // 16. 새 소유자는 카카오에서도 소유자다(별도 읽기 없이 권한 줄)
+  // V22.9.187: 기록이 없는 방의 ‘시작’ 은 첫 카드라 권한 줄이 없다 — 한 건 적은 뒤의 ‘시작’ 으로 본다.
+  await say(fx, "점심 12000원", { user: U.u4, room: ROOM });
   const newOwnerStart = await say(fx, "시작", { user: U.u4, room: ROOM });
   ok(newOwnerStart.text.includes("내 권한: 소유자"), `16 양도받은 사람의 ‘시작’ 은 소유자라고 말한다 (${newOwnerStart.text.split("\n").slice(0, 2).join(" / ")})`);
   console.log("measure", JSON.stringify(fx.measure));
@@ -361,7 +364,8 @@ await roomFixture(async (fx) => {
   const household = roomHouseholds(fx)[0];
   ok(household?.id && roleOf(fx, u13?.id, household.id) === "owner", "18 첫 기록은 예전처럼 가계부를 만들고 소유자가 된다");
   eq(fx.db.transactions.length, before + 1, "18 기록이 저장된다");
-  ok(saved.text.includes("공동 가계부를 준비했어요") && saved.text.includes("방금 부른 분이 소유자예요") && saved.text.includes("양도할 수 있어요"), `18 첫 기록 안내가 소유자와 양도를 말한다 (${saved.text.split("\n").slice(0, 3).join(" / ")})`);
+  // V22.9.187(첫 10분 설계서 3-7): 첫 기록 답은 준비 한 줄·저장 줄·함께 적는 법뿐이다 — 소유자 양도와 권한 안내 줄은 뺐다(웹 ‘참여자·초대’ 와 ‘참여자 권한’ 이 알려 준다).
+  ok(saved.text.startsWith("이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.\n") && saved.text.includes("👥 이 방 누구나") && !saved.text.includes("양도"), `18 첫 기록 안내가 소유자와 함께 적는 법을 말한다 (${saved.text.split("\n").slice(0, 3).join(" / ")})`);
   const second = await say(fx, "커피 4500원", { user: U.u15, room: ROOM_RECORD });
   eq(roleOf(fx, userByKey(fx, U.u15)?.id, household.id), "member", "18-b 두 번째 사람의 기록도 예전처럼 구성원 + 저장");
   eq(fx.db.transactions.length, before + 2, "18-b 두 번째 기록도 저장된다");

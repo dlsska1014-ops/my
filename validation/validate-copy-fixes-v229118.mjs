@@ -97,7 +97,8 @@ const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replac
   ok(start >= 0, "0 C4 약관 안내를 붙이는 함수가 있다(단톡방인지 보려고 payload 를 받는다)");
   ok(body && !/supabase\(|fetch\(|saveSetting|deferKakaoAfterReply/.test(body), "0 C4 약관 안내는 저장소를 부르지 않는다(DB 호출 수 그대로)");
   ok(body.includes('kakaoLinkButton("이용약관", `${origin}/terms`)') && body.includes('kakaoLinkButton("개인정보처리방침", `${origin}/privacy`)'), "0 C4 단추 둘 = 이용약관(/terms)·개인정보처리방침(/privacy) 링크 단추");
-  ok(body.includes("const always = group && outputs.some((output) => output?.textCard?.title === KAKAO_MANUAL_HOME_TITLE);") && read("src/modules/kakao/manual-guides.js").includes("title: KAKAO_MANUAL_HOME_TITLE,"), "0 C4 단톡방 설명서 첫 화면 답은 제목으로 알아본다(상태를 읽지 않는다)");
+  // V22.9.187: 기록 없는 방의 첫 카드(‘방금 쓴 돈을 한 줄로 보내 보세요’)도 설명서 첫 화면으로 친다 — 제목 상수 둘로 알아본다.
+  ok(body.includes("const always = group && outputs.some((output) => [KAKAO_MANUAL_HOME_TITLE, KAKAO_FIRST_CARD_TITLE_V229187].includes(output?.textCard?.title));") && read("src/modules/kakao/manual-guides.js").includes("title: KAKAO_MANUAL_HOME_TITLE,"), "0 C4 단톡방 설명서 첫 화면 답은 제목으로 알아본다(상태를 읽지 않는다)");
   // 조정자 결정(2026-11-12): 빈 멘션 인사는 안내를 카드 안에 담으므로 이 함수는 인사 답에 아무것도 더하지 않는다(첫 사용 표시가 켜져 있어도).
   ok(body.includes("if (group && outputs.some((output) => output?.textCard?.title === KAKAO_GROUP_EMPTY_MENTION_TITLE)) return response;") && body.indexOf("KAKAO_GROUP_EMPTY_MENTION_TITLE)) return response;") < body.indexOf("const always"), "0 C4 빈 멘션 인사 답에는 카드를 더하지 않는다(표시를 보기 전에 돌려준다)");
   const greetingStart = builders.indexOf("function kakaoGroupEmptyMentionReply(origin = \"\") {");
@@ -122,7 +123,7 @@ const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replac
   const onSavedAt = chatFirst.indexOf("onSaved: async () => {", chatFirst.indexOf("async function tryKakaoChatFirstRecord"));
   ok(count(chatFirst, "env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true;") === 1 && onSavedAt > 0 && chatFirst.indexOf("env.__AB_KAKAO_REQUEST.termsNoticeV229118 = true;") > chatFirst.indexOf("recordSaved = true;", onSavedAt), "0 C4 1:1 첫 기록은 기록이 저장된 뒤(onSaved)에만 표시를 켠다");
   const links = read("src/modules/kakao/group-links-first-record.js");
-  ok(links.includes("if (joinOnly) {\n            markTermsNotice();") && links.includes("onSaved: async () => { recordSaved = true; markTermsNotice(); }") && count(links, "termsNoticeV229118 = true") === 1, "0 C4 방 첫 호출·첫 참여는 참여가 정해진 뒤, 방 첫 기록은 저장된 뒤에만 표시를 켠다");
+  ok(links.includes("if (joinOnly) {\n            markTermsNotice();") && links.includes("onSaved: async () => { recordSaved = true; markTermsNotice(); if (noticeAhead) requestState.roomJoinNotice = firstNotice.trim(); },") && count(links, "termsNoticeV229118 = true") === 1, "0 C4 방 첫 호출·첫 참여는 참여가 정해진 뒤, 방 첫 기록은 저장된 뒤에만 표시를 켠다");
   ok(builders.includes('const event = rememberOpsEvent({ kind: "kakao_terms_notice_dropped", severity: "info", path: "/skill", method: "POST", detail: why });'), "0 C4 안내가 빠지면 운영 이벤트(info, 이유 낱말만)");
   const bundle = read("src/index.js");
   for (const needle of ["kakaoTermsNoticeResponseV229118", "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.", 'const KAKAO_GROUP_EMPTY_MENTION_TERMS_LINE_V229118 = "이용하면 이용약관에 동의한 것으로 봐요.";', "return kakaoGroupEmptyMentionReply(origin); }", "Disallow: /support/go/", "kakao_terms_notice_dropped"]) ok(bundle.includes(needle), `0 번들에 ${needle} 가 있다`);
@@ -315,8 +316,8 @@ function termsButtonsOk(card) {
   return buttons.length === 2 && buttons[0].label === "이용약관" && buttons[0].action === "webLink" && buttons[0].webLinkUrl === `${BASE}/terms`
     && buttons[1].label === "개인정보처리방침" && buttons[1].action === "webLink" && buttons[1].webLinkUrl === `${BASE}/privacy`;
 }
-// 끝 말풍선이 약관 안내 카드(한 줄만 + 단추 둘)인가
-const endsWithTermsCard = (reply) => reply.outputs.at(-1)?.textCard?.description === LINE && termsButtonsOk(reply.outputs.at(-1)?.textCard);
+// 단톡방 설명서 첫 화면 답의 맨 앞 말풍선이 약관 안내 카드(한 줄만 + 가로 단추 둘)인가. V22.9.187(첫 10분 설계서 3-1): 끝에 있던 카드를 맨 앞으로 옮겼다 — 할 일(설명서 단추)이 입력창 바로 위에 온다.
+const startsWithTermsCard = (reply) => reply.outputs[0]?.textCard?.description === LINE && termsButtonsOk(reply.outputs[0]?.textCard) && reply.outputs[0].textCard.buttonLayout === "horizontal";
 function shapeOk(label, reply) {
   ok(reply.outputs.length >= 1 && reply.outputs.length <= 3, `3 ${label}: 말풍선 1~3개 (${reply.outputs.length})`);
   ok(reply.texts.every((text) => !URL_TEXT.test(text)), `3 ${label}: 답 글에 주소가 없다(링크는 단추)`);
@@ -348,14 +349,14 @@ await kakaoFixture(async (fx) => {
   // 같은 방의 다른 사람 첫 기록 → 참여 + 약관 안내
   const joinRecord = await say(fx, "택시 8000원", { user: C, room: ROOM });
   ok(joinRecord.text.includes("이 방의 공동 가계부에 참여했어요.") && termsButtonsOk(termsCard(joinRecord)), "3 방 첫 기록으로 참여한 답에 약관 안내 + 단추 둘");
-  // 시작(참여): 설명서 카드의 단추는 그대로, 끝에 약관 카드. 설명서 첫 화면은 단톡방에서 늘 안내를 단다(두 번째 ‘시작’ 에도).
+  // 시작(참여): 설명서 카드의 단추는 그대로, 맨 앞에 약관 카드. 설명서 첫 화면은 단톡방에서 늘 안내를 단다(두 번째 ‘시작’ 에도).
   const startJoin = await say(fx, "시작", { user: D, room: ROOM });
   const startAgain = await say(fx, "시작", { user: D, room: ROOM });
   shapeOk("방 시작(참여)", startJoin);
   shapeOk("방 두 번째 시작", startAgain);
-  ok(startJoin.text.includes("방금 이 방 가계부에 참여했어요") && endsWithTermsCard(startJoin) && startJoin.outputs.length === 2, "3 방 ‘시작’ 으로 참여한 답 끝에 약관 카드");
-  ok(JSON.stringify(startJoin.outputs[0].textCard?.buttons) === JSON.stringify(startAgain.outputs[0]?.textCard?.buttons) && startJoin.outputs[0].textCard?.buttons?.length === 5 && startJoin.outputs[0].textCard?.buttons?.at(-1)?.action === "mention", "3 설명서 카드의 단추 다섯(맨 아래 ‘기록하기’)은 밀려나지 않는다");
-  ok(endsWithTermsCard(startAgain) && startAgain.outputs.length === 2, "3 독립 검토 P2: 단톡방 설명서 첫 화면(두 번째 ‘시작’)에도 늘 약관 카드");
+  ok(startJoin.text.includes("방금 이 방 가계부에 참여했어요") && startsWithTermsCard(startJoin) && startJoin.outputs.length === 2, "3 방 ‘시작’ 으로 참여한 답 맨 앞에 약관 카드");
+  ok(JSON.stringify(startJoin.outputs[1]?.textCard?.buttons) === JSON.stringify(startAgain.outputs[1]?.textCard?.buttons) && startJoin.outputs[1]?.textCard?.buttons?.length === 5 && startJoin.outputs[1]?.textCard?.buttons?.at(-1)?.action === "mention", "3 설명서 카드의 단추 다섯(맨 아래 ‘기록하기’)은 밀려나지 않는다");
+  ok(startsWithTermsCard(startAgain) && startAgain.outputs.length === 2, "3 독립 검토 P2: 단톡방 설명서 첫 화면(두 번째 ‘시작’)에도 늘 약관 카드");
   // 웹가계부(참여): 참여 한 줄 말풍선을 약관 카드로 바꾸고 웹 가계부 카드는 그대로
   const webJoin = await say(fx, "웹가계부", { user: E, room: ROOM });
   shapeOk("방 웹가계부(참여)", webJoin);
@@ -369,7 +370,8 @@ await kakaoFixture(async (fx) => {
     // 방 연결 한 줄(kakao_group_link_v2254:…)의 가계부 번호와 정확히 견준다(독립 검토 2: 부른 사람이 구성원인 아무 가계부나 통과하면 안 된다).
     const roomLinkRow = fx.db.accountbook_settings.find((row) => String(row.key).startsWith("kakao_group_link_v2254:") && (() => { try { return JSON.parse(row.value)?.group_key === ROOM; } catch (_) { return false; } })());
     const roomHouseholdId = roomLinkRow ? String(JSON.parse(roomLinkRow.value).household_id || "") : "";
-    ok(roomHouseholdId && ledgerButton.length === 1 && ledgerButton[0].label === "웹 가계부 열기" && ledgerButton[0].webLinkUrl === `${BASE}/my?room=${roomHouseholdId}`, "3 웹 가계부 카드의 단추는 그대로(/my 에 이 방 가계부 표식 — V22.9.129)");
+    // V22.9.187(첫 10분 설계서 3-5): 그 아래에 [기록하기](봇 부르기 단추)가 하나 더 있다.
+    ok(roomHouseholdId && ledgerButton.length === 2 && ledgerButton[0].label === "웹 가계부 열기" && ledgerButton[0].webLinkUrl === `${BASE}/my?room=${roomHouseholdId}` && JSON.stringify(ledgerButton[1]) === JSON.stringify({ label: "기록하기", action: "mention" }), "3 웹 가계부 카드의 단추: 웹 가계부 열기(/my 에 이 방 가계부 표식 — V22.9.129)와 기록하기");
   }
   // 조회 명령(참여)
   const queryJoin = await say(fx, "오늘기록", { user: F, room: ROOM });
@@ -378,11 +380,11 @@ await kakaoFixture(async (fx) => {
   ok(!(await say(fx, "오늘기록", { user: F, room: ROOM })).text.includes(LINE), "3 구성원의 두 번째 조회에는 약관 안내가 없다");
   // 가계부 없는 방의 첫 호출(조회) → 소유자 + 약관 안내
   const ownerQuery = await say(fx, "이번달 요약", { user: A, room: ROOM2 });
-  ok(ownerQuery.outputs[0]?.textCard?.description === `이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요.\n${LINE}` && termsButtonsOk(ownerQuery.outputs[0]?.textCard), "3 가계부 없는 방의 첫 조회(소유자) 답에 약관 안내");
+  ok(ownerQuery.outputs[0]?.textCard?.description === `이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.\n${LINE}` && termsButtonsOk(ownerQuery.outputs[0]?.textCard), "3 가계부 없는 방의 첫 조회(소유자) 답에 약관 안내");
   // 독립 검토 P2: 설명서 첫 화면으로 처음 부른 사람(답 뒤 참여)도 그 답에서 약관 안내를 본다. 답 전 저장소 호출은 그대로 0회.
   const manual = await say(fx, "사용설명서", { user: H, room: ROOM });
   shapeOk("방 설명서 첫 화면(첫 호출)", manual);
-  ok(manual.outputs.length === 2 && manual.outputs[0]?.textCard?.title === "말해가계부 도움말" && manual.outputs[0]?.textCard?.buttons?.length === 5 && endsWithTermsCard(manual), "3 설명서 첫 화면 답(답 뒤 참여): 설명서 카드 그대로 + 끝에 약관 카드");
+  ok(manual.outputs.length === 2 && manual.outputs[1]?.textCard?.title === "말해가계부 도움말" && manual.outputs[1]?.textCard?.buttons?.length === 5 && startsWithTermsCard(manual), "3 설명서 첫 화면 답(답 뒤 참여): 맨 앞에 약관 카드 + 설명서 카드 그대로");
   ok(manual.before === 0, "3 설명서 답 전에는 저장소를 부르지 않는다");
   ok(manual.total > 0 && fx.db.household_members.some((row) => fx.db.users.find((user) => String(user.id) === String(row.user_id))?.kakao_user_key === H), "3 설명서로 부른 사람은 답 뒤에 이 방 가계부 구성원이 된다");
   eq(manual.dropped.length, 0, "3 설명서 첫 화면으로 처음 들인 경우는 안내가 붙었으므로 빠짐 이벤트가 없다");

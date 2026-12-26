@@ -97,7 +97,7 @@ for (const [way, room] of WAYS) {
       check(() => assert(CONFIRM.test(labels(confirm)[0]) && labels(confirm).slice(1).join() === "다시 입력,취소" && labels(confirm).every((label) => label.length <= 14), show(confirm.buttons)), name(`2 ${scope} [${button}] → 확인 단추는 그 질문의 표식을 싣는다`));
       const saved = await run([...path, { press: button }, { press: "설정하기" }], { room });
       check(() => assert(show(saved.budgets) === show([`${MONTH}|${category}|${amount}`]) && !saved.added.length && !saved.changed.length && !saved.removed.length && !saved.flows.length && saved.nlu === "ok", show([saved.budgets, saved.added, saved.flows, saved.text, saved.nlu])), name(`2 ${scope} [${button}][설정하기] → 그 예산만 저장하고 단계를 닫는다`));
-      check(() => assert(saved.text.startsWith(`✅ ${scope} 예산을 설정했어요.\n\n설정 금액: ${won}원`) && labels(saved).slice(-2).join() === "예산설정,남은예산" && saved.before <= 12, show([saved.text, labels(saved), saved.before])), name(`2 ${scope} [${button}][설정하기] 답·단추는 예전 그대로`));
+      check(() => assert(saved.text.startsWith(`✅ ${scope} 예산을 설정했어요.\n\n설정 금액: ${won}원`) && labels(saved).slice(room ? -3 : -2).join() === (room ? "예산설정,남은예산,기록하기" : "예산설정,남은예산") /* V22.9.187: 단톡방은 맨 끝에 [기록하기] */ && saved.before <= 12, show([saved.text, labels(saved), saved.before])), name(`2 ${scope} [${button}][설정하기] 답·단추는 예전 그대로`));
     }
   }
   {

@@ -47,7 +47,9 @@ const AB_UIUX_CSS_ASSET_PATH = "/assets/ab-uiux-v229136.css";
 // (V22.9.181 부터 앞 판까지의 것)는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
 // V22.9.186: V22.9.185 의 새 읽기가 앞 판까지 맞게 읽던 말(‘치료 받은 거 30000’·‘노트북 2020쯤 산 건데 수리 50000’·‘법인카드 말고 내 카드’)을 다르게 읽던 것을 고쳐 v229185 → v229186 으로 올렸다. 옛 주소의
 // 바이트(운영 V22.9.185 의 것)는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
-const MOBILE_HOME_JS_ASSET_PATH = "/assets/mobile-home-v229186.js";
+// V22.9.187: 옛 읽기 오류(‘페이백 만원’ 이 200만 원, ‘점심 9000원만 냄’ 의 메모 ‘점심 만’, ‘급여가 … 나옴’ 이 지출, ‘반품 배송료’ 가 수입)를 고쳐 v229186 → v229187 로 올렸다. 옛 주소의
+// 바이트(운영 V22.9.186 의 것)는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 그대로 내려간다.
+const MOBILE_HOME_JS_ASSET_PATH = "/assets/mobile-home-v229187.js";
 const LEGACY_ACCOUNTBOOK_SHELL_CSS_ASSET_PATH = "/assets/accountbook-shell-v22811.css";
 // V22.9.37 감사 묶음 C: 셸 CSS(U4·U9·U14), 내비·검색·알림·목표·행 즐겨찾기·V5 번들 JS(H1·U2·U3·U5·U10·U12)가 바뀌어 주소를 올렸다.
 // 옛 JS 주소의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 그대로 남아 이미 받아 간 화면이 계속 동작한다.
@@ -164,7 +166,8 @@ const ACCOUNTBOOK_THEME_JS_ASSET_PATH = "/assets/accountbook-theme-v22946.js";
 // V22.9.181 R4·R5: 공용 입력 판정(홈 스크립트와 같은 바뀜)을 인라인으로 싣는 홈 셸도 v229168 → v229181 로 올렸다. 옛 주소의 바이트(운영 V22.9.168~180 의 것)도 그대로 내려간다.
 // V22.9.185: 공용 입력 판정(홈 스크립트와 같은 바뀜)을 인라인으로 싣는 홈 셸도 v229181 → v229185 로 올렸다. 옛 주소의 바이트(V22.9.181 부터 앞 판까지의 것)도 그대로 내려간다.
 // V22.9.186: 공용 입력 판정(홈 스크립트와 같은 바뀜)을 인라인으로 싣는 홈 셸도 v229185 → v229186 으로 올렸다. 옛 주소의 바이트(운영 V22.9.185 의 것)도 그대로 내려간다.
-const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229186.js";
+// V22.9.187: 공용 입력 판정(홈 스크립트와 같은 바뀜)을 인라인으로 싣는 홈 셸도 v229186 → v229187 로 올렸다. 옛 주소의 바이트(운영 V22.9.186 의 것)도 그대로 내려간다.
+const MOBILE_HOME_SHELL_JS_ASSET_PATH = "/assets/mobile-home-shell-v229187.js";
 const ACCOUNTBOOK_STAGE4_NAV_JS_ASSET_PATH = "/assets/accountbook-nav-v22987.js";
 const ACCOUNTBOOK_SEARCH_JS_ASSET_PATH = "/assets/accountbook-search-v229160.js";
 const ACCOUNTBOOK_NOTIF_JS_ASSET_PATH = "/assets/accountbook-notif-v229160.js";

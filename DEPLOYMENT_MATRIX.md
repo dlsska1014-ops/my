@@ -1,3 +1,15 @@
+## V22.9.187 배포 판단
+
+- 대상: 앱 Worker `kakao-accountbook`(GitHub 배포 작업). 관제 Worker·Secret·Kakao Developers·OpenBuilder·예약 실행 일정·DB 스키마는 그대로다.
+- 지금 운영: `ac7bbdfe-e075-4a33-8edd-3d2bc5ce6074`(#410, V22.9.186-PLAIN-FIX, 배포 `c259e714-0998-405b-9817-b20a9d2aed5b`, 2026-12-25 12:35:42 KST 승격), 바인딩 33·광고 모드 review. 관제 `malhaebook-monitor` 는 2.0.0(#20 — 2.0.1 후보는 V22.9.156 판에 있고 배포 전). 이 판은 83dbf8af(V22.9.186 최종 — main 83dbf8af(PR #259 병합 커밋)) 위에 쌓았다.
+- 새 DB 표·칸·SQL·Secret·설정 키는 없다. 새로 읽는 운영 변수 `KAKAO_FIRST_CARD_DISABLED` 하나는 기본으로 넣지 않는다(1 로 넣으면 새 첫 카드만 앞 판의 답으로 돌아간다). 바인딩은 그대로(33)이다. 이미 저장된 기록은 바꾸지 않는다.
+- 1년 캐시 자산: 운영 V22.9.186 과 견주면 css·js 110개 주소가 모두 같은 바이트이고 새 주소가 셋 있다 — `/assets/mobile-home-shell-v229187.js`(218,406 B)·`/assets/mobile-home-v229187.js`(202,984 B)·`/assets/accountbook-budget-preview-v229187.js`(42,791 B). 웹의 한 줄 입력과 예산 화면이 카카오톡과 같은 해석 함수를 쓰기 때문이다. 없어진 주소는 없다. 그 밖 49개 주소도 모두 같다.
+- 되돌리기 대상(기록만) = 승격 시점의 활성 version(이 글을 쓰는 때 `ac7bbdfe-e075-4a33-8edd-3d2bc5ce6074`(#410, V22.9.186-PLAIN-FIX, 배포 `c259e714-0998-405b-9817-b20a9d2aed5b`, 2026-12-25 12:35:42 KST 승격) — 승격 전에 다시 확인). 되돌리면 첫 답이 예전 메뉴로, 고친 읽기가 앞 판의 읽기로 돌아간다. 이 판에서 저장한 기록·예산은 앞 판에서도 그대로 읽힌다. 대화에 남은 [예시보기] 를 앞 판에서 누르면 모르는 말 안내가 나오고, 그 밖의 단추는 앞 판에서도 같은 일을 한다. 첫 카드만 끄려면 되돌리지 않고 운영 변수 `KAKAO_FIRST_CARD_DISABLED` 를 쓴다.
+- 승격: GitHub 배포 작업 `deploy.yml`(`docs/DEPLOY_FROM_GITHUB.md` — 저장·대조·승격·확인을 이어서 한다). 내보내는 때는 운영자가 정한다(말일·1일·2일은 예약 실행의 월 처리 때문에 피한다).
+- 배포 대조에서 볼 것: 바인딩 33 inherit·차이 0·금지/선택 변수 없음(새로 읽는 운영 변수 `KAKAO_FIRST_CARD_DISABLED` 는 기본으로 없어야 한다 — 배포 도구의 금지 목록에 넣음), named export 목록(124 = 124, 더함·뺌 없음(바탕 83dbf8af)), 1년 캐시 자산이 운영 V22.9.186 과 같은지.
+- 운영 확인(배포 뒤, Claude): 판 이름, 업데이트 소식의 이 판 묶음, 1년 캐시 자산(이 판으로 올린 주소의 바이트와 앞 판의 옛 주소가 그대로 열리는지), 앞 판들의 확인 스크립트, 시험 단톡방(RELEASE-CHECKLIST V22.9.187 ①), 카카오톡 요청의 걸린 시간과 CPU, 관제의 카톡 오류·되묻기 비율과 새 의도 이름(EXAMPLE_VIEW 등).
+- 번들 19,440,369 B · SHA-256 `de679c5d6e13e0b4bb5af3f15fb58311c9bf0f97bac555c013cf14b093cf588c`(187 모듈, 바탕 18,905,986 B·186 모듈).
+
 ## V22.9.186 배포 판단
 
 - 대상: 앱 Worker `kakao-accountbook`(GitHub 배포 작업). 관제 Worker·Secret·Kakao Developers·OpenBuilder·예약 실행 일정·DB 스키마는 그대로다.

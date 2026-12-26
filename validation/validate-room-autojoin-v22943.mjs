@@ -70,8 +70,9 @@ const locationOf = (response) => decodeURIComponent(response.headers.get("locati
 await withFixture(async (f) => {
   const ownerKey = f.key, memberKey = `${f.key}-member`, lateKey = `${f.key}-late`;
   const first = await skill(f, "커피 4500", { key: ownerKey });
-  ok(first.text.includes("참여자 권한: 기록·수정"), "first record tells the owner the default member permission");
-  ok(first.text.includes("구성원 권한 기록만"), "first record tells the owner how to switch to record only");
+  // V22.9.187(첫 10분 설계서 3-7): 첫 기록 답은 두 말풍선 안쪽이다 — 권한 안내 줄은 빼고(‘참여자 권한’ 으로 본다, 아래), 다른 사람이 함께 적는 법 한 줄을 남긴다.
+  ok(first.text.includes("이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.") && first.text.includes("👥 이 방 누구나 ‘@말해가계부 커피 4500원’ 처럼 보내면 같은 가계부에 함께 기록돼요."), "first record tells the room how to record together");
+  ok(!first.text.includes("권한"), "first record no longer lists member permissions");
   const ledger = f.db.transactions.at(-1).household_id;
   const ownerId = userIdOf(f, ownerKey);
   eq(roleOf(f, ownerId, ledger), "owner", "first caller owns the room ledger");
@@ -82,7 +83,7 @@ await withFixture(async (f) => {
   eq(f.db.transactions.at(-1).household_id, ledger, "joining record is saved in the room ledger");
   eq(f.db.transactions.at(-1).user_id, memberId, "joining record keeps the participant as spender");
   ok(joined.text.includes("이 방의 공동 가계부에 참여했어요"), "auto room join keeps the shared-ledger wording");
-  ok(joined.text.includes("내 권한: 기록·수정"), "join notice states the member permission");
+  ok(!joined.text.includes("내 권한"), "join notice states the member permission only when it is record only (V22.9.187)");
   // V22.9.179(답 줄이기): ‘수정:’/‘삭제:’ 두 줄이 그날 첫 기록의 ‘👉 …’ 한 줄로 바뀌었다(단톡방은 명령마다 @말해가계부).
   ok(joined.text.includes("👉 @말해가계부 수정 02번 · @말해가계부 삭제 02번"), "record-and-edit member still sees edit/delete hints");
 

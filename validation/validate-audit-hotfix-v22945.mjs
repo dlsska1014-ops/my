@@ -107,7 +107,8 @@ async function b1() {
       eq(fx.db.transactions.filter((row) => row.source_user_key === key).length, 1, `room@${delayMs}ms: saves exactly once`);
       const member = `${key}-member`;
       const joined = await say(fx, "커피 4700", { key: member, room }); await joined.settle();
-      ok(joined.text.includes("참여했어요") && joined.text.includes("기록·수정"), `join@${delayMs}ms: membership notice`);
+      // V22.9.187: 권한 줄은 ‘기록만’ 일 때만 붙는다(그 밖에는 바로 아래 👉 줄이 고치고 지울 수 있음을 보여 준다).
+      ok(joined.text.includes("참여했어요") && !joined.text.includes("권한") && joined.text.includes("👉 @말해가계부 수정 02번"), `join@${delayMs}ms: membership notice`);
       eq(fx.db.transactions.filter((row) => row.source_user_key === member).length, 1, `join@${delayMs}ms: saves exactly once`);
       const dm = `${key}-dm`;
       const personal = await say(fx, "점심 53000", { key: dm }); await personal.settle();

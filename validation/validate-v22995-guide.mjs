@@ -106,7 +106,7 @@ const fromAsset = (source, name) => {
 };
 const WEB_FNS = ["quickAmountFieldState", "moneyTokenSpans", "quickAmountCount", "explicitDateIntent", "quickInputDate", "parseMobileAmountText", "transactionTypeFromText", "normalizeInputText", "foldInputWidth", "joinSpacedKoreanAmount", "inputPaymentPatterns"];
 const homeOld = await assetText("/assets/mobile-home-v22993.js");
-const homeNew = await assetText("/assets/mobile-home-v229186.js");
+const homeNew = await assetText("/assets/mobile-home-v229187.js");
 function webFunctions(source) {
   const context = vm.createContext({});
   vm.runInContext(WEB_FNS.map((name) => fromAsset(source, name)).join("\n") + "\n;globalThis.__fns={normalizeInputText,quickAmountCount,parseMobileAmountText};", context);
@@ -214,7 +214,8 @@ await section("R-14 카드·되묻기 버튼", async () => {
     // ‘기록방법’·‘입력 예시’ 같은 말은 버튼형 사용 설명서 카드(manual-guides ‘기록하는 법’)가 먼저 받는다. 그 카드는 V22.9.65·76 검사가 설명 4줄 이하를
     // 지켜(지금 4줄) 두 줄을 넣지 않았다 — 위 입력 예시 글(kakaoInputExampleText)에만 있다. 카드에 넣을지는 사용자 결정으로 남긴다.
     const noMatch = await scene(room, ["커피"]);
-    ok(noMatch.rows.length === 0 && exampleButton(noMatch) && noUrlInText(noMatch), `R-14 ${label} 금액을 못 읽은 ‘커피’ 의 되묻는 답에 ‘입력 예시 보기’ 링크 버튼이 있고 글에는 주소가 없다: ${noMatch.text.slice(0, 120)}`);
+    // V22.9.187(첫 10분 설계서 3-3): 단톡방의 답은 그 링크 대신 [기록하기](입력창에 봇 부르기)를 단다. 1:1 은 그대로다.
+    ok(noMatch.rows.length === 0 && (room ? !exampleButton(noMatch) && noMatch.buttons.some((b) => b.label === "기록하기" && b.action === "mention") : exampleButton(noMatch)) && noUrlInText(noMatch), `R-14 ${label} 금액을 못 읽은 ‘커피’ 의 되묻는 답에 ‘${room ? "기록하기" : "입력 예시 보기"}’ 버튼이 있고 글에는 주소가 없다: ${noMatch.text.slice(0, 120)}`);
     const saved = await scene(room, ["점심 12000원"]);
     ok(saved.rows.length === 1 && !saved.buttons.some((b) => b.label === "입력 예시 보기"), `R-14 ${label} 저장된 답에는 ‘입력 예시 보기’ 를 붙이지 않는다`);
   }
@@ -318,7 +319,7 @@ await section("공지 띠", async () => {
     ok(!(await pub("/kakao-guide")).includes("abNoticeBand"), "공지 빈칸뿐인 NOTICE_TEXT 는 그리지 않는다");
     fx.env.NOTICE_TEXT = "점검 안내";
     const health = await app.fetch(new Request(`${BASE}/health`), fx.env, ctx);
-    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229186.js`), fx.env, ctx);
+    const asset = await app.fetch(new Request(`${BASE}/assets/mobile-home-v229187.js`), fx.env, ctx);
     ok(!String(health.headers.get("content-type")).includes("text/html") && !(await health.text()).includes("abNoticeBand") && !(await asset.text()).includes("abNoticeBand"), "공지 HTML 이 아닌 답(/health·자산)에는 붙이지 않는다");
   });
 });

@@ -27,9 +27,15 @@ const ORIGIN = "https://malhaebook.com";
 // 주소 → 그 주소가 지금 돌려주는 바이트의 SHA-256.
 // 내용을 고쳤으면 주소의 판 번호를 올리고 여기 해시를 새로 적는다.
 const PINNED = {
+  // V22.9.187(첫 10분 — 함께 고친 옛 읽기 오류): 공용 입력 판정(금액 moneyTokenSpans·구분 transactionTypeFromText·폭 접기 foldInputWidth)이 바뀌어 그것을 인라인으로 싣는 홈 셸·홈 스크립트와 공용 금액 판정을
+  // 싣는 예산 저장 띠 스크립트의 세 주소를 v229187 로 올렸다. 옛 주소 셋(홈 셸·홈 스크립트 v229186 — 운영 V22.9.186, 예산 저장 띠 v229185 — V22.9.185 부터)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에
+  // 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 분류 규칙(v229167)·월급날 보기 CSS 는 바이트가 같아 그대로다. 새 주소 셋은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
+  "/assets/mobile-home-shell-v229187.js": "fe7313d9d225e105c3d8b8e40d6cd9ed669c766ff0371100ccc76416189ca67b",
+  "/assets/mobile-home-v229187.js": "f58d408b80ee9a5307c8923769419f1126eda1f426909989ebee279795fea460",
+  "/assets/accountbook-budget-preview-v229187.js": "10e6005d62e4c58cd5dd79905af3d301fe9e1309b67a2dde227b7e26d0d14b81",
   // V22.9.186(평소 말 되돌림 고침): 공용 입력 판정(폭 접기 foldInputWidth·구분 transactionTypeFromText·결제수단 inputPaymentPatterns·메모 cleanInputMemo)이 바뀌어 그것을 인라인으로 싣는 홈 셸·홈 스크립트의
   // 두 주소를 v229186 으로 올렸다. 옛 주소 둘(v229185 — 운영 V22.9.185)의 바이트는 AB_HISTORICAL_RUNTIME_ASSETS 에 남아 아래 블록의 옛 해시 그대로 계속 내려간다. 예산 저장 띠(v229185)·분류 규칙(v229167)·
-  // 월급날 보기 CSS 는 바이트가 같아 그대로다. 새 주소 둘은 아직 운영에 나간 적이 없어(첫 배포 전) 같은 판 안의 고침은 해시만 다시 적는다.
+  // 월급날 보기 CSS 는 바이트가 같아 그대로다. 두 주소는 2026-12-25 12:35 부터 운영에 나갔다.
   "/assets/mobile-home-shell-v229186.js": "66c930ebb124cabcb46f81b986c2a386a7ee544c9aa00bee8effa42b91527008",
   "/assets/mobile-home-v229186.js": "53d02e2e995e4afecb950dad73f33d6bdb98c32964a826fd56d33a786c32a93f",
   // V22.9.185(평소 말 그대로 적은 기록): 공용 입력 판정(날짜 quickInputDate·구분 transactionTypeFromText·결제수단 detectInputPayment·메모 cleanInputMemo·외화 foreignCurrencyAmountIn·폭 접기 foldInputWidth·

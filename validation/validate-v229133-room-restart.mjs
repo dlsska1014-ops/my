@@ -31,6 +31,9 @@ const RESTART = "이 방에서 새로 시작";
 const ROOM_NAME = "이 방의 공동 가계부";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DONE_TEXT = "✅ 이 방의 가계부를 새로 시작했어요.";
+// V22.9.187(첫 10분 설계서 2절): 약관 안내 말풍선이 맨 앞이고(예전에는 맨 뒤) 새로 시작했다는 답이 그 아래, 입력창 바로 위다.
+const TERMS_BUBBLE = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.";
+const started = (reply) => reply.bubbles[0] === TERMS_BUBBLE && String(reply.bubbles[1] || "").startsWith(DONE_TEXT);
 const ALREADY = "새로 시작하지 않았어요.";
 const REFUSAL = "가계부를 자동으로 다시 만들지 않아서, 방금 기록은 어디에도 저장하지 않았어요.";
 const FAILED = "이 방의 가계부를 새로 시작하지 못했어요. 잠시 뒤 다시 눌러 주세요.";
@@ -133,11 +136,11 @@ function expectRestarted(fx, reply, { room, presser, before, oldIds = [], label 
   const user = userByKey(fx, presser);
   const newId = linkedHouseholdOf(fx, room);
   const household = fx.db.households.find((row) => row.id === newId);
-  check(() => ok(reply.text.startsWith(DONE_TEXT) && reply.text.includes(`가계부: ${ROOM_NAME} · 방금 ‘이 방에서 새로 시작’ 을 누른 분이 소유자예요.`), `R-1 ${label}: 새로 시작했다고 답한다(${reply.text.slice(0, 60)})`), `${label} reply`);
+  check(() => ok(started(reply) && reply.text.includes(`가계부: ${ROOM_NAME} · 방금 ‘이 방에서 새로 시작’ 을 누른 분이 소유자예요.`), `R-1 ${label}: 새로 시작했다고 답한다(${reply.text.slice(0, 60)})`), `${label} reply`);
   check(() => ok(reply.text.includes("이제 이 방의 기록은 새 가계부에 저장되고") && reply.text.includes("예전 가계부의 기록은 새 가계부로 옮겨지지 않아요. 저장하지 못한 기록은 다시 보내 주세요."), `R-1 ${label}: 어디에 저장되는지와 예전 기록은 옮겨지지 않는다는 것을 말한다`), `${label} reply lines`);
-  check(() => eq(reply.buttons.join(" · "), "기록방법 · 이번달요약 · 이용약관 · 개인정보처리방침", `R-1 ${label}: 다음에 할 일 단추와 약관 안내의 단추`), `${label} reply buttons`);
-  check(() => ok(reply.bubbles.length === 2 && reply.bubbles[1].includes("이용약관에 동의한 것으로 봐요"), `R-1 ${label}: 새 가계부에 처음 들어온 사람에게 보이는 약관 안내가 붙는다(${reply.bubbles.length}장)`), `${label} terms notice`);
-  check(() => ok(!reply.text.includes(REFUSAL) && !/https?:\/\//.test(reply.text) && reply.bubbles[0].length <= 400, `R-1 ${label}: 거절 글·주소가 없고 카드 한 장에 든다(${reply.bubbles[0].length}자)`), `${label} reply shape`);
+  check(() => eq(reply.buttons.join(" · "), "이용약관 · 개인정보처리방침 · 기록방법 · 이번달요약", `R-1 ${label}: 다음에 할 일 단추와 약관 안내의 단추`), `${label} reply buttons`);
+  check(() => ok(reply.bubbles.length === 2 && reply.bubbles[0] === TERMS_BUBBLE, `R-1 ${label}: 새 가계부에 처음 들어온 사람에게 보이는 약관 안내가 붙는다(${reply.bubbles.length}장)`), `${label} terms notice`);
+  check(() => ok(!reply.text.includes(REFUSAL) && !/https?:\/\//.test(reply.text) && reply.bubbles[1].length <= 400, `R-1 ${label}: 거절 글·주소가 없고 카드 한 장에 든다(${reply.bubbles[1].length}자)`), `${label} reply shape`);
   check(() => eq(JSON.stringify(counts(fx)), JSON.stringify({ households: before.households + 1, members: before.members + 1, transactions: before.transactions }), `R-1 ${label}: 가계부 한 개와 구성원 줄 하나만 생긴다(기록은 그대로)`), `${label} counts`);
   check(() => ok(household && household.name === ROOM_NAME && UUID.test(String(household.id)) && String(household.invite_code || "").length >= 6, `R-1 ${label}: 새 가계부(이름·번호·초대코드 — ${household?.name} ${String(household?.id).slice(0, 8)})`), `${label} household`);
   check(() => ok(newId && !oldIds.includes(newId), `R-1 ${label}: 지운 가계부의 번호를 다시 쓰지 않는다(새 번호)`), `${label} new id`);
@@ -245,11 +248,11 @@ await scene("두 사람이 함께 누른다", async (fx) => {
   await say(fx, "안녕", { user: U2 });
   const before = counts(fx);
   const replies = await Promise.all([say(fx, RESTART, { user: U1, room, clear: false }), say(fx, RESTART, { user: U2, room, clear: false })]);
-  const wins = replies.filter((reply) => reply.text.startsWith(DONE_TEXT)).length;
+  const wins = replies.filter((reply) => started(reply)).length;
   const newId = linkedHouseholdOf(fx, room);
   check(() => eq(fx.db.households.length, before.households + 1, `R-3 두 사람이 함께 눌러도 가계부는 하나만 생긴다(${fx.db.households.length - before.households}개)`), "together one household");
   check(() => eq(wins, 1, `R-3 한 사람만 ‘새로 시작했어요’ 를 받는다(${replies.map((reply) => reply.text.slice(0, 22)).join(" / ")})`), "together one winner");
-  check(() => ok(replies.every((reply) => reply.text.startsWith(DONE_TEXT) || reply.text.includes(ALREADY) || reply.text.includes("처리 중이에요")), "R-3 늦은 쪽은 ‘이미 연결됨’ 이나 ‘처리 중’ 을 받는다(고장 났다는 글이 아니다)"), "together loser reply");
+  check(() => ok(replies.every((reply) => started(reply) || reply.text.includes(ALREADY) || reply.text.includes("처리 중이에요")), "R-3 늦은 쪽은 ‘이미 연결됨’ 이나 ‘처리 중’ 을 받는다(고장 났다는 글이 아니다)"), "together loser reply");
   const owners = ownersOf(fx, newId);
   check(() => ok(owners.length === 1 && [userByKey(fx, U1)?.id, userByKey(fx, U2)?.id].includes(owners[0]) && linksOf(fx, room).every((id) => id === newId), "R-3 연결된 가계부의 소유자는 누른 두 사람 가운데 한 명이다"), "together owner");
   check(() => eq(fx.db.household_members.length, before.members + 1, "R-3 구성원 줄도 하나만 생긴다"), "together members");
@@ -294,14 +297,14 @@ await scene("연결된 방·새 방·만드는 중인 방·1:1·확인되지 않
   const startLike = await say(fx, "@말해가계부 시작", { user: U3, room: hex66("room-fresh-start") });
   const onFresh = await say(fx, RESTART, { user: U3, room: fresh });
   check(() => eq(onFresh.text.replace(/\s+/g, " "), startLike.text.replace(/\s+/g, " "), "R-5 한 번도 연결된 적 없는 방에서는 ‘시작’ 과 같은 답이다"), "fresh like start");
-  check(() => ok(onFresh.text.includes("방금 부른 분이 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.startsWith(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
+  check(() => ok(onFresh.text.includes("방금 부른 분이 소유자예요") && ownersOf(fx, linkedHouseholdOf(fx, fresh)).includes(userByKey(fx, U3)?.id) && !onFresh.text.includes(DONE_TEXT), "R-5 그 방은 예전처럼 첫 호출로 준비된다(새로 시작 답이 아니다)"), "fresh prepared the old way");
   // 만드는 중인 방: 새로 만들지 않고 ‘시작’ 과 같은 답이다.
   const preparing = hex66("room-preparing"), preparingStart = hex66("room-preparing-start");
   for (const room of [preparing, preparingStart]) putSetting(fx, `kakao_group_first_v22931:${sha(room)}`, JSON.stringify({ version: 1, group_key: room, owner_id: "u-nobody", candidate_id: "11111111-1111-4111-8111-111111111111", phase: "create_sent", created_at: new Date().toISOString() }));
   before = core(fx);
   const startOnPreparing = await say(fx, "@말해가계부 시작", { user: U1, room: preparingStart });
   const onPreparing = await say(fx, RESTART, { user: U1, room: preparing });
-  check(() => ok(onPreparing.text === startOnPreparing.text && onPreparing.text.includes("만드는 중") && !onPreparing.text.startsWith(DONE_TEXT), `R-5 만드는 중인 방에서는 ‘시작’ 과 같은 답이다(${onPreparing.text.slice(0, 50)})`), "preparing like start");
+  check(() => ok(onPreparing.text === startOnPreparing.text && onPreparing.text.includes("만드는 중") && !onPreparing.text.includes(DONE_TEXT), `R-5 만드는 중인 방에서는 ‘시작’ 과 같은 답이다(${onPreparing.text.slice(0, 50)})`), "preparing like start");
   check(() => ok(core(fx) === before && !linkedHouseholdOf(fx, preparing) && !fx.db.accountbook_settings.some((row) => String(row.key).startsWith(MARKER_PREFIX)), "R-5 만드는 중인 방에서는 아무것도 만들지 않는다"), "preparing nothing");
   // 1:1 채팅: 안내만.
   before = core(fx);
@@ -314,7 +317,7 @@ await scene("연결된 방·새 방·만드는 중인 방·1:1·확인되지 않
   const onLoose = await say(fx, RESTART, { user: U1, chat: { id: loose } });
   check(() => ok(onLoose.text.startsWith("이 요청으로는 이 방의 가계부를 새로 시작할 수 없어요.") && core(fx) === before && !linkedHouseholdOf(fx, loose), `R-5 확인되지 않은 방 요청으로는 만들지 않는다(${onLoose.text.slice(0, 50)})`), "unverified room request");
   const onTyped = await say(fx, RESTART, { user: U1, room: loose });
-  check(() => ok(onTyped.text.startsWith(DONE_TEXT), "R-5 같은 방도 확인된 요청으로 누르면 된다"), "verified room request");
+  check(() => ok(started(onTyped), "R-5 같은 방도 확인된 요청으로 누르면 된다"), "verified room request");
 });
 
 // ── R-6. 정확히 그 말일 때만 ────────────────────────────────────────────────────
@@ -325,7 +328,7 @@ await scene("말 가리기", async (fx) => {
   const before = core(fx);
   for (const text of ["새로 시작", "이 방에서 새로 시작해줘", "이 방에서 새로 시작 할래요", "이 방에서 다시 시작", "이 방 새로 시작", "새로 시작하기", "시작", "가계부 새로 시작", `${RESTART} 5000원`, `커피 5000원 ${RESTART}`, `${RESTART}?`, `그 ${RESTART}`]) {
     const reply = await say(fx, `@말해가계부 ${text}`, { user: U1, room });
-    check(() => ok(!reply.text.startsWith(DONE_TEXT) && core(fx) === before && !linkedHouseholdOf(fx, room), `R-6 ‘${text}’ 는 새로 시작하지 않는다(${reply.text.slice(0, 40)})`), `not the command: ${text}`);
+    check(() => ok(!reply.text.includes(DONE_TEXT) && core(fx) === before && !linkedHouseholdOf(fx, room), `R-6 ‘${text}’ 는 새로 시작하지 않는다(${reply.text.slice(0, 40)})`), `not the command: ${text}`);
   }
   const amount = await say(fx, `@말해가계부 ${RESTART} 5000원`, { user: U1, room });
   check(() => ok(amount.text.includes(REFUSAL) && amount.buttons[0] === RESTART, "R-6 금액이 붙은 말은 기록으로 읽혀 거절 답(단추 포함)을 받는다"), "amount is a record");
@@ -342,7 +345,7 @@ await scene("말 가리기", async (fx) => {
     const other = hex66(`room-words-${text}`);
     retire(fx, other);
     const reply = await say(fx, `@말해가계부 ${text}`, { user: U1, room: other });
-    check(() => ok(reply.text.startsWith(DONE_TEXT) && !!linkedHouseholdOf(fx, other), `R-6 ‘${text.trim()}’ 는 그 말로 받는다`), `the command: ${text}`);
+    check(() => ok(started(reply) && !!linkedHouseholdOf(fx, other), `R-6 ‘${text.trim()}’ 는 그 말로 받는다`), `the command: ${text}`);
   }
   // 열려 있던 가계부 만들기 흐름은 닫히고 새로 시작한다.
   await say(fx, "@말해가계부 가계부만들기", { user: U1, room });
@@ -380,14 +383,14 @@ await scene("연결 줄 쓰기가 실패한다", async (fx) => {
   const reply = tries.result[0];
   check(() => ok(tries.blocked() >= 4, `픽스처: 방 연결 줄 쓰기를 막았다(${tries.blocked()}번)`), "link blocked");
   check(() => ok(tries.result.every((item) => item.text.startsWith(NOT_LINKED) && item.text.includes(`‘${RESTART}’ 을 다시 눌러 주세요. 누른 분이 30분 안에 다시 누르면 같은 가계부로 이어서 연결해요.`) && item.buttons.join(" · ") === `${RESTART} · 단톡방연결`), `R-7 연결이 실패하면 다시 누르라고 답한다(${reply.text.slice(0, 60)})`), "link failure reply");
-  check(() => ok(!reply.text.startsWith(DONE_TEXT) && !linkedHouseholdOf(fx, room), "R-7 방은 연결되지 않은 그대로다(새로 시작했다고 하지 않는다)"), "link failure not linked");
+  check(() => ok(!reply.text.includes(DONE_TEXT) && !linkedHouseholdOf(fx, room), "R-7 방은 연결되지 않은 그대로다(새로 시작했다고 하지 않는다)"), "link failure not linked");
   check(() => eq(JSON.stringify(counts(fx)), JSON.stringify({ households: before.households + 1, members: before.members + 1, transactions: before.transactions }), "R-7 네 번 눌러도 가계부는 하나만 생겼다(누른 사람이 소유자)"), "link failure one household");
   check(() => eq(events("kakao_room_restart_bind_failed").length, 4, "R-7 운영 이벤트가 누른 만큼 남는다"), "link failure events");
   const created = fx.db.households.find((row) => row.name === ROOM_NAME && ownersOf(fx, row.id).includes(userByKey(fx, U1)?.id) && !fx.db.transactions.some((tx) => tx.household_id === row.id));
   check(() => ok(created && hasSetting(fx, markerKey(room)), "R-7 만들다 만 가계부의 번호가 방의 이어 하기 표식에 남아 있다"), "marker kept");
   // 저장소가 돌아온 뒤 다시 누른다: 같은 가계부가 연결된다.
   const retry = await say(fx, reply.buttons[0], { user: U1, room });
-  check(() => ok(retry.text.startsWith(DONE_TEXT) && linkedHouseholdOf(fx, room) === created?.id, `R-7 다시 누르면 그 가계부로 이어서 연결된다(${retry.text.slice(0, 30)})`), "resumes same household");
+  check(() => ok(started(retry) && linkedHouseholdOf(fx, room) === created?.id, `R-7 다시 누르면 그 가계부로 이어서 연결된다(${retry.text.slice(0, 30)})`), "resumes same household");
   check(() => ok(fx.db.households.length === before.households + 1 && fx.db.household_members.length === before.members + 1 && !hasSetting(fx, markerKey(room)), "R-7 가계부는 여전히 하나만 늘었고 표식은 지워졌다"), "resume totals");
 });
 await scene("소유자 줄 쓰기가 실패한다", async (fx) => {
@@ -422,7 +425,7 @@ await scene("만들기가 실패한다 · 이력 표식 쓰기가 실패한다",
   await say(fx, "안녕", { user: U2 });
   const second = counts(fx);
   const history = await withStorageFailure(({ url, method, body }) => /\/rest\/v1\/accountbook_settings/.test(url) && method === "POST" && body.includes("kakao_first_record_history_v22928:"), 503, () => say(fx, RESTART, { user: U2, room: other }));
-  check(() => ok(history.blocked() >= 1 && history.result.text.startsWith(DONE_TEXT) && fx.db.households.length === second.households + 1 && !!linkedHouseholdOf(fx, other), "R-7 이력 표식을 쓰지 못해도 새로 시작은 끝난다(가계부 하나, 방 연결됨)"), "history failure harmless");
+  check(() => ok(history.blocked() >= 1 && started(history.result) && fx.db.households.length === second.households + 1 && !!linkedHouseholdOf(fx, other), "R-7 이력 표식을 쓰지 못해도 새로 시작은 끝난다(가계부 하나, 방 연결됨)"), "history failure harmless");
 });
 await scene("그 사이 계정이 통합됐다", async (fx) => {
   // 누른 사람의 계정이 이 요청이 사용자 줄을 읽은 뒤에 다른 계정으로 통합됐다(방 상태를 읽을 때 통합 표식이 보인다): 만들지 않는다.
@@ -459,7 +462,7 @@ await scene("다른 사람이 시작하다 만 방", async (fx) => {
     check(() => ok(core(fx) === afterFirst && !linkedHouseholdOf(fx, room) && !other.text.includes("을 누른 분이 소유자예요"), "R-7 그 사람은 가계부를 만들지도, 남의 가계부를 이 방에 붙이지도 않는다"), `pending other nothing ${who.slice(0, 4)}`);
   }
   const resumed = await say(fx, RESTART, { user: U1, room });
-  check(() => ok(resumed.text.startsWith(DONE_TEXT) && linkedHouseholdOf(fx, room) === pendingId && fx.db.households.length === before.households + 1, "R-7 시작한 사람이 다시 누르면 그 가계부로 이어서 연결된다(가계부는 하나)"), "pending other resumed by starter");
+  check(() => ok(started(resumed) && linkedHouseholdOf(fx, room) === pendingId && fx.db.households.length === before.households + 1, "R-7 시작한 사람이 다시 누르면 그 가계부로 이어서 연결된다(가계부는 하나)"), "pending other resumed by starter");
   check(() => eq(JSON.stringify(ownersOf(fx, pendingId)), JSON.stringify([userByKey(fx, U1)?.id]), "R-7 소유자는 시작한 사람이다"), "pending other owner");
 });
 await scene("남아 있는 이어 하기 표식", async (fx) => {
@@ -489,7 +492,7 @@ await scene("남아 있는 이어 하기 표식", async (fx) => {
     const before = counts(fx);
     const reply = await say(fx, RESTART, { user: U1, room });
     const linkedTo = linkedHouseholdOf(fx, room);
-    check(() => ok(reply.text.startsWith(DONE_TEXT) && linkedTo && linkedTo !== staleId && UUID.test(linkedTo), `R-7 ${label}: 그 번호를 다시 쓰지 않고 새 번호로 시작한다(${reply.text.slice(0, 24)})`), `stale marker ${label}`);
+    check(() => ok(started(reply) && linkedTo && linkedTo !== staleId && UUID.test(linkedTo), `R-7 ${label}: 그 번호를 다시 쓰지 않고 새 번호로 시작한다(${reply.text.slice(0, 24)})`), `stale marker ${label}`);
     check(() => ok(fx.db.households.length === before.households + 1 && JSON.stringify(ownersOf(fx, linkedTo)) === JSON.stringify([me.id]), `R-7 ${label}: 새 가계부 하나, 소유자는 누른 사람`), `stale marker ${label} owner`);
     check(() => ok(!fx.db.households.some((row) => row.id === staleId) === !existing && !linksOf(fx, room).includes(staleId), `R-7 ${label}: 표식이 가리키던 가계부는 이 방에 붙지 않는다`), `stale marker ${label} untouched`);
   }

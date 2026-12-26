@@ -43,13 +43,14 @@ async function skill(utterance, key, { group = true } = {}) {
 }
 const HUB_BUTTONS = ["리포트보기", "예산정하기", "함께쓰기", "웹관리하기", "기록하기"];
 const LONG_LABELS = /^(오늘 기록 보기|이번 달 요약|남은 예산|예산 설정|웹 가계부 열기|새 가계부 만들기|초대코드로 참여|가계부 전환|내 이름 설정|단톡방 연결|사용 설명서|지금 기록하기|챗봇 멘션하기)$/;
-// V22.9.118 독립 검토 P2: 단톡방 설명서 첫 화면 답은 끝에 약관 안내 카드(이용약관·개인정보처리방침 링크 단추)를 늘 단다 — 첫 화면 카드의 단추는 그대로 본다.
+// V22.9.118 독립 검토 P2: 단톡방 설명서 첫 화면 답은 약관 안내 카드(이용약관·개인정보처리방침 링크 단추)를 늘 단다 — 첫 화면 카드의 단추는 그대로 본다. V22.9.187: 약관 카드는 맨 앞이다.
 const assertHub = (r, label) => {
-  const hub = r.body?.template?.outputs?.[0]?.textCard?.buttons || [];
-  eq(r.title, "말해가계부 도움말", `${label}: 설명서 첫 화면 제목은 ‘말해가계부 도움말’`);
+  const outputs = r.body?.template?.outputs || [], hub = outputs.at(-1)?.textCard?.buttons || [];
+  eq(outputs.length, 2, `${label}: 약관 카드와 첫 화면, 말풍선 둘`);
+  eq(outputs.at(-1)?.textCard?.title, "말해가계부 도움말", `${label}: 설명서 첫 화면 제목은 ‘말해가계부 도움말’`);
   eq(JSON.stringify(hub.map((b) => b.label)), JSON.stringify(HUB_BUTTONS), `${label}: 첫 화면 버튼 순서(기록하기 맨 아래)`);
   eq(hub.at(-1)?.action, "mention", `${label}: 맨 아래 기록하기는 멘션 플러그인`);
-  eq(JSON.stringify(r.labels.slice(HUB_BUTTONS.length)), JSON.stringify(["이용약관", "개인정보처리방침"]), `${label}: 끝 카드는 약관 안내 단추 둘`);
+  eq(JSON.stringify(r.labels.slice(0, -HUB_BUTTONS.length)), JSON.stringify(["이용약관", "개인정보처리방침"]), `${label}: 앞 카드는 약관 안내 단추 둘`);
   ok(r.text.includes("@말해가계부 점심 12000원"), `${label}: 첫 화면에 기록 예시`);
 };
 const assertNextStepRecord = (r, label, extra = []) => {
@@ -120,12 +121,13 @@ try {
   const record = await skill("@말해가계부 기록하기", MINA);
   eq(JSON.stringify(record.labels), JSON.stringify(["오늘기록", "고치기", "도움말 보기", "기록하기"]), "기록 화면 버튼 순서(기록하기 맨 아래)");
   eq(record.buttons.at(-1).action, "mention", "기록 화면 맨 아래 기록하기는 멘션");
-  eq(JSON.stringify((await skill("@말해가계부 리포트보기", MINA)).labels), JSON.stringify(["이번달요약", "오늘기록", "남은예산", "정산", "도움말 보기"]), "리포트보기 버튼");
-  eq(JSON.stringify((await skill("@말해가계부 예산정하기", MINA)).labels), JSON.stringify(["예산설정", "남은예산", "정기지출", "도움말 보기"]), "예산정하기 버튼");
+  // V22.9.187(첫 10분 설계서 3-4): 단톡방의 메뉴 화면들은 맨 아래가 [기록하기](봇 부르기 단추)다 — 단추가 다섯이던 화면은 [도움말 보기] 자리다.
+  eq(JSON.stringify((await skill("@말해가계부 리포트보기", MINA)).labels), JSON.stringify(["이번달요약", "오늘기록", "남은예산", "정산", "기록하기"]), "리포트보기 버튼");
+  eq(JSON.stringify((await skill("@말해가계부 예산정하기", MINA)).labels), JSON.stringify(["예산설정", "남은예산", "정기지출", "도움말 보기", "기록하기"]), "예산정하기 버튼");
   // V22.9.176: 단톡방 ‘함께쓰기’ 카드의 넷째 단추는 ‘다른 방에서도 쓰기’(카카오 기본 단추)다 — ‘초대코드’ 는 1:1 카드와, 그 단추를 끈 때의 자리다.
-  eq(JSON.stringify((await skill("@말해가계부 함께쓰기", MINA)).labels), JSON.stringify(["친구 초대하기", "이름설정", "단톡방연결", "다른 방에서도 쓰기", "도움말 보기"]), "함께쓰기 버튼");
-  eq(JSON.stringify((await skill("@말해가계부 웹관리하기", MINA)).labels), JSON.stringify(["웹가계부", "가계부만들기", "초대코드참여", "가계부전환", "도움말 보기"]), "웹관리하기 버튼");
-  eq(JSON.stringify((await skill("@말해가계부 고치기", MINA)).labels), JSON.stringify(["오늘기록", "지출자 일괄 변경", "도움말 보기"]), "고치기 버튼(V22.9.173 지출자 일괄 변경)");
+  eq(JSON.stringify((await skill("@말해가계부 함께쓰기", MINA)).labels), JSON.stringify(["친구 초대하기", "이름설정", "단톡방연결", "다른 방에서도 쓰기", "기록하기"]), "함께쓰기 버튼");
+  eq(JSON.stringify((await skill("@말해가계부 웹관리하기", MINA)).labels), JSON.stringify(["웹가계부", "가계부만들기", "초대코드참여", "가계부전환", "기록하기"]), "웹관리하기 버튼");
+  eq(JSON.stringify((await skill("@말해가계부 고치기", MINA)).labels), JSON.stringify(["오늘기록", "지출자 일괄 변경", "도움말 보기", "기록하기"]), "고치기 버튼(V22.9.173 지출자 일괄 변경)");
   for (const [label, expectedText] of [["웹가계부", "웹 가계부"], ["가계부만들기", "어떤 용도로 쓸 가계부인가요?"], ["초대코드참여", "초대코드를 입력해 주세요."], ["이름설정", "표시할 내 이름을 입력해 주세요."], ["예산설정", "소유자 또는 관리자만"], ["정산", "정산"]]) {
     const r = await skill(`@말해가계부 ${label}`, MINA);
     // V22.9.148: 관제가 단톡방 답(카드)도 1:1 과 같은 기준으로 센다 — 흐름을 여는 물음(‘어떤 용도로 쓸 가계부인가요?’·‘초대코드를 입력해 주세요.’ ·

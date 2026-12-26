@@ -3,7 +3,7 @@ import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
 import { safeError } from "../runtime/leases.js";
 import { jsonResponse } from "../runtime/http.js";
 import { kakaoSkillSafeFallbackText } from "./reply-texts.js";
-import { KAKAO_MANUAL_HOME_TITLE } from "./manual-guides.js";
+import { KAKAO_FIRST_CARD_TITLE_V229187, KAKAO_MANUAL_HOME_TITLE } from "./manual-guides.js";
 import { kakaoEditDayPrefixV4 } from "./edit-session-v4.js";
 import { kakaoRecordGuardV229120 } from "./request-guards.js";
 import { getKakaoBotGroupKey } from "./group-links-first-record.js";
@@ -323,6 +323,17 @@ function kakaoGroupEmptyMentionReply(origin = "") {
 // V22.9.72: 버튼 이름 상수. 단톡방 메시지 버튼은 이름을 그대로 보내므로 이름 = 명령이다.
 const KAKAO_MANUAL_HOME_GROUP_LABEL = "도움말 보기";
 const KAKAO_RECORD_MENTION_BUTTON = Object.freeze({ label: "기록하기", action: "mention" });
+// V22.9.187(첫 10분 설계서 3-7): 그 방의 첫 기록 답에 다는 [하나 더 기록]. ‘기록하기’ 와 같은 카카오 기본 단추이고(누르면 입력창에 봇 부르기가 들어간다) 이름만 다르다.
+const KAKAO_RECORD_MORE_BUTTON_V229187 = Object.freeze({ label: "하나 더 기록", action: "mention" });
+// 긴 첫 기록 답(글이 카드에 담기지 않는 길이) 뒤에 이 단추만 따로 붙을 때의 카드 제목.
+const KAKAO_RECORD_MORE_CARD_TITLE_V229187 = "하나 더 적어 볼까요?";
+// 바로가기에 실려 온 봇 부르기 단추 가운데 단톡방 카드에 달 것 하나 — 위 두 이름뿐이다(이름과 action 이 모두 같을 때만, V22.9.176 의 ‘다른 방에서도 쓰기’ 와 같은 규칙).
+// 단톡방 전용이라 1:1 답의 바로가기에는 싣지 않는다 — 부르는 곳이 단톡방일 때만 싣는다.
+function kakaoGroupRecordButtonsV229187(quickReplies = []) {
+  const found = (Array.isArray(quickReplies) ? quickReplies : []).find((reply) => reply?.action === "mention"
+    && [KAKAO_RECORD_MENTION_BUTTON.label, KAKAO_RECORD_MORE_BUTTON_V229187.label].includes(reply.label));
+  return found ? [{ label: found.label, action: "mention" }] : [];
+}
 const KAKAO_NEXT_STEP_CARD_TEXT_MAX = 400;
 
 // V22.9.176: 단톡방 답의 ‘다른 방에서도 쓰기’ 단추. 카카오 그룹 챗봇의 기본 단추(action "invite" — 챗봇을 다른 채팅방에 초대)다. 누르면 카카오톡이 초대할 방을 고르게 하고,
@@ -416,7 +427,10 @@ function kakaoGroupChoiceButtons(quickReplies = []) {
 // 말풍선이 이미 3개이고 마지막 글이 길어 카드를 못 만들면 링크는 kakaoPlaceLeftLinks 가 다른 자리에 붙인다.
 function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []) {
   // V22.9.176: ‘다른 방에서도 쓰기’(플러그인)는 링크·말 보내는 단추 뒤에 둔다. 카드에 자리가 없으면 내지 않는다(글로 늘어놓는 나머지에 넣지 않는다 — 치는 말이 아니다).
-  let buttons = [...leadButtons, ...kakaoGroupChoiceButtons(quickReplies), ...kakaoGroupPluginButtonsV229176(quickReplies, leadButtons)];
+  // V22.9.187: ‘기록하기’·‘하나 더 기록’(봇 부르기)은 맨 뒤다. 구분·날짜를 되묻는 답이 이미 단 ‘기록하기’ 가 있으면 한 번만 단다.
+  const choiceButtons = kakaoGroupChoiceButtons(quickReplies);
+  let buttons = [...leadButtons, ...choiceButtons, ...kakaoGroupPluginButtonsV229176(quickReplies, leadButtons),
+    ...(choiceButtons.some((button) => button.action === "mention") ? [] : kakaoGroupRecordButtonsV229187(quickReplies))];
   // V22.9.127: 수입·지출을 되묻는 답이 단톡방에서 단추 없이 나가면(보낼 글이 바로가기에 실리지 않는 긴 문장) 다시 보내기 쉽게 ‘기록하기’(봇 부르기)를 단다.
   if (!buttons.length && outputs.some((output) => String(output?.simpleText?.text || "").includes(KAKAO_TYPE_CHOICE_ASK_V229127))) buttons = [{ ...KAKAO_RECORD_MENTION_BUTTON }];
   if (!buttons.length) return { outputs, rest: [] };
@@ -435,7 +449,9 @@ function kakaoGroupChoiceCards(quickReplies = [], outputs = [], leadButtons = []
     // V22.9.176: 카드 제목은 ‘다른 방에서도 쓰기’ 를 뺀 단추로 정한다(그 단추가 붙어도 제목은 예전과 같다). 그 단추뿐이면 무엇을 하는 단추인지 제목으로 알린다.
     const said = chunk.filter((button) => button.action !== KAKAO_INVITE_ROOM_BUTTON_V229176.action);
     const settleOnly = said.length === 1 && / 정산 완료$/.test(said[0].messageText || "");
-    const title = used ? "더 보기" : !said.length ? KAKAO_INVITE_ROOM_CARD_TITLE_V229176 : said.every((button) => button.action === "webLink") ? "바로 열기" : settleOnly ? "돈을 다 주고받았나요?" : "골라 주세요";
+    const moreOnly = said.length === 1 && said[0].action === "mention" && said[0].label === KAKAO_RECORD_MORE_BUTTON_V229187.label;
+    const title = used ? "더 보기" : !said.length ? KAKAO_INVITE_ROOM_CARD_TITLE_V229176 : said.every((button) => button.action === "webLink") ? "바로 열기" : settleOnly ? "돈을 다 주고받았나요?"
+      : moreOnly ? KAKAO_RECORD_MORE_CARD_TITLE_V229187 : "골라 주세요";
     merged.push({ textCard: { title, buttons: chunk, buttonLayout: "vertical" } });
     used += chunk.length;
   }
@@ -696,7 +712,8 @@ function kakaoWebLedgerReply(origin = "", notice = "", roomHouseholdId = "") {
         textCard: {
           title: "웹 가계부",
           description: "전체 기록과 분석을 웹에서 크게 볼 수 있어요.\n아래 버튼을 누르면 이 방 가계부가 열려요.",
-          buttons: [kakaoLinkButton("웹 가계부 열기", kakaoWebLedgerRoomUrlV229129(origin, roomHouseholdId))],
+          // V22.9.187(설계서 3-5): 메뉴 화면처럼 ‘기록하기’ 로 끝난다(이 답은 단톡방에서만 나간다).
+          buttons: [kakaoLinkButton("웹 가계부 열기", kakaoWebLedgerRoomUrlV229129(origin, roomHouseholdId)), { ...KAKAO_RECORD_MENTION_BUTTON }],
           buttonLayout: "vertical",
         },
       }],
@@ -713,6 +730,9 @@ function kakaoWebLedgerReply(origin = "", notice = "", roomHouseholdId = "") {
 // 안내를 못 보고 구성원이 됐다(‘메뉴’·‘명령어’ 는 같은 첫 화면으로 답하지만 들이지는 않는다 — 안내는 똑같이 단다). 설명서 첫 화면 답(단톡방)에는 표시와 상관없이 늘 같은 한 줄 + 단추를 단다 — 답 카드의 제목으로 알아보며 상태·저장소를 읽지 않는다.
 // 기존 카드의 글·단추는 그대로 두고 끝에 카드를 하나 더한다(말풍선이 하나라 늘 자리가 있다). 이미 안내가 있으면 두 번 달지 않는다.
 // 빈 멘션 인사는 조정자 결정(2026-11-12)으로 카드 안에 짧은 줄과 ‘이용약관’ 단추를 담으므로(kakaoGroupEmptyMentionReply) 여기서는 아무것도 더하지 않는다.
+// V22.9.187(첫 10분 설계서 4절 — 사용자 결정 2026-12-25): 단톡방에서는 안내의 자리를 끝에서 맨 앞으로 옮긴다 — 새 방의 마지막 말풍선이 ‘기록하기’ 로 끝나게. 단추 둘은 한 줄에
+// 나란히 둔다(카카오 규칙: 가로는 둘까지·이름 8자까지 — ‘개인정보처리방침’ 이 여덟 자다). 언제 다는지는 그대로이고(한 번만), 기록이 없는 방의 첫 카드(manual-guides.js
+// kakaoFirstCardV229187 의 start)도 도움말 첫 화면처럼 제목으로 알아보고 늘 단다. 1:1 은 예전처럼 끝에 세로 단추 카드다. 말풍선 셋이 다 찬 답도 예전 그대로다.
 const KAKAO_TERMS_NOTICE_LINE_V229118 = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.";
 
 // V22.9.118 독립 검토 P3: 첫 사용 답에 안내를 달지 못하고 지나가면(말풍선 셋이 다 차 자리가 없음·4초 뒤 지연 답·첫 사용 뒤 기록 저장 실패·답 뒤에 처음 들임)
@@ -747,17 +767,21 @@ async function kakaoTermsNoticeResponseV229118(response, env = {}, origin = "", 
     if (!outputs.length) return response;
     // 빈 멘션 인사 카드는 안내를 자기 안에 담는다 — 첫 사용 표시가 켜진 경우(답 전에 들이는 실행)에도 말풍선을 늘리지 않는다.
     if (group && outputs.some((output) => output?.textCard?.title === KAKAO_GROUP_EMPTY_MENTION_TITLE)) return response;
-    const always = group && outputs.some((output) => output?.textCard?.title === KAKAO_MANUAL_HOME_TITLE);
+    const always = group && outputs.some((output) => [KAKAO_MANUAL_HOME_TITLE, KAKAO_FIRST_CARD_TITLE_V229187].includes(output?.textCard?.title));
     if (!state?.termsNoticeV229118 && !always) return response;
     const line = KAKAO_TERMS_NOTICE_LINE_V229118;
     if (JSON.stringify(outputs).includes(line)) return response;
     const buttons = [kakaoLinkButton("이용약관", `${origin}/terms`), kakaoLinkButton("개인정보처리방침", `${origin}/privacy`)];
     const lead = String(state?.roomJoinNotice || state?.termsNoticeLeadV229118 || "").trim();
-    const first = outputs[0]?.simpleText?.text;
-    if (lead && typeof first === "string" && first.trim() === lead && lead.length + 1 + line.length <= KAKAO_GROUP_CARD_TEXT_MAX) {
-      outputs[0] = { textCard: { description: `${lead}\n${line}`, buttons, buttonLayout: "vertical" } };
+    // V22.9.187: 앞 말풍선은 단톡방 변환(봇 부르기 적기)을 거친 글이라, 그 변환을 한 꼴로도 견준다(참여 안내의 ‘내 이름 …’ 예문).
+    const first = String(outputs[0]?.simpleText?.text || "").trim();
+    const leadFirst = !!lead && !!first && [lead, group ? kakaoGroupMentionLinesV229134(lead, KAKAO_SIMPLE_TEXT_SAFE_MAX) : lead].includes(first);
+    const buttonLayout = group ? "horizontal" : "vertical";
+    if (leadFirst && first.length + 1 + line.length <= KAKAO_GROUP_CARD_TEXT_MAX) {
+      outputs[0] = { textCard: { description: `${first}\n${line}`, buttons, buttonLayout } };
     } else if (outputs.length < 3) {
-      outputs.push({ textCard: { description: line, buttons, buttonLayout: "vertical" } });
+      const card = { textCard: { description: line, buttons, buttonLayout } };
+      if (group) outputs.unshift(card); else outputs.push(card);
     } else {
       const at = outputs.findIndex((output) => typeof output?.simpleText?.text === "string" && output.simpleText.text.length + 2 + line.length <= KAKAO_SIMPLE_TEXT_SAFE_MAX);
       if (at < 0) {
@@ -1067,14 +1091,15 @@ async function kakaoGroupCompatibleResponse(response, payload = {}, origin = "")
 export {
   KAKAO_GROUP_CARD_TEXT_MAX, KAKAO_GROUP_MENTION_V229134, KAKAO_INVITE_ROOM_BUTTON_V229176,
   KAKAO_INVITE_ROOM_WITH_LINK_BUTTON_V229176, KAKAO_QR_MESSAGE_MAX_V229127,
-  KAKAO_TERMS_NOTICE_LINE_V229118, dedupeQuickReplies, isDefiniteStorageFailure,
-  isKakaoRequestUniqueConflictV229119, isUncertainStorageWrite, kakaoDefaultQuickReplies,
-  kakaoEditSameTextTextV229119, kakaoGroupChoiceButtons, kakaoGroupCompatibleResponse,
-  kakaoGroupEmptyMentionReply, kakaoGroupMentionLinesV229134, kakaoGroupQuotedSegmentsV229134,
-  kakaoInviteButtonOnV229176, kakaoLinkButton, kakaoNextStepReply, kakaoQr,
-  kakaoRoomLedgerLinkOutputsV229129, kakaoSafeText, kakaoSameTextExistsTextV229119,
-  kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoSeparateSameTextTextV229119,
-  kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks, kakaoTextWithLinkCardV229177,
-  kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply, noteKakaoTermsNoticeDroppedV229118,
+  KAKAO_RECORD_MENTION_BUTTON, KAKAO_RECORD_MORE_BUTTON_V229187, KAKAO_TERMS_NOTICE_LINE_V229118,
+  dedupeQuickReplies, isDefiniteStorageFailure, isKakaoRequestUniqueConflictV229119,
+  isUncertainStorageWrite, kakaoDefaultQuickReplies, kakaoEditSameTextTextV229119,
+  kakaoGroupChoiceButtons, kakaoGroupCompatibleResponse, kakaoGroupEmptyMentionReply,
+  kakaoGroupMentionLinesV229134, kakaoGroupQuotedSegmentsV229134, kakaoInviteButtonOnV229176,
+  kakaoLinkButton, kakaoNextStepReply, kakaoQr, kakaoRoomLedgerLinkOutputsV229129, kakaoSafeText,
+  kakaoSameTextExistsTextV229119, kakaoSameTextLongV229119, kakaoSaveFailedText,
+  kakaoSeparateSameTextTextV229119, kakaoTermsNoticeResponseV229118, kakaoText, kakaoTextLinks,
+  kakaoTextWithLinkCardV229177, kakaoTypeChoiceAskTextV229127, kakaoWebLedgerReply,
+  noteKakaoTermsNoticeDroppedV229118,
 };
 // @build:exports-end

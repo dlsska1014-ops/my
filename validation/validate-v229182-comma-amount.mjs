@@ -11,6 +11,7 @@ import { parseMultipleTransactions } from "../src/modules/nlu/transaction-parser
 const { check, assert, show, finish } = suite("V22.9.182 쉼표를 섞은 만 단위 금액 — 저장하지 않은 까닭을 말함(읽기는 그대로, 다른 명령의 답도 그대로) 검사 통과");
 const WHY = "금액을 끝까지 읽지 못해 저장하지 않았어요. 금액을 원 단위 숫자로 적고 전체 내용을 다시 보내 주세요.\n예: ";
 const EXAMPLE = "입력 예시 보기→/kakao-guide";
+const TERMS_LINE = "말해가계부를 이용하면 이용약관에 동의한 것으로 봐요.";
 const nothing = (out) => out.untouched && !out.flows.length && !out.aliases.length && !out.households;
 
 // ── 1. 꼴 ────────────────────────────────────────────────────────────────────────────────
@@ -23,23 +24,23 @@ for (const [text, amount] of [["보험 12만3400원", 123400], ["보험 123,400�
 }
 
 // ── 2. 일반 안내가 나가던 말 ────────────────────────────────────────────────────────────────
-// 바로답(1:1 | 단톡방)과 관제 갈래는 앞 판 V22.9.181 이 그 말에 낸 것이다.
-const GENERAL = ["기록방법·도움말 보기", "기록방법·도움말 보기", "NO_AMOUNT/fallback"], BUDGET = ["예산설정·남은예산", "예산설정·남은예산", "NO_MATCH/clarify"];
+// 단추(1:1 | 단톡방)와 관제 갈래는 앞 판 V22.9.181 이 그 말에 낸 것이다. V22.9.187(첫 10분 설계서 3-3): 단톡방의 일반 안내는 입력 예시 링크 대신 맨 끝에 [기록하기](봇 부르기)를 단다 — 예산·가계부 안내와 1:1 은 그대로다.
+const GENERAL = [`${EXAMPLE}·기록방법·도움말 보기`, "기록방법·도움말 보기·기록하기(봇 부르기)", "NO_AMOUNT/fallback"], BUDGET = [`${EXAMPLE}·예산설정·남은예산`, `${EXAMPLE}·예산설정·남은예산`, "NO_MATCH/clarify"];
 const EXPLAINED = [
   ...["보험 12만3,400원", "마트 3만 2,000원", "보험 12 만3,400원", "12만3,400원", "밥 12만3,400원", "보험 １２만３，４００원", "보험 1억2,000만원", "내일 보험 12만3,400원", "보험 12만3,400원 5월 3일", "보험 12만3,400원 환불",
     "지난달 식비 12만3,400원 맞아?"].map((text) => [text, ...GENERAL]),
   ["보험 12만3,400원 취소", GENERAL[0], GENERAL[1], "CANCEL/fallback"],
   ["식비 예산 12만3,400원", ...BUDGET], ["예산설정 식비 12만3,400원", BUDGET[0], BUDGET[1], "BUDGET_SETUP/clarify"],
-  ["가계부 12만3,400원", "새 가계부→새 가계부 만들기·코드로 참여→초대코드로 참여·가계부전환", "새 가계부 만들기·초대코드로 참여·가계부전환", "NO_MATCH/clarify"],
+  ["가계부 12만3,400원", `${EXAMPLE}·새 가계부→새 가계부 만들기·코드로 참여→초대코드로 참여·가계부전환`, `${EXAMPLE}·새 가계부 만들기·초대코드로 참여·가계부전환`, "NO_MATCH/clarify"],
 ];
 // 단추 이름과, 이름과 다르면 누를 때 보내는 말·여는 주소까지 적는다(이름만 견주면 보내는 말이 바뀌어도 모른다).
 const labels = (out) => [...(out.replies.at(-1).data?.template?.outputs || []).flatMap((item) => item.textCard?.buttons || item.basicCard?.buttons || []), ...(out.replies.at(-1).data?.template?.quickReplies || [])]
-  .map(({ label, messageText = "", webLinkUrl = "" }) => (webLinkUrl ? `${label}→${webLinkUrl.replace(BASE, "")}` : messageText === label ? label : `${label}→${messageText}`)).join("·");
+  .map(({ label, action, messageText = "", webLinkUrl = "" }) => (action === "mention" ? `${label}(봇 부르기)` : webLinkUrl ? `${label}→${webLinkUrl.replace(BASE, "")}` : messageText === label ? label : `${label}→${messageText}`)).join("·");
 for (const [text, direct, grouped, kind] of EXPLAINED) for (const [where, room] of WAYS) {
   const out = await run([text], { room });
   check(() => assert(nothing(out), show([out.added, out.changed, out.budgets, out.flows])), `2 ${where} ‘${text}’: 아무것도 저장하지 않는다`);
   check(() => assert(out.bubbles[0] === `${WHY}${room ? "@말해가계부 " : ""}적금 1,230,000원`, show(out.bubbles)), `2 ${where} ‘${text}’: 저장하지 않은 까닭을 말한다`);
-  check(() => assert(labels(out) === `${EXAMPLE}·${room ? grouped : direct}`, labels(out)), `2 ${where} ‘${text}’: 입력 예시 링크를 주고 바로답은 앞 판 그대로다`);
+  check(() => assert(labels(out) === (room ? grouped : direct), labels(out)), `2 ${where} ‘${text}’: 단추`);
   check(() => assert(`${out.intent}/${out.nlu}` === kind && out.calls === (room ? 7 : 6), `${out.intent}/${out.nlu}·DB ${out.calls}`), `2 ${where} ‘${text}’: 관제 갈래·DB 호출 수는 앞 판 그대로다`);
 }
 for (const [where, room] of WAYS) {
@@ -80,7 +81,7 @@ const SAME = [
 ];
 for (const [steps, expected] of SAME) for (const [where, room] of WAYS) {
   const out = await run(steps, { room });
-  check(() => assert(out.untouched && expected.test(out.bubbles[0]) && !out.text.includes("금액을 끝까지"), `${show(out.added)} ${show(out.bubbles)}`), `4 ${where} ‘${steps.join(" → ")}’: 예전 답 그대로`);
+  check(() => assert(out.untouched && expected.test(out.bubbles.find((bubble) => bubble !== TERMS_LINE)) && /* V22.9.187: 단톡방은 약관 한 줄이 맨 앞 말풍선이다 */ !out.text.includes("금액을 끝까지"), `${show(out.added)} ${show(out.bubbles)}`), `4 ${where} ‘${steps.join(" → ")}’: 예전 답 그대로`);
 }
 for (const [where, room] of WAYS) {
   const two = await run(["커피 4500원, 보험 12만3,400원"], { room });

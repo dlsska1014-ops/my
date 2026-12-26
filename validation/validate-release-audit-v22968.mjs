@@ -110,14 +110,17 @@ await withFixture("g1", async (f) => {
 await withFixture("g2", async (f) => {
   const fresh = await say(f, "안녕");
   // V22.9.115: 가계부 없는 방에서 봇을 부르기만 해도(기록이 아니어도) 첫 호출자를 소유자로 공동 가계부가 준비된다.
-  ok(fresh.text.startsWith("이 방의 공동 가계부를 준비했어요. 이 방 누구나 함께 기록할 수 있고, 방금 부른 분이 소유자예요."), `g2: a non-record in a new room provisions the room for the first caller (${fresh.text.slice(0, 80)})`);
+  // V22.9.187: 준비한 답은 한 줄(약관 앞)이고, 아직 기록이 없는 방의 인사 답은 첫 카드(한 줄 보내 보세요)다.
+  ok(fresh.text.startsWith("이 방의 공동 가계부를 준비했어요. 방금 부른 분이 소유자예요.\n") && fresh.text.includes("방금 쓴 돈을 한 줄로 보내 보세요"), `g2: a non-record in a new room provisions the room for the first caller (${fresh.text.slice(0, 80)})`);
   ok(!/방금 (?:입력한 )?기록은 어디에도 저장하지 않았어요/.test(fresh.text), "g2: a non-record is not described as a rejected record");
   ok(!/다시 만들지 않/.test(fresh.text), "g2: a new room is not described as retired");
   const start = await say(f, "시작");
-  ok(start.text.includes("내 권한: 소유자") && !start.text.includes("바로 만들어져요"), `g2: 시작 after the first call shows the owner state (${start.text.slice(0, 80)})`);
+  ok(start.text.startsWith(`이 방 가계부: ${SHARED}\n`) && start.text.includes("방금 쓴 돈을 한 줄로 보내 보세요") && !start.text.includes("바로 만들어져요"), `g2: 시작 in a room without records shows the ledger name and the first card (${start.text.slice(0, 80)})`);
   const first = await say(f, "커피 4500원");
   // V22.9.179(답 줄이기): 단톡방 저장 답에는 ‘가계부:’ 줄이 없다 — 방 가계부에 들어간 것은 행의 가계부로 본다.
   ok(first.text.includes("저장했어요") && !first.text.includes("가계부:") && memosIn(f, SHARED).includes("커피") && !first.text.includes("공동 가계부를 준비했어요"), "g2: the first record lands in the already provisioned room");
+  const again = await say(f, "시작");
+  ok(again.text.includes("내 권한: 소유자") && !again.text.includes("바로 만들어져요"), `g2: 시작 after a record shows the owner state (${again.text.slice(0, 80)})`);
 
   // retired room: seed the retired marker for another room and ask around
   const keys = await runtime.kakaoGroupFirstKeys("room-g2-retired");
