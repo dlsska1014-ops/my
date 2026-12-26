@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_187.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_188.sha256",
 );
 const validationScripts = [
   ["V22.9.188 외화 한 줄(읽는 꼴과 읽지 않는 꼴, 환산 금액과 저장 단추 — 단톡방·1:1·새 단톡방, 환율은 하루 한 번·받지 못함·이상한 값·늦음, 끄는 변수, 나라 이름이 붙은 돈은 그 수만큼의 원화로 저장하지 않음(카톡·웹), 저장소 호출 수, 카카오 규칙)", "validation/validate-v229188-fx-line.mjs"],
@@ -584,7 +584,8 @@ function run(command, args, label) {
 // V22.9.185: 평소 말·대화 흐름·웹 고침 검사 셋(validate-v229185-*)과 추적표 V185 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 51개의 기대값을 고쳤다. 하한 = 하네스 두 모드 182,769 / 182,761 중 작은 값.
 // V22.9.186: 평소 말을 바로잡은 검사(validate-v229186-plain-fix)와 추적표 V186 항목이 더해지고, 새 자산 주소와 바뀐 답에 맞춰 옛 검사 25개를 고쳤다. 하한 = 하네스 두 모드 190,189 / 190,181 중 작은 값.
 // V22.9.187: 첫 10분과 읽기 고침의 검사 둘(validate-v229187-*)과 추적표 V187 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 50개를 고쳤다. 하한 = 하네스 두 모드 197,062 / 197,054 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 197054;
+// V22.9.188: 외화 한 줄과 작은 고침의 검사 둘(validate-v229188-*)과 추적표 V188 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 35개를 고쳤다. 하한 = 하네스 두 모드 202,439 / 202,431 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 202431;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
