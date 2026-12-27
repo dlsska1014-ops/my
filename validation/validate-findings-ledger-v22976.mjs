@@ -12,6 +12,8 @@ const ok = (condition, message) => { checks += 1; if (!condition) failures.push(
 
 // 출처 문서마다 항목 ID 를 뽑는 규칙. 새 감사 문서를 쓰면 여기에 한 줄을 더한다.
 const SOURCES = [
+  // V22.9.191: 2026-12-26 점검에서 재현해 V22.9.188 에 남겨 둔 두 결함(V188:F-24·F-25, 앞서 적은 V185:F-65), 내보내지 않은 V22.9.189 의 검토에서 찾은 것, 다시 만들면서 찾은 것, 검토에서 찾아 고친 것, 남긴 것.
+  { key: "V191", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_191.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 51 },
   // V22.9.190: 환율 서버의 실제 답을 받아 보다가 찾은 결함, 검토에서 본 것, 남긴 것.
   { key: "V190", path: "docs/codex/FOLLOWUP_FINDINGS_V22_9_190.md", pattern: /^(###|[ ]*-) +(?:[*][*])?(F-[0-9]+)(?=[ *]|$)/gm, expected: 8 },
   // V22.9.188: 외화 한 줄을 설계하고 만들면서 찾은 것, 2026-12-26 점검이 고른 작은 고침 다섯과 그때 재현한 결함, 검토에서 찾아 고친 것, 남긴 것.
@@ -208,7 +210,7 @@ const ledger = read("docs/codex/FINDINGS_LEDGER.md");
 const harness = read(".codex/scripts/verify-repository.mjs");
 const rows = [];
 for (const line of ledger.split("\n")) {
-  const match = /^[|] *((V44|V76|V77|V78|V79|V80|V81|V85|V86|V87|V88|V89|V90|V91|V93|V94|V95|V97|V99|V100|V101|V102|V104|V105|V107|V108|V116|V117|V118|V120|V121|V122|V124|V125|V126|V127|V128|V129|V130|V131|V132|V133|V134|V135|V136|V137|V138|V139|V140|V141|V142|V143|V144|V145|V146|V147|V148|V149|V150|V151|V152|V153|V154|V155|V156|V157|V158|V159|V160|V161|V162|V163|V164|V165|V166|V167|V168|V169|V171|V173|V174|V175|V176|V177|V178|V179|V180|V181|V182|V183|V184|V185|V186|V187|V188|V190):[A-Z]-[0-9]+[a-z]?) *[|]/.exec(line);
+  const match = /^[|] *((V44|V76|V77|V78|V79|V80|V81|V85|V86|V87|V88|V89|V90|V91|V93|V94|V95|V97|V99|V100|V101|V102|V104|V105|V107|V108|V116|V117|V118|V120|V121|V122|V124|V125|V126|V127|V128|V129|V130|V131|V132|V133|V134|V135|V136|V137|V138|V139|V140|V141|V142|V143|V144|V145|V146|V147|V148|V149|V150|V151|V152|V153|V154|V155|V156|V157|V158|V159|V160|V161|V162|V163|V164|V165|V166|V167|V168|V169|V171|V173|V174|V175|V176|V177|V178|V179|V180|V181|V182|V183|V184|V185|V186|V187|V188|V190|V191):[A-Z]-[0-9]+[a-z]?) *[|]/.exec(line);
   if (!match) continue;
   const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
   const [id, severity, title, status, fixedIn, check, note] = cells;

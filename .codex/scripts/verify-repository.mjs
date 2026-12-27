@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_190.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_191.sha256",
 );
 const validationScripts = [
   ["V22.9.191 딴 기록 지우기·명세서 가져오기(본 번호와 지금 번호의 기록이 다르면 바꾸지 않고 물음 — 날짜 옮기기·다른 분의 삭제·다른 날 목록·수정 창, 물은 답에 보인 그 기록일 때만 ‘지금 …’ 을 함 — 번호가 또 바뀜·가계부 전환·자정·다른 사람·늦은 답, 명세서의 할인·세금·외화 금액 칸과 취소 칸, 앞 판이 맞게 읽던 표는 그대로)", "validation/validate-v229191-record-match.mjs"],
@@ -588,7 +588,8 @@ function run(command, args, label) {
 // V22.9.187: 첫 10분과 읽기 고침의 검사 둘(validate-v229187-*)과 추적표 V187 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 50개를 고쳤다. 하한 = 하네스 두 모드 197,062 / 197,054 중 작은 값.
 // V22.9.188: 외화 한 줄과 작은 고침의 검사 둘(validate-v229188-*)과 추적표 V188 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 35개를 고쳤다. 하한 = 하네스 두 모드 202,967 / 202,959 중 작은 값.
 // V22.9.190: 외화 환율의 날짜 검사 하나(validate-v229190-fx-date)와 추적표 V190 항목이 더해지고, 외화 검사의 가짜 환율 서버를 고쳤다. 하한 = 하네스 두 모드 203,146 / 203,138 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 203138;
+// V22.9.191: 번호와 명세서 고침의 검사 하나(validate-v229191-record-match)와 추적표 V191 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 5개를 고쳤다. 하한 = 하네스 두 모드 205,300 / 205,292 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 205292;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
