@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_188.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_190.sha256",
 );
 const validationScripts = [
+  ["V22.9.190 외화 환율의 날짜(일부 통화의 값이 다음 영업일 날짜로 나온 날에도 열 통화를 모두 바꿔 보임, 물은 날짜는 메시지를 받은 한국 날짜 — 자정 앞뒤·해 넘김, 지난 날짜를 적은 말도 최근 환율, 하루 뒤 다시 받기, 설명서 글)", "validation/validate-v229190-fx-date.mjs"],
   ["V22.9.188 외화 한 줄(읽는 꼴과 읽지 않는 꼴, 환산 금액과 저장 단추 — 단톡방·1:1·새 단톡방, 환율은 하루 한 번·받지 못함·이상한 값·늦음, 끄는 변수, 나라 이름이 붙은 돈은 그 수만큼의 원화로 저장하지 않음(카톡·웹), 저장소 호출 수, 카카오 규칙)", "validation/validate-v229188-fx-line.mjs"],
   ["V22.9.188 작은 고침(‘예산 10만원 올려줘’ 는 바꾸지 않고 되물음, 여럿이 나눠 낸 돈의 한 사람 몫 한 줄, 카카오 로그인이 차례로 기다리는 걸음, 내보낸 사람의 별명, 금액이 든 고치기·지우기의 늦은 답)", "validation/validate-v229188-small-fixes.mjs"],
   ["V22.9.187 첫 10분(기록 없는 방의 첫 카드·예시보기·가계부 만들기 말, 첫 기록 답 두 말풍선과 [하나 더 기록], 이미 있는 방의 둘째 분, 쓸 수 없는 방, 이어지는 말, 메뉴의 [기록하기]와 관제 이름, 새 방의 첫 말 쉰여섯, 끄는 변수, 읽기 실패·늦음·저장 실패, DB 호출 수, 카카오 규칙, 1:1 은 그대로)", "validation/validate-v229187-first-minutes.mjs"],
@@ -585,7 +586,8 @@ function run(command, args, label) {
 // V22.9.186: 평소 말을 바로잡은 검사(validate-v229186-plain-fix)와 추적표 V186 항목이 더해지고, 새 자산 주소와 바뀐 답에 맞춰 옛 검사 25개를 고쳤다. 하한 = 하네스 두 모드 190,189 / 190,181 중 작은 값.
 // V22.9.187: 첫 10분과 읽기 고침의 검사 둘(validate-v229187-*)과 추적표 V187 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 50개를 고쳤다. 하한 = 하네스 두 모드 197,062 / 197,054 중 작은 값.
 // V22.9.188: 외화 한 줄과 작은 고침의 검사 둘(validate-v229188-*)과 추적표 V188 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 35개를 고쳤다. 하한 = 하네스 두 모드 202,967 / 202,959 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 202959;
+// V22.9.190: 외화 환율의 날짜 검사 하나(validate-v229190-fx-date)와 추적표 V190 항목이 더해지고, 외화 검사의 가짜 환율 서버를 고쳤다. 하한 = 하네스 두 모드 203,146 / 203,138 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 203138;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

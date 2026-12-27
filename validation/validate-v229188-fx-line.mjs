@@ -50,11 +50,13 @@ eq(["1", "true", "on", "yes", "TRUE", " 1 ", "", "0", "no", "11", undefined].map
 
 // ── 환율 서버(가짜). rate = 1원이 그 통화로 얼마인가. ──
 const RATE = { JPY: 0.12116, USD: 0.00074812, EUR: 0.00069976, CNY: 0.0050029, VND: 19.47, THB: 0.025435, TWD: 0.024738, HKD: 0.0058679, PHP: 0.047994, SGD: 0.00097232 };
-const server = { mode: "ok", date: "2026-12-24", hits: [], rate: RATE, extra: [], swap: null };
-const rows = (keep = () => true) => [...Object.entries(server.rate).filter(([quote]) => keep(quote)).map(([quote, rate]) => ({ date: server.date, base: "KRW", quote, rate, ...(quote === "JPY" && server.swap || {}) })), ...server.extra];
+// 진짜 서버처럼 물은 날짜(date=)보다 앞날의 값은 그날 기준으로 준다. blind = 날짜를 무시하는 서버(앞날의 기준일이 그대로 온다).
+const server = { mode: "ok", date: "2026-12-24", blind: false, asked: "", hits: [], rate: RATE, extra: [], swap: null };
+const rows = (keep = () => true) => [...Object.entries(server.rate).filter(([quote]) => keep(quote)).map(([quote, rate]) => ({ date: !server.blind && server.asked && server.asked < server.date ? server.asked : server.date, base: "KRW", quote, rate, ...(quote === "JPY" && server.swap || {}) })), ...server.extra];
 const listen = () => intercept(async ({ url, method, init }) => {
   if (/(^|\.)supabase\.co$/.test(url.hostname)) return null;
   if (url.hostname !== "api.frankfurter.dev") { server.hits.push(`다른 곳 ${url.hostname}`); return null; }
+  server.asked = url.searchParams.get("date") || "";
   server.hits.push(`${method} ${url.href} ${JSON.stringify(init.headers || {})} ${init.body === undefined ? "" : "본문"}`.trim());
   if (server.mode === "down") return new Response("x", { status: 503 });
   if (server.mode === "junk") return new Response("<html>점검</html>");
@@ -80,7 +82,7 @@ function shaped(reply, group, name) {
 // 장면 하나: 새 자료에서 말을 차례로. 걸음 = [말, 바라는 답(말풍선 글 목록·들어 있을 글·함수), { saved: 새로 저장된 기록(없으면 저장 0), any: 저장을 따로 본다, hits: 환율을 받은 수, nlu, db }]. 함수 걸음은 자료나 시계를 고친다.
 async function scene(name, steps, { group = true, env = {}, day = DAY, mode = "ok" } = {}) {
   await withClock(day, () => fixture((fx) => quietly(async () => {
-    resetIsolate(); openSkill(fx); Object.assign(fx.env, env); server.extra = []; server.swap = null; server.mode = mode; server.hits = []; server.date = "2026-12-24"; server.rate = RATE;
+    resetIsolate(); openSkill(fx); Object.assign(fx.env, env); server.extra = []; server.swap = null; server.mode = mode; server.hits = []; server.date = "2026-12-24"; server.blind = false; server.rate = RATE;
     const stop = listen();
     try {
       for (const step of steps) {
@@ -203,7 +205,7 @@ await scene("D 하루에 한 번", [
   FIRST,
   ["라멘 2400엔", "19,809원", { hits: 1 }],
   (fx) => { const saved = setting(fx); eq([Object.keys(saved), Object.keys(saved.rates || {}).sort(), saved.rates?.JPY], [["rates"], Object.keys(RATE).sort(), [0.12116, "2026-12-24", globalThis.__AB_QA_FIXED_NOW_MS]], "D 받은 환율을 온 값·기준일·받은 때로 설정 한 줄에 둔다"); },
-  () => { eq(server.hits, ['GET https://api.frankfurter.dev/v2/rates?base=KRW&quotes=JPY,USD,EUR,CNY,VND,THB,TWD,HKD,PHP,SGD {"accept":"application/json"}'], "D 환율 서버에 보내는 것은 통화 이름뿐이다"); server.rate = { ...RATE, JPY: 0.125 }; server.date = "2026-12-25"; },
+  () => { eq(server.hits, ['GET https://api.frankfurter.dev/v2/rates?base=KRW&quotes=JPY,USD,EUR,CNY,VND,THB,TWD,HKD,PHP,SGD&date=2026-12-26 {"accept":"application/json"}'], "D 환율 서버에 보내는 것은 통화 이름과 오늘 날짜뿐이다"); server.rate = { ...RATE, JPY: 0.125 }; server.date = "2026-12-25"; },
   wait(10 * HOUR), ["우동 1000엔", "8,254원"],
   () => { globalThis.__AB_KAKAO_FX_RATES_V229188.clear(); }, ["우동 1000엔", "8,254원"], // 다른 Worker: 저장된 줄을 읽는다
   wait(15 * HOUR), ["우동 1000엔", "→ 8,000원", { hits: 1 }], ["우동 1000엔", "12월 25일 기준 환율"],
@@ -237,7 +239,7 @@ await scene("D 저장된 값이 터무니없고 받지도 못함", [FIRST, saveL
 for (const [name, rates] of [["빈 줄", {}], ["없음", null], ["목록", []], ["받은 때가 없음", { JPY: [0.125, "2026-12-25"] }], ["받은 때가 글자", { JPY: [0.125, "2026-12-25", "어제"] }], ["받은 때가 앞날", () => ({ JPY: [0.125, "2026-12-25", ago(-1)] })], ["기준일이 앞날", () => ({ JPY: [0.125, "2026-12-27", ago(0)] })], ["값이 글자", () => ({ JPY: ["0.125", "2026-12-25", ago(0)] })]]) await scene(`D 저장된 줄이 상함(${name})`, [FIRST, putRates(rates), ["라멘 2400엔", "19,809원", { hits: 1 }]], { group: false });
 // 통화마다 기준일이 늦은 값이 이긴다(같으면 늦게 받은 값). 새로 받은 답이 더 오래됐거나 쓸 수 없으면 있던 값을 쓴다.
 await scene("D 더 오래된 답", [FIRST, putRates(() => ({ JPY: [0.1, "2026-12-25", ago(1.1)] })), ["우동 1000엔", "→ 10,000원", { hits: 1 }], ["우동 1000엔", "12월 25일 기준 환율"], ["호텔 $180", "240,603원"], (fx) => eq([kept(fx).JPY, kept(fx).USD?.[1]], [[0.1, "2026-12-25", ago(0)], "2026-12-24"], "D 더 새것인 값은 그대로 두고 나머지만 바꾼다")], { group: false });
-await scene("D 앞날 답과 쓸 수 있는 옛 값", [() => { server.date = "2026-12-27"; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-25", ago(1.1)] })), ["우동 1000엔", "→ 10,000원", { hits: 1 }], ["우동 1000엔", "→ 10,000원"], (fx) => eq(Object.keys(kept(fx)), ["JPY"], "D 쓸 수 없는 답은 줄을 바꾸지 않는다"), wait(11 * 60000), ["우동 1000엔", "→ 10,000원", { hits: 1 }]], { group: false });
+await scene("D 앞날 답과 쓸 수 있는 옛 값", [() => { server.date = "2026-12-27"; server.blind = true; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-25", ago(1.1)] })), ["우동 1000엔", "→ 10,000원", { hits: 1 }], ["우동 1000엔", "→ 10,000원"], (fx) => eq(Object.keys(kept(fx)), ["JPY"], "D 쓸 수 없는 답은 줄을 바꾸지 않는다"), wait(11 * 60000), ["우동 1000엔", "→ 10,000원", { hits: 1 }]], { group: false });
 await scene("D 같은 기준일의 새 값", [() => { server.mode = "yen"; server.rate = { ...RATE, JPY: 0.125 }; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-24", ago(1.1)] })), ["우동 1000엔", "→ 8,000원", { hits: 1 }], ["빵 1000엔", "→ 8,000원"], wait(11 * 60000), ["떡 1000엔", "→ 8,000원"], (fx) => { putRates({ JPY: [0.1, "2026-12-24", ago(0.9)] })(fx); globalThis.__AB_KAKAO_FX_RATES_V229188.set("rates", { JPY: [0.125, "2026-12-24", ago(1.2)] }); }, ["초밥 1000엔", "→ 10,000원"]], { group: false });
 await scene("D 같은 기준일이면 늦게 받은 값", [() => { server.mode = "down"; }, FIRST, putRates(() => ({ JPY: [0.1, "2026-12-24", ago(3)] })), () => { globalThis.__AB_KAKAO_FX_RATES_V229188.set("rates", { JPY: [0.125, "2026-12-24", ago(2)] }); }, ["우동 1000엔", "→ 8,000원", { hits: 1 }], ["빵 1000엔", "→ 8,000원"]], { group: false });
 await scene("D 값의 위아래 끝", [() => { server.rate = { ...RATE, JPY: 0.3 }; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], wait(11 * 60000), () => { server.rate = { ...RATE, JPY: 0.05 }; }, ["라멘 2400엔", [NO_RATE], { hits: 1 }]], { group: false });
@@ -246,7 +248,7 @@ await scene("D 한 통화만 옴", [() => { server.mode = "yen"; }, FIRST, putRa
 await scene("D 다른 Worker 가 받아 둔 값", [FIRST, ["라멘 2400엔", "19,809원", { hits: 1 }], wait(25 * HOUR), (fx) => putRates(() => ({ ...kept(fx), JPY: [0.1, "2026-12-26", ago(0)] }))(fx), ["우동 1000엔", "→ 10,000원"], ["마사지 300바트", "11,795원", { hits: 1 }], ["우동 1000엔", "→ 10,000원"], (fx) => eq(kept(fx).JPY?.slice(0, 2), [0.1, "2026-12-26"], "D 더 새것인 엔은 덮지 않는다")], { group: false });
 // 환율 서버의 이상한 답: 앞날의 기준일·한 통화에 다른 값 둘·글자로 적은 수·달력에 없는 날은 쓰지 않는다. 같은 값이 두 번 온 것은 괜찮다.
 const YEN_ROW = { date: "2026-12-24", base: "KRW", quote: "JPY", rate: 0.12116 };
-await scene("D 앞날의 기준일", [() => { server.date = "2026-12-27"; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], wait(15 * HOUR), ["라멘 2400엔", "12월 27일 기준 환율", { hits: 1 }]], { group: false });
+await scene("D 앞날의 기준일", [() => { server.date = "2026-12-27"; server.blind = true; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["라멘 2400엔", [NO_RATE]], wait(15 * HOUR), ["라멘 2400엔", "12월 27일 기준 환율", { hits: 1 }]], { group: false });
 for (const [name, patch, want] of [["다른 값 둘", [{ ...YEN_ROW, rate: 0.08 }], [NO_RATE]], ["같은 값 둘", [YEN_ROW], "19,809원"], ["바탕 통화가 다른 줄", [{ ...YEN_ROW, base: "USD", rate: 0.08 }], "19,809원"]]) await scene(`D ${name}`, [() => { server.extra = patch; }, FIRST, ["라멘 2400엔", want, { hits: 1 }], ["호텔 $180", "240,603원"]], { group: false });
 for (const [name, change] of [["글자로 적은 수", { rate: "0.12116" }], ["달력에 없는 날", { date: "2026-02-31" }], ["날짜가 아닌 글", { date: "어제" }], ["0", { rate: 0 }]]) await scene(`D ${name}`, [() => { server.swap = change; }, FIRST, ["라멘 2400엔", [NO_RATE], { hits: 1 }], ["호텔 $180", "240,603원"]], { group: false });
 await scene("D 설정을 읽지도 쓰지도 못함", [

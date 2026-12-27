@@ -144,7 +144,9 @@ function kakaoFxSentenceV229188(fx, won, receivedAtMs = 0) {
 }
 
 // ── 환율 ────────────────────────────────────────────────────────────────
-// 출처 Frankfurter(https://frankfurter.dev — 중앙은행들의 기준 환율, 열쇠 없음). 보내는 것은 통화 이름뿐이다. 외화 말이 왔을 때만, 받은 지 하루가 지났으면 한 번 받는다.
+// 출처 Frankfurter(https://frankfurter.dev — 중앙은행들의 기준 환율, 열쇠 없음). 보내는 것은 통화 이름과 오늘 날짜(한국)뿐이다. 외화 말이 왔을 때만, 받은 지 하루가 지났으면 한 번 받는다.
+// V22.9.190: 날짜를 적어 받는다. 적지 않으면 어떤 중앙은행이 다음 영업일 날짜로 먼저 낸 값이 섞인 통화의 기준일이 앞날(일요일에 ‘월요일’)로 와서, 그 통화(엔·유로 등)를 쓰지 못하고 환율이 없다고 답했다.
+// 날짜를 적으면 그날까지 나온 값이 그날이나 그 앞의 기준일로 온다. 받은 값은 하루 동안 쓴다. 지난 날에 쓴 돈도 그날의 환율이 아니라 이 최근 환율로 바꾸고, 답에 기준일을 적는다.
 // 두는 곳 = 설정 표 한 줄 { rates: { JPY: [1원이 몇 엔인가, 기준일, 받은 때(ms)] … } }. 새것인지는 통화마다 따로 본다 — 일부만 왔거나 두 요청이 겹쳐도 통화마다 가장 새 값이 남는다.
 const KAKAO_FX_RATES_KEY_V229188 = "fx-rates:v1";
 const KAKAO_FX_RATES_URL_V229188 = `https://api.frankfurter.dev/v2/rates?base=KRW&quotes=${Object.keys(KAKAO_FX_V229188).join(",")}`;
@@ -180,7 +182,7 @@ function kakaoFxMergeV229188(had, more) {
 async function fetchKakaoFxRatesV229188(env, waitMs, { today = "", now = 0 } = {}) {
   const budget = env?.__AB_DB_BUDGET;
   if (budget) budget.used = Number(budget.used || 0) + 1; // 바깥 요청도 요청 하나의 한도(50)에 든다.
-  const response = await fetch(KAKAO_FX_RATES_URL_V229188, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
+  const response = await fetch(`${KAKAO_FX_RATES_URL_V229188}&date=${today}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
   if (!response.ok) throw new Error(`fx_rates_${response.status}`);
   const text = await response.text();
   if (text.length > 20000) throw new Error("fx_rates_too_long");
