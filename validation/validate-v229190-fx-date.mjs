@@ -1,6 +1,6 @@
 // V22.9.190 외화 환율의 날짜: 환율 서버가 일부 통화(엔·유로·홍콩달러)의 값을 다음 영업일 날짜로 먼저 주는 날에도 열 통화를 모두 바꿔 보이는지 본다.
 // 고치기 전에는 날짜를 적지 않고 받아서, 일요일에 ‘월요일’ 기준으로 온 통화는 쓰지 못하고 ‘환율을 불러오지 못했어요’ 라고 답했다.
-// A 일요일의 열 통화 / B 물은 날짜 = 메시지를 받은 날(한국 시각, 자정 앞뒤·해 넘김) / C 지난 날짜를 적은 말도 보낸 날의 환율 / D 하루 뒤 다시 받기·저장한 줄 / E 설명서 글
+// A 일요일의 열 통화 / B 물은 날짜 = 메시지를 받은 날(한국 시각, 자정 앞뒤·해 넘김) / C 지난 날짜를 적은 말도 최근 환율 / D 하루 뒤 다시 받기·저장한 줄 / E 설명서 글
 // 오프라인(픽스처 + app.fetch, 환율 서버는 가짜 응답)이다. 예문은 모두 지어낸 것이다.
 import { fixture, intercept, page, settingValue, withClock } from "./lib-audit-v22934.mjs";
 import { followTestClock, resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
@@ -60,7 +60,14 @@ for (const [kst, day, shown] of [
 // 가장 새 값이 이레보다 오래됐으면 쓰지 않는 것은 그대로다.
 await scene("2027-01-05T12:00", async (_fx, send) => ok((await send("라멘 2400엔")).text.includes(NO_RATE), "B 여드레 지난 값은 쓰지 않는다"));
 
-// ── C 지난 날짜를 적어도 보낸 날의 환율로 바꾸고, 기록은 적은 날에 한다 ──
+// 자정 바로 앞에 받은 말의 답을 만드는 사이 날이 바뀌어도 받은 날로 묻는다(그날보다 앞날의 값은 쓰지 않는 규칙과 같은 날을 본다).
+await scene("2026-12-27T23:59", async (fx) => {
+  globalThis.__AB_QA_FIXED_NOW_MS += 59000; let moved = 0;
+  const reply = await say(fx, "라멘 2400엔", { room: true, hook: () => { if (!moved) { moved = 1; globalThis.__AB_QA_FIXED_NOW_MS += 1500; } return null; } });
+  eq([moved, asked, lines(reply)], [1, ["2026-12-27"], ["라멘 2,400엔 → 19,807원", "💱 100엔 = 825.29원 · 12월 27일 기준 환율"]], "B 답을 만드는 사이 자정이 지난 말");
+});
+
+// ── C 지난 날짜를 적어도 최근 환율로 바꾸고, 기록은 적은 날에 한다 ──
 await scene(`${SUNDAY}T12:00`, async (fx, send) => {
   const reply = await send("어제 라멘 2400엔");
   eq(lines(reply), ["어제 라멘 2,400엔 → 19,807원", "💱 100엔 = 825.29원 · 12월 27일 기준 환율"], "C 어제 쓴 돈");
@@ -82,6 +89,6 @@ await scene(`${SUNDAY}T12:00`, async (fx, send) => {
 // ── E 설명서가 어느 날의 환율인지 적는다 ──
 await fixture(async (fx) => {
   const { status, html } = await page(fx, "/kakao-guide", { cookie: "" });
-  eq([status, html.includes("메시지를 보낸 날까지 나온 기준 환율"), html.includes("지난 날짜를 적어도 보낸 날의 환율이에요")], [200, true, true], "E 설명서에 기준일 설명");
+  eq([status, html.includes("하루에 한 번 받는 최근 기준 환율"), html.includes("지난 날짜를 적어도 그날의 환율로 바꾸지는 않아요")], [200, true, true], "E 설명서에 기준일 설명");
 });
 finish();
