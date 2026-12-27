@@ -6433,7 +6433,7 @@ function publicGuidePages(env = {}) {
         ["수정 01번 금액 13000", "오늘 01번 기록의 금액을 13,000원으로 고쳐요", "번호는 ‘오늘기록’ 에서 확인해요. 새 기록은 생기지 않아요."],
         ["방금 거 지워줘", "가장 최근 기록을 지워요", "답에 나온 ‘복구 01번’ 처럼 보내면 되돌릴 수 있어요. 마지막 기록을 저장한 뒤 다른 기록을 고쳤다면 지우지 않고 두 기록을 번호와 함께 다시 물어요."],
         ["예산 식비 300000", "이번 달 식비 예산 300,000원 설정(기록 아님)", "‘예산’ 이 들어가면 예산 명령이에요. 소유자·관리자만 할 수 있어요."],
-        ["커피 $100", "저장하지 않고 원화로 바꾼 금액을 보여 줘요", "맞으면 답의 단추를 누르거나 답에 적힌 문장을 보내면 저장돼요. 엔·달러·유로·위안·대만달러·홍콩달러·싱가포르달러·바트·필리핀페소·베트남동을 읽어요. 하루에 한 번 받는 기준 환율(출처 Frankfurter)이라 카드 청구 금액과는 조금 달라요."],
+        ["커피 $100", "저장하지 않고 원화로 바꾼 금액을 보여 줘요", "맞으면 답의 단추를 누르거나 답에 적힌 문장을 보내면 저장돼요. 엔·달러·유로·위안·대만달러·홍콩달러·싱가포르달러·바트·필리핀페소·베트남동을 읽어요. 메시지를 보낸 날까지 나온 기준 환율(출처 Frankfurter, 하루에 한 번 받음)로 바꾸고 답에 기준일을 적어요. ‘어제’처럼 지난 날짜를 적어도 보낸 날의 환율이에요. 카드 청구 금액과는 조금 달라요."],
         ["월급 300", "수입 300원으로 저장돼요", "단위가 없으면 원으로 읽어요. 300만 원이면 ‘월급 300만원’ 처럼 단위를 적어 주세요."],
         ["3일 커피 4000 ⏎ 5일 택시 8000", "저장하지 않고 다시 물어요", "날짜가 다른 기록은 한 줄씩 따로 보내 주세요."],
       ] }, links: [[`보낸 문장 ${kakaoSentenceCountV229145()}개의 실제 저장 결과: 카카오톡 문장 사전`, "/kakao-sentences"]] },
@@ -88576,7 +88576,9 @@ function kakaoFxSentenceV229188(fx, won, receivedAtMs = 0) {
 }
 
 // ── 환율 ────────────────────────────────────────────────────────────────
-// 출처 Frankfurter(https://frankfurter.dev — 중앙은행들의 기준 환율, 열쇠 없음). 보내는 것은 통화 이름뿐이다. 외화 말이 왔을 때만, 받은 지 하루가 지났으면 한 번 받는다.
+// 출처 Frankfurter(https://frankfurter.dev — 중앙은행들의 기준 환율, 열쇠 없음). 보내는 것은 통화 이름과 오늘 날짜(한국)뿐이다. 외화 말이 왔을 때만, 받은 지 하루가 지났으면 한 번 받는다.
+// V22.9.190: 날짜를 적어 받는다. 적지 않으면 어떤 중앙은행이 다음 영업일 날짜로 먼저 낸 값이 섞인 통화의 기준일이 앞날(일요일에 ‘월요일’)로 와서, 그 통화(엔·유로 등)를 쓰지 못하고 환율이 없다고 답했다.
+// 날짜를 적으면 그날까지 나온 값이 그날이나 그 앞의 기준일로 온다. 어느 날에 쓴 돈이든 보낸 날의 환율로 바꾸고, 답에 기준일을 적는다.
 // 두는 곳 = 설정 표 한 줄 { rates: { JPY: [1원이 몇 엔인가, 기준일, 받은 때(ms)] … } }. 새것인지는 통화마다 따로 본다 — 일부만 왔거나 두 요청이 겹쳐도 통화마다 가장 새 값이 남는다.
 const KAKAO_FX_RATES_KEY_V229188 = "fx-rates:v1";
 const KAKAO_FX_RATES_URL_V229188 = `https://api.frankfurter.dev/v2/rates?base=KRW&quotes=${Object.keys(KAKAO_FX_V229188).join(",")}`;
@@ -88612,7 +88614,7 @@ function kakaoFxMergeV229188(had, more) {
 async function fetchKakaoFxRatesV229188(env, waitMs, { today = "", now = 0 } = {}) {
   const budget = env?.__AB_DB_BUDGET;
   if (budget) budget.used = Number(budget.used || 0) + 1; // 바깥 요청도 요청 하나의 한도(50)에 든다.
-  const response = await fetch(KAKAO_FX_RATES_URL_V229188, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
+  const response = await fetch(`${KAKAO_FX_RATES_URL_V229188}&date=${today}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
   if (!response.ok) throw new Error(`fx_rates_${response.status}`);
   const text = await response.text();
   if (text.length > 20000) throw new Error("fx_rates_too_long");
