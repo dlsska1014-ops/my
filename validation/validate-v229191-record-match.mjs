@@ -123,6 +123,7 @@ await runScenes({ check, assert }, sceneList(String.raw`
 ■ 날짜를 옮긴 뒤 번호와 금액 | 커피 4500; 택시 9000
 오늘기록 ⇒ - ‖ 🧾 12월 24일 기록 ‖ ok
 수정 01번 날짜 어제 ⇒ ～생수 910 장보기 → 12-23 생수 910 장보기 ‖ ✅ 01번 날짜를 2026-12-23으로 변경했어요. ‖ ok
+02번 9000원 삭제 ⇒ - ‖ 지금 02번이 어느 기록인지 확인해 주세요. 아직 지우지 않았어요. ‖ clarify
 02번 9000원 삭제 ⇒ －택시 9000 택시 ‖ 🗑️ 02번 기록을 삭제했어요. ‖ ok
 02번 9000원 삭제 ⇒ - ‖ 12월 24일 02번 기록을 찾지 못했어요. 이 날 기록은 01번까지예요. ‖ ok
 ■ 다른 분이 지운 뒤 | 커피 4500; 택시 9000
@@ -196,13 +197,16 @@ await runScenes({ check, assert }, sceneList(String.raw`
 수정 01번 ⇒ - ‖ 01번 커피 · 4,500원 · 카페/간식 ‖ ok
 삭제 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
-삭제 01번 ⇒ －택시 9000 택시 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+삭제 01번 ⇒ - ‖ 그사이 번호가 바뀌었어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+지금 삭제 01번 ⇒ －택시 9000 택시 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 수정 창에서 지운 뒤 이어받은 번호 | 커피 4500; 택시 9000
 오늘기록 ⇒ - ‖ 🧾 12월 24일 기록 ‖ ok
 수정 01번 ⇒ - ‖ 01번 생수 · 910원 · 장보기 ‖ ok
 삭제 ⇒ －생수 910 장보기 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 (30초 뒤)
-삭제 01번 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
+수정 01번 금액 7000 ⇒ - ‖ 그사이 번호가 바뀌었어요. 어느 기록인지 몰라 아직 고치지 않았어요. ‖ clarify
+삭제 01번 ⇒ - ‖ 그사이 번호가 바뀌었어요. 어느 기록인지 몰라 아직 지우지 않았어요. ‖ clarify
+지금 삭제 01번 ⇒ －커피 4500 카페/간식 ‖ 🗑️ 01번 기록을 삭제했어요. ‖ ok
 ■ 이름을 말한 번호는 이름이 맞으면 묻지 않음 | 커피 4500; 12월 23일 저녁 5000
 어제기록 ⇒ - ‖ 🧾 12월 23일 기록 ‖ ok
 02번 커피 5000원으로 ⇒ ～커피 4500 카페/간식 → 커피 5000 카페/간식 ‖ ✅ 02번 금액을 5,000원으로 변경했어요. ‖ ok
@@ -464,7 +468,7 @@ for (const way of ["a 1:1", "a"]) {
     eq([head(await send(way, "02번 9000원 삭제", { wait: 30_000 })), names()], [NOW_ASK("02"), ["커피 4500", "빵 9000"]], `${way} 웹에서 지운 기록과 금액이 같은 기록`);
   });
   await stage(async ({ send, names }) => {
-    eq([head(await all(send, way, ["생수 910원", "커피 4500원", "택시 9000원", "빵 9000원", "오늘기록", "삭제 01번", "02번 9000원 삭제"])), names()], ["🗑️ 02번 기록을 삭제했어요.", ["커피 4500", "빵 9000"]], `${way} 당겨진 번호와 금액이 맞는 기록`);
+    eq([head(await all(send, way, ["생수 910원", "커피 4500원", "택시 9000원", "빵 9000원", "오늘기록", "삭제 01번", "02번 9000원 삭제"])), names()], [NOW_ASK("02"), ["커피 4500", "택시 9000", "빵 9000"]], `${way} 다른 번호로 본 기록이 당겨졌으면 금액이 맞아도 묻는다`); await send(way, "지금 삭제 02번"); eq(names(), ["커피 4500", "빵 9000"], `${way} 당겨진 번호와 금액이 맞는 기록`);
   });
   // 지난 날 기록을 수정 창에서 지운 뒤의 같은 번호: 그날 그 번호를 이어받은 기록과 함께 묻는다(그런 기록이 없으면 묻지 않는다).
   for (const [text, erase] of [["삭제 01번", true], ["수정 01번 금액 7000", false]]) await stage(async ({ send, names }) => {
@@ -486,6 +490,21 @@ for (const way of ["a 1:1", "a"]) {
     const answer = await all(send, way, ["생수 910원", "커피 4500원", "택시 3000원", "오늘기록", "수정 01번 날짜 어제", text]);
     eq([bareReply(answer.text).split("\n").slice(0, 2), names()], [["02번 택시 · 3,000원", "기록은 그대로예요. 바꾸려면 이렇게 보내 주세요."], ["생수 910", "커피 4500", "택시 3000"]], `${way} 값이 아닌 말 ${text}`);
   });
+  // 칸을 짚은 불평은 그 칸을 고치는 창을 열므로 값을 적은 말처럼 번호를 본다. 물은 답이 알려 준 말로 창을 열면 그 기록이 바뀐다.
+  for (const [text, value] of [["02번 금액 이상해", "6000원"], ["02번 내용 틀렸어", "라떼"], ["02번 날짜 틀렸어", "12월 20일"], ["02번 분류 이상해", "교통"], ["수정 02번 금액 아니야", "6000원"]]) for (const shift of ["삭제 01번", "수정 01번 날짜 어제"]) await stage(async ({ send, names }, fx) => {
+    const kept = () => fx.db.transactions.filter((row) => row.memo === "택시" && row.amount === 9000 && row.transaction_date === DAY).map((row) => row.category).join();
+    const answer = await all(send, way, ["생수 910원", "커피 4500원", "택시 9000원", "오늘기록", shift, text]), before = kept();
+    await send(way, value); eq([/아직 고치지 않았어요/.test(answer.text), kept()], [true, before], `${way} ${shift} 뒤의 불평 ‘${text}’`);
+    if (/금액/.test(text) && /^수정 01/.test(shift)) { await send(way, "지금 수정 02번 금액 이상해"); await send(way, "6000원"); eq(names().includes("택시 6000"), true, `${way} 물은 답을 보고 연 창`); }
+  });
+  await stage(async ({ send, names }) => { await all(send, way, ["생수 910원", "커피 4500원", "오늘기록", "02번 금액 이상해", "6000원"]); eq(names(), ["생수 910", "커피 6000"], `${way} 번호가 그대로인 불평은 묻지 않는다`); });
+  await stage(async ({ send, names }) => { const answer = await all(send, way, ["생수 910원", "커피 4500원", "지금 수정 02번 금액 이상해"]); eq([/아직 고치지 않았어요/.test(answer.text), names()], [true, ["생수 910", "커피 4500"]], `${way} 물은 적이 없는 ‘지금’ 불평`); });
+  // ‘삭제’ 를 짚은 불평은 지우라는 말이 아니다.
+  for (const text of ["02번 삭제 이상해", "02번 삭제 아니야", "수정 02번 삭제 잘못", "02번 삭제 틀렸어", "02번 지우기 이상해", "지금 수정 02번 삭제 이상해"]) for (const first of [["오늘기록"], ["오늘기록", "삭제 01번"], []]) await stage(async ({ send, names }) => {
+    const left = ["생수 910", "커피 4500", "택시 9000"].slice(first.length === 2 ? 1 : 0), answer = await all(send, way, ["생수 910원", "커피 4500원", "택시 9000원", ...first, text]);
+    eq([bareReply(answer.text).split("\n"), names()], [[`02번 ${first.length === 2 ? "택시 · 9,000원" : "커피 · 4,500원 · 카페/간식"}`, "기록은 그대로예요. 지우려면 이렇게 보내 주세요.", "삭제 02번"], left], `${way} ${first.join("·")} 뒤의 ‘${text}’`);
+  });
+  await stage(async ({ send, names }) => { const answer = await all(send, way, ["어제 저녁 8000원", "생수 910원", "어제 01번 삭제 이상해"]); eq([bareReply(answer.text).split("\n").at(-1), names()], ["12월 23일 삭제 01번", ["저녁 8000", "생수 910"]], `${way} 지난 날의 삭제 불평`); });
   // 목록을 물었지만 ‘확인이 조금 늦어지고 있어요’ 만 받았으면 목록을 본 것이 아니다.
   await stage(async ({ send, names }, fx) => {
     await all(send, way, ["생수 910원", "커피 4500원", "택시 9000원", "오늘기록", "삭제 01번"]); const list = await late(fx, (more) => send(way, "오늘기록", more));
@@ -520,6 +539,83 @@ await stage(async ({ send, names }) => {
   eq([head(await send("a", "삭제 02번")), names().includes("택시 9000")], [NOT_SURE, true], "다른 분이 지난 날 열네 날의 기록을 적은 뒤");
 });
 
+// 재검토(12-27)에서 나온 장면: 지우는 말로 고치기·빈 날·다른 분이 지운 끝 번호·금액이 같은 기록·두 번 나오던 말
+for (const way of ["a 1:1", "a"]) {
+  const three = ["생수 910원", "커피 4500원", "택시 9000원"], first = (reply, n = 1) => bareReply(reply.text).split("\n").slice(0, n);
+  for (const word of ["7", "삭제할게", "삭제요"]) await stage(async ({ send, names }) => {
+    await all(send, way, three); await send(way, "지금 수정 01번 금액 7000");
+    eq([head(await send(way, `지금 수정 01번 ${word}`)), names()], [NOW_ASK("01"), ["생수 910", "커피 4500", "택시 9000"]], `${way} 고치는지 물은 답 뒤의 ‘지금 수정 01번 ${word}’ 는 지우는지 묻는다`);
+    await send(way, `지금 수정 01번 ${word}`); eq(names(), ["커피 4500", "택시 9000"], `${way} 지우는지 물은 답 뒤의 같은 말(${word})은 지운다`);
+  });
+  await stage(async ({ send, names }) => {
+    await all(send, way, three); eq([first(await send(way, "지금 수정 02번 삭제"), 3), names().length], [["02번 커피 · 4,500원 · 카페/간식", "기록은 그대로예요. 지우려면 이렇게 보내 주세요.", "삭제 02번"], 3], `${way} ‘지금 수정 02번 삭제’ 는 지우는 말을 알려 준다`);
+  });
+  await stage(async ({ send, names }) => {
+    await all(send, way, [...three, "오늘기록", "삭제 01번"]); const answer = await send(way, "수정 02번 삭제");
+    eq([/아직 지우지 않았어요/.test(answer.text), /지금 삭제 0[12]번/.test(answer.text), /지금 수정/.test(answer.text), names()], [true, true, false, ["커피 4500", "택시 9000"]], `${way} 당겨진 번호의 ‘수정 02번 삭제’ 는 지우기로 묻는다`);
+  });
+  await stage(async ({ send, names }, fx) => {
+    await all(send, way, ["어제 저녁 8000원", ...three, "어제기록"]); webDelete(fx, "저녁", 8000);
+    eq([head(await send(way, "어제기록")), head(await send(way, "삭제 01번")), names()], ["🧾 12월 23일 기록", "🗑️ 01번 기록을 삭제했어요.", ["커피 4500", "택시 9000"]], `${way} 빈 날을 본 뒤에는 그날 번호를 묻지 않는다`);
+  });
+  await stage(async ({ send, names }, fx) => {
+    await all(send, way, ["생수 910원", "커피 9000원", "빵 3000원", "택시 9000원", "오늘기록"]); webDelete(fx, "생수", 910); webDelete(fx, "커피", 9000);
+    eq([head(await send(way, "02번 9000원 삭제")), names()], [NOT_SURE, ["빵 3000", "택시 9000"]], `${way} 금액이 같은 기록이 두 칸 당겨졌다`);
+  });
+  await stage(async ({ send, names }) => {
+    await all(send, way, ["점심 5000원", "어제 저녁 5000원", "오늘기록", "어제기록"]); const answer = await send(way, "01번 5000원 삭제");
+    eq([head(answer), names()], ["앞서 12월 23일 기록의 번호를 봐서 어느 날의 01번인지 몰라 아직 지우지 않았어요.", ["점심 5000", "저녁 5000"]], `${way} 어제와 오늘의 같은 번호가 금액도 같다`);
+    await send(way, said(answer, 0)); eq(names(), ["점심 5000"], `${way} 어제 쪽을 고르기`);
+  });
+  await stage(async ({ send, names }) => {
+    await all(send, way, ["어제 저녁 8000원", "어제 빵 3000원", "생수 910원"]); await all(send, way, ["어제 수정 01번", "삭제", "12월 23일 수정 01번 날짜 오늘"]); const answer = await send(way, "삭제 01번", { wait: 25_000 });
+    eq(new Set([...answer.text.matchAll(/‘([^’]+)’/g)].map((m) => m[1])).size, [...answer.text.matchAll(/‘([^’]+)’/g)].length, `${way} 같은 말을 두 번 알려 주지 않는다`);
+  });
+  await stage(async ({ send, names }) => {
+    await all(send, way, [...three, "빵 3000원", "오늘기록", "삭제 01번"]); const answer = await send(way, "02번 우유 7000원으로"); const word = first(answer, 3)[2];
+    eq([word, head(await send(way, word)), names()], ["지금 수정 02번 금액 7000원", "✅ 02번 금액을 7,000원으로 변경했어요.", ["커피 4500", "택시 7000", "빵 3000"]], `${way} 번호가 당겨진 뒤 다른 이름의 답이 알려 준 말은 그대로 된다`);
+  });
+  // 100번부터는 번호로 고를 수 없다.
+  await stage(async ({ send }, fx) => {
+    await all(send, way, ["생수 910원"]); const base = fx.db.transactions.at(-1); for (let n = 2; n <= 101; n += 1) fx.db.transactions.push({ ...base, id: `v191-many-${n}`, memo: `물건${n}`, amount: 1000 + n, created_at: new Date(Date.parse(base.created_at) + n * 1000).toISOString() });
+    await send(way, "오늘기록"); const moved = fx.db.transactions.find((row) => row.memo === "물건99"); moved.created_at = new Date(Date.parse(base.created_at) + 100_500).toISOString();
+    const answer = await send(way, "삭제 99번"); eq([head(answer), /1\d\d번(?:’|처럼)/.test(answer.text.split("맞")[1] || ""), said(answer, -1)], [NOT_SURE, false, "지금 삭제 99번"], `${way} 100번이 된 기록은 번호로 고르라고 하지 않는다`);
+  });
+}
+// 다른 분이 지난 날의 끝 번호를 지운 답 바로 뒤에 온 같은 번호
+for (const text of ["삭제 02번", "02번 3000원 삭제", "수정 02번 금액 7000"]) await stage(async ({ send, names }) => {
+  await all(send, "a", ["생수 910원", "커피 3000원", "어제 저녁 8000원", "어제 빵 3000원"]); await send("b", "어제기록"); await send("a", "어제기록"); await send("b", "어제 삭제 02번");
+  eq([/^앞서 12월 23일 기록의 번호를 봐서 어느 날의 02번인지 몰라/.test(head(await send("a", text, { wait: 5000 }))), names()], [true, ["생수 910", "커피 3000", "저녁 8000"]], `다른 분이 어제 끝 번호를 지운 뒤의 ‘${text}’`);
+});
+// 무작위 대화 40개(1:1·두 사람의 단톡방, 웹에서 지우고 옮기고 고치기를 섞음): 번호로 지우거나 고친 기록은 이 대화가 그 번호로 마지막에 보인 기록이거나, 바로 앞에서 그 사람에게 물으며 보인 기록이다.
+{ let seed = 1910191, hits = 0, asks = 0; const wrong = [], next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, of = (list) => list[next(list.length)], OLD_DAY = "2026-12-23";
+  for (let talk = 0; talk < 40 && !wrong.length; talk += 1) await stage(async ({ send }, fx) => {
+    const had = new Set(fx.db.transactions.map((row) => row.id)), mine = () => fx.db.transactions.filter((row) => !had.has(row.id)), memos = ["생수", "커피", "택시", "김밥", "우유", "버스", "라면", "사과"], ways = next(3) ? ["a", "b"] : ["a 1:1"], shown = new Map(), asked = new Map(), log = [];
+    const go = async (who, text, wait = 1000) => {
+      const before = new Map(mine().map((row) => [row.id, { ...row }])), reply = await send(who, text, { wait }), body = bareReply(reply.text), now = new Map(mine().map((row) => [row.id, row])), held = /않았어요/.test(body); if (held) asks += 1;
+      const hit = [...before.values()].filter((row) => !now.has(row.id) || now.get(row.id).amount !== row.amount), said = /(?:삭제 (\d\d)번|(\d\d)번 [\d,]+원 삭제|수정 (\d\d)번 .+)$/.exec(text), no = Number(said?.[1] || said?.[2] || said?.[3] || 0);
+      log.push(`${who}: ${text} ⇒ ${body.split("\n")[0]}${hit.map((row) => ` 【${row.memo}】`).join("")}`);
+      if (no) for (const row of hit) { hits += 1; const key = `${row.transaction_date}#${no}`, seen = shown.get(key); if (seen !== row.id && asked.get(`${who}|${key}`) !== row.id && seen !== undefined) wrong.push([row.memo, ...log]); }
+      if (/🧾/.test(body)) for (const key of [...shown.keys()]) if (key.startsWith(/12월 23일/.test(body) ? OLD_DAY : DAY)) shown.delete(key);
+      for (const row of hit) if (!now.has(row.id)) for (const [key, id] of shown) if (id === row.id && key.endsWith(`#${no}`)) shown.delete(key);
+      for (const line of body.split("\n")) { const row = mine().find((item) => line.includes(item.memo)), numbers = [...line.matchAll(/(\d{2})번/g)]; if (!row || !numbers.length || /예\)|처럼 보내/.test(line)) continue; const key = `${row.transaction_date}#${Number(numbers.at(-1)[1])}`; if (held) asked.set(`${who}|${key}`, row.id); else shown.set(key, row.id); }
+    };
+    if (ways.length > 1) await go("b", "오늘기록");
+    for (let n = 4; n; n -= 1) await go(of(ways), `${next(3) ? "" : "어제 "}${memos.shift()} ${of([4500, 9000, 9000])}원`);
+    for (let step = 0; step < 8; step += 1) { const who = of(ways), day = next(4) ? "" : "어제 ", no = 1 + next(3), nn = `0${no}번`, rows = mine(), row = of(rows), won = rows.find((item) => item.id === shown.get(`${day ? OLD_DAY : DAY}#${no}`))?.amount || 9000, wait = of([1000, 5000, 25_000]);
+      switch (next(9)) {
+        case 0: case 1: await go(who, next(3) ? "오늘기록" : "어제기록"); break;
+        case 2: case 3: await go(who, `${day}삭제 ${nn}`, wait); break;
+        case 4: await go(who, `${day}${nn} ${won}원 삭제`, wait); break;
+        case 5: await go(who, `${day}${next(2) ? "지금 " : ""}수정 ${nn} ${of(["금액 7000", "7"])}`, wait); break;
+        case 6: await go(who, `${day}지금 삭제 ${nn}`); break;
+        default: if (row && next(3)) { log.push(`(웹 ${row.memo})`); if (next(2)) fx.db.transactions.splice(fx.db.transactions.indexOf(row), 1); else if (next(2)) row.transaction_date = row.transaction_date === DAY ? OLD_DAY : DAY; else row.amount = of([4500, 9000]); }
+      } }
+  });
+  eq([hits > 25, asks > 15, wrong.slice(0, 1)], [true, true, []], "무작위 대화에서 본 적이 있는 번호로 딴 기록이 바뀌지 않는다"); }
+// 다른 해의 날을 물을 때의 단추 이름은 14자 안이다.
+await stage(async ({ send }) => { await all(send, "a 1:1", ["생수 910원", "2025년 12월 23일 저녁 8000원", "2025년 12월 23일 기록"]); const answer = await send("a 1:1", "삭제 01번"); eq([/2025년/.test(answer.text), (answer.data?.template?.quickReplies || []).every((item) => item.label.length <= 14)], [true, true], "다른 해의 날을 묻는 답의 단추"); });
+
 // ── 4. 기억의 범위 ──
 const NOW = 1_800_000_000_000, rows = (...ids) => ids.map((id) => ({ id, amount: 1000 })), A = { room: "r1", userKey: "a", householdId: "h1" }, B = { ...A, userKey: "b" }, OLD = "2026-12-23";
 const realNow = Date.now, clock = (ms) => { Date.now = () => ms; };
@@ -552,17 +648,13 @@ fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y", "z")); rememberKak
 eq([ask(A, { rows: rows("y", "z", "v") }), ask(A, { seq: 2, rows: rows("y", "z", "v") }), ask(A, { seq: 3, rows: rows("y", "z", "v") }), ask(A, { seq: 3, rows: rows("y", "v", "w") })], [{ id: "x", seq: 0 }, { id: "y", seq: 1 }, null, { id: "v", seq: 2 }], "앞의 둘을 줄인 목록");
 // 수정 창에서 지운 기록
 fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y", "z")); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "x", amount: 1000 });
-eq([ask(A), ask(B), ask(B, { now: NOW + 21_000 }), ask(A, { rows: rows("z") }), ask(A, { amount: 1000 })], [null, { id: "x", seq: 0 }, null, { id: "y", seq: 0 }, { id: "x", seq: 0 }], "수정 창에서 지운 번호는 다음 번호의 기록이 이어받는다");
-rememberKakaoShownDeletedV229191(A, DAY, 3, { id: "z" }); eq([ask(A, { seq: 3, rows: rows("y", "w", "v") }), ask(B, { seq: 3, rows: rows("y", "z", "v") })], [null, { id: "z", seq: 2 }], "다음 번호를 본 적이 없으면 비운다");
-fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y")); clock(NOW + 600_000); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "x" }); eq(ask(A, { now: NOW + 600_001, rows: rows("v") }), null, "10분 지난 다음 번호는 쓰지 않는다");
-fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y", "z", "w", "u")); for (const id of ["x", "y", "z", "w"]) rememberKakaoShownDeletedV229191(A, DAY, 1, { id });
-eq([ask(A, { rows: rows("u") }), ask(A, { rows: rows("v") }), ask(A, { seq: 2, rows: rows("u", "v") })], [null, { id: "u", seq: 0 }, { id: "y", seq: 0 }], "창에서 네 번 지우면 지운 것을 건너 이어받는다");
-fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y", "z")); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "x" }); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "y" }); rememberKakaoShownNumberV229191(A, DAY, 2, { id: "y" }); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "z" });
-eq(ask(A, { rows: rows("v") }), { id: "y", seq: 0 }, "되살린 기록이 이어받는다");
-fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y")); rememberKakaoShownNumberV229191(A, DAY, 1, { id: "y" }, { id: "x" }); rememberKakaoShownListV229191(A, DAY, rows("z", "x")); rememberKakaoShownDeletedV229191(A, DAY, 1, { id: "z" });
-eq(ask(A, { rows: rows("v") }), { id: "x", seq: 0 }, "목록을 다시 보면 지운 기록을 새로 센다");
+eq([ask(A), ask(B), ask(B, { now: NOW + 21_000 }), ask(A, { rows: rows("z") }), ask(A, { amount: 1000 })], Array(5).fill({ id: "x", seq: 0 }), "수정 창에서 지운 번호는 이어받은 기록을 보인 적이 없어 누구에게나 묻는다");
+eq([ask(A, { rows: [] }), ask(A, { amount: 7 }), ask(A, { now: NOW + 600_001 })], [null, null, null], "그 번호가 이제 없거나 금액이 다르거나 10분이 지났으면 묻지 않는다");
+rememberKakaoShownDeletedV229191(A, DAY, 3, { id: "z" }); eq([ask(A, { seq: 3, rows: rows("y", "w", "v") }), ask(B, { seq: 3, rows: rows("y", "z", "v") })], [{ id: "z", seq: 0 }, { id: "z", seq: 2 }], "끝 번호를 지운 뒤 다른 기록이 그 번호가 됐다");
 fresh(); rememberKakaoShownListV229191(A, OLD, rows("p")); rememberKakaoShownDeletedV229191(A, OLD, 1, { id: "p" }); eq([ask(A, { bare: true }), ask(A), ask(A, { bare: true, seq: 2 })], [{ day: OLD, id: "", same: null }, null, null], "이어받은 기록을 모르는 다른 날 번호");
-fresh(); rememberKakaoShownListV229191(A, OLD, rows("p", "q")); rememberKakaoShownDeletedV229191(A, OLD, 1, { id: "p" }); eq(ask(A, { bare: true }), { day: OLD, id: "q", same: null }, "이어받은 기록을 아는 다른 날 번호");
+fresh(); rememberKakaoShownListV229191(A, OLD, rows("p", "q")); rememberKakaoShownDeletedV229191(A, OLD, 1, { id: "p" }); eq(ask(A, { bare: true }), { day: OLD, id: "", same: null }, "다음 번호를 봤어도 이어받은 기록은 짐작하지 않는다");
+fresh(); rememberKakaoShownListV229191(A, OLD, rows("p", "q")); rememberKakaoShownNumberV229191(B, OLD, 2, null, { id: "q", amount: 1000 }); eq([ask(A, { bare: true, seq: 2 }), ask(A, { bare: true, seq: 2, amount: 1000 }), ask(A, { bare: true, seq: 2, amount: 7 }), ask(A, { seq: 2 })], [{ day: OLD, id: "q", same: null }, { day: OLD, id: "q", same: null }, null, null], "다른 분이 그날 끝 번호를 지웠다");
+fresh(); rememberKakaoShownListV229191(A, DAY, rows("x")); rememberKakaoShownListV229191(A, OLD, rows("p")); eq([ask(A, { bare: true, amount: 1000, rows: rows("x") }), ask(A, { bare: true, amount: 7, rows: rows("x") }), ask(A, { bare: true, amount: 1000, rows: rows("p") })], [{ day: OLD, id: "p", same: null }, null, { id: "x", seq: 0 }], "두 날의 같은 번호가 금액도 같다");
 // 물은 답에 보인 기록: 물은 사람·대화·가계부·날짜·번호·기록이 모두 같고 10분 안일 때만이다. 본 번호의 기억은 그대로다.
 fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y")); rememberKakaoAskedNumberV229191(A, DAY, 1, { id: "y" });
 const same = (who, date = DAY, seq = 1, id = "y", now = NOW + 5000, erase = false) => useKakaoAskedNumberV229191(who, date, seq, id ? { id } : null, erase, now);
@@ -572,15 +664,11 @@ eq(ask(A), { id: "x", seq: 0 }, "물은 답은 본 번호의 기억을 바꾸지
 eq(same(A, DAY, 1, "y", NOW + 5000, true), false, "고치는지 물은 답은 지우는 말에 쓰지 않는다");
 rememberKakaoAskedNumberV229191(A, DAY, 1, { id: "y" }, true); eq([1, 2].map(() => same(A, DAY, 1, "y", NOW + 5000, true)).concat(same(A)), [true, false, true], "지우는지 물은 답은 한 번만 쓰고, 고치는지 물은 답은 남는다");
 rememberKakaoAskedNumberV229191(A, DAY, 1, { id: "z" }); eq([same(A), same(A, DAY, 1, "z")], [false, true], "다시 물으면 나중에 보인 기록이다");
-// 보인 적이 있는 기록인가: 그 대화·그날·그 금액으로 10분 안에 보인 것만이다(번호는 달라도 된다).
+// 번호와 금액만 적은 말: 그 대화가 마지막으로 그 번호에 보인 바로 그 기록·그 금액일 때만이다(10분 안).
 fresh(); rememberKakaoShownListV229191(A, DAY, rows("x", "y"));
-const known = (who, date = DAY, id = "y", amount = 1000, now = NOW + 5000) => kakaoShownKnownV229191(who, date, { id, amount }, { rows: rows("x", "y"), now });
-eq([known(A), known(B), known({ ...A, room: "r2" }), known({ ...A, householdId: "h2" }), known(A, OLD), known(A, DAY, "z"), known(A, DAY, ""), known(A, DAY, "y", 2000), known(A, DAY, "y", 1000, NOW + 600_001), kakaoShownKnownV229191(A, DAY, null)], [true, true, false, false, false, false, false, false, false, false], "보인 적이 있는 기록");
-// 같은 금액으로 보인 다른 기록이 그날 목록에서 사라졌으면 어느 것인지 모른다. 그 번호로 보인 기록이거나, 이 대화가 지운 것이거나, 금액이 다르거나, 아직 목록에 있으면 묻지 않는다.
-{ const at = (seq, list, id = "y") => kakaoShownKnownV229191(A, DAY, { id, amount: 1000 }, { seq, rows: list }), start = (...ids) => { fresh(); rememberKakaoShownListV229191(A, DAY, rows(...ids)); };
-  start("x", "y"); const gone = [at(1, rows("y")), at(2, rows("v", "y")), at(3, rows("x", "v", "y"))]; rememberKakaoShownNumberV229191(A, DAY, 1, { id: "y", amount: 1000 }, { id: "x", amount: 1000 }); gone.push(at(3, rows("v", "w", "y")));
-  start("x", "y"); rememberKakaoShownNumberV229191(A, DAY, 3, { id: "x", amount: 1000 }); rememberKakaoShownNumberV229191(A, DAY, 1, { id: "y", amount: 1000 }, { id: "x", amount: 1000 }); gone.push(at(4, rows("v", "w", "u", "y")));
-  start("x", "y"); rememberKakaoShownNumberV229191(A, DAY, 1, { id: "x", amount: 7 }); gone.push(at(1, rows("y"))); eq(gone, [false, true, true, true, true, true], "같은 금액으로 보인 다른 기록"); }
+const known = (who, { date = DAY, id = "y", amount = 1000, seq = 2, now = NOW + 5000 } = {}) => kakaoShownKnownV229191(who, date, id ? { id, amount } : null, seq, now);
+eq([known(A), known(B), known({ ...A, room: "r2" }), known({ ...A, householdId: "h2" }), known(A, { date: OLD }), known(A, { seq: 1 }), known(A, { seq: 3 }), known(A, { id: "z" }), known(A, { id: "" }), known(A, { amount: 2000 }), known(A, { now: NOW + 600_001 })], [true, true, ...Array(9).fill(false)], "그 번호로 보인 기록");
+rememberKakaoShownNumberV229191(A, DAY, 1, { id: "y", amount: 1000 }, { id: "x", amount: 1000 }); eq([known(A, { seq: 1 }), known(A, { seq: 2 })], [true, true], "당겨진 뒤 그 번호로 보였다");
 // 10분이 지난 것은 다음에 적을 때 지운다(쓰지 않는 대화도).
 fresh(); for (const who of [A, { ...A, room: "r2" }]) { rememberKakaoShownListV229191(who, OLD, rows("p", "q")); rememberKakaoShownDeletedV229191(who, OLD, 1, { id: "p", amount: 7 }); rememberKakaoAskedNumberV229191(who, OLD, 2, { id: "q" }); }
 clock(NOW + 300_000); rememberKakaoShownNumberV229191(A, OLD, 9, { id: "s", amount: 5 }); clock(NOW + 600_000); rememberKakaoShownNumberV229191(A, DAY, 1, { id: "x", amount: 1 });
@@ -644,67 +732,67 @@ Amount,Status | 12000,Refund declined ⇒ 12000
 금액 | -12000 | -9000 | 8000 ⇒ 12000 / 9000 / +8000
 Subtotal,Tax,Total | 10000,1000,11000 ⇒ 10000
 # 낸 돈이 아닌 칸을 골랐던 표
-할인금액,청구금액 | 1500,10500 ⇒ 10500
-할인금액,청구금액 | 0,10500 ⇒ 10500
+할인금액,청구금액 | 1500,10500 ⇒ 10500?
+할인금액,청구금액 | 0,10500 ⇒ 10500?
 할인금액,청구금액 | 1500,0 ⇒ 1500?
-청구금액(원),할인금액(원) | 10500,1500 ⇒ 10500
-청구금액,할인금액(원) | 10500,1500 ⇒ 10500
+청구금액(원),할인금액(원) | 10500,1500 ⇒ 10500?
+청구금액,할인금액(원) | 10500,1500 ⇒ 10500?
 할인금액,이용금액,청구금액 | 1500,12000,10500 ⇒ 12000?
-할인금액,이용금액,청구금액 | 1500,12000,12000 ⇒ 12000
-할인금액,포인트금액,이용금액 | 100,200,12000 ⇒ 12000
-할인금액,수수료금액,출금액 | 100,500, ⇒ 500
+할인금액,이용금액,청구금액 | 1500,12000,12000 ⇒ 12000?
+할인금액,포인트금액,이용금액 | 100,200,12000 ⇒ 12000?
+할인금액,수수료금액,출금액 | 100,500, ⇒ 100?
 할인금액,이용금액(해외) | 100,12000 ⇒ 12000?
 할인금액,청구금액 | 1500,12.5 ⇒ 1500?
 할인금액,청구금액 | -1500,-10500 ⇒ +10500?
-봉사료금액,부가세금액,합계금액 | 500,1000,11500 ⇒ 11500
-이용금액(원),수수료금액(원) | 10000,500 ⇒ 10000
+봉사료금액,부가세금액,합계금액 | 500,1000,11500 ⇒ 11500?
+이용금액(원),수수료금액(원) | 10000,500 ⇒ 10000?
 수수료금액,이용금액,청구금액 | 500,10000,10500 ⇒ 10000?
-취소금액,이용금액 | 0,50000 ⇒ 50000
+취소금액,이용금액 | 0,50000 ⇒ 50000?
 취소금액,이용금액 | 50000,0 ⇒ 50000?
-Tax Amount,Total | 1000,11000 ⇒ 11000
+Tax Amount,Total | 1000,11000 ⇒ 11000?
 # 외국 돈을 골랐던 표
-통화,승인금액,원화금액 | USD,100,145000 ⇒ 145000
+통화,승인금액,원화금액 | USD,100,145000 ⇒ 145000?
 통화,승인금액,원화금액 | ,100,145000 ⇒ 100?
 통화,현지금액,이용금액 | ,20,29000 ⇒ 29000?
 이용금액,비고 | 5000,승인취소 ⇒ 5000?
-통화,해외승인금액,원화금액 | USD,100,145000 ⇒ 145000
+통화,해외승인금액,원화금액 | USD,100,145000 ⇒ 145000?
 통화,승인금액,원화금액 | USD,100, ⇒ x ambiguous_amount
 통화,승인금액,원화금액 | USD,100,0 ⇒ 100?
 통화,할인금액,이용금액 | USD,10,100 ⇒ x ambiguous_amount
-해외승인금액,원화금액 | 100,145000 ⇒ 145000
+해외승인금액,원화금액 | 100,145000 ⇒ 145000?
 승인금액,원화금액 | 100,145000 ⇒ 100?
-승인금액(VND),원화금액 | 35000,1890 ⇒ 1890
-이용금액(VND),해외이용금액(단위:원) | 35000,1890 ⇒ 1890
+승인금액(VND),원화금액 | 35000,1890 ⇒ 1890?
+이용금액(VND),해외이용금액(단위:원) | 35000,1890 ⇒ 1890?
 현지금액,이용금액 | 20,29000 ⇒ 29000?
 현지금액,이용금액 | 20.15,29000 ⇒ 29000?
 현지금액,원화금액 | 20.15,29000 ⇒ 29000
 현지금액,청구금액 | 20,0 ⇒ 20?
 현지금액,청구금액,통화 | 20000,0,KRW ⇒ 20000
 이용금액($),이용금액 | 20, ⇒ x ambiguous_amount
-이용금액($),이용금액 | 0.00,29000 ⇒ 29000
+이용금액($),이용금액 | 0.00,29000 ⇒ 29000?
 이용금액($),통화 | 12000,KRW ⇒ 12000
 금액($) | 12 ⇒ x ambiguous_amount
 이용금액(원/$),통화 | 12,USD ⇒ x ambiguous_amount
 해외승인금액,승인금액 | 12,15000 ⇒ 15000?
 해외승인금액,승인금액 | 15000,15000 ⇒ 15000
 해외승인금액,승인금액,통화 | 15000,14000,KRW ⇒ 15000?
-해외이용금액,이용금액 | 0,15000 ⇒ 15000
+해외이용금액,이용금액 | 0,15000 ⇒ 15000?
 수수료금액($),출금액 | 5, ⇒ x ambiguous_amount
 해외금액,금액 | -5,12000 | -7,9000 | -3,8000 ⇒ 12000? / 9000? / 8000?
-할인금액,금액 | -500,12000 | -700,9000 | -300,8000 ⇒ 12000 / 9000 / 8000
-할인금액,금액 | 500,-12000 | 700,-9000 | 300,8000 ⇒ 12000 / 9000 / +8000
+할인금액,금액 | -500,12000 | -700,9000 | -300,8000 ⇒ 12000? / 9000? / 8000?
+할인금액,금액 | 500,-12000 | 700,-9000 | 300,8000 ⇒ 12000? / 9000? / +8000?
 할인금액,결제금액 | -500,12000 | -700,9000 | -300,8000 ⇒ 12000 / 9000 / 8000
 # 표시와 값이 섞인 칸
 입금액,이용금액($) | 100,12000 ⇒ +100
 통화,입금액,이용금액($) | ,12.5,12.5 ⇒ x invalid_amount
 입금액,수수료금액($) | -,12000 ⇒ x ambiguous_amount
-해외승인금액,출금액 | -,100 ⇒ 100
+해외승인금액,출금액 | -,100 ⇒ 100?
 현지금액,출금액 | 100,- ⇒ 100?
 수수료금액(원),원화금액,통화 | 9000,12000,USD ⇒ 12000
 할인금액(원),청구금액,이용금액 | 12000,12000,확인 ⇒ 12000?
 할인금액(원),수수료금액($),이용금액 | -,9000,12.5 ⇒ x invalid_amount
 할인금액,할인금액(원),이용금액,해외이용금액 | 12000,0,,-12000 ⇒ +12000?
-수수료금액(원),할인금액(원),입금액 | 9000,-,- ⇒ 9000
+수수료금액(원),할인금액(원),입금액 | 9000,-,- ⇒ x invalid_amount
 이용금액($),청구금액 | 12.5,100 ⇒ 100?
 이용금액($) | 확인 ⇒ x ambiguous_amount
 KRW Amount,원화금액,청구금액 | 9000,100,9000 ⇒ 100
@@ -720,12 +808,12 @@ Total inc VAT,Amount | 12000,10000 ⇒ 12000
 Total plus Tax,Amount | 11000,10000 ⇒ 10000?
 부가세합계금액,이용금액 | 11000,10000 ⇒ 10000?
 할인가 금액,이용금액 | 9000,10000 ⇒ 10000?
-할인금액,이용금액 | 5000,10000 ⇒ 10000
+할인금액,이용금액 | 5000,10000 ⇒ 10000?
 할인금액,이용금액 | 5001,10000 ⇒ 10000?
 할인적용금액,이용금액 | 1500,12000 ⇒ 1500?
-후불교통 할인금액,이용금액 | 1500,12000 ⇒ 12000
+후불교통 할인금액,이용금액 | 1500,12000 ⇒ 12000?
 # 외화 통장의 입금 줄
-통화,출금액,입금액,원화금액 | USD,20,0,29000 | USD,0,100,145000 | KRW,0,5000,5000 ⇒ 29000 / +100? / +5000
+통화,출금액,입금액,원화금액 | USD,20,0,29000 | USD,0,100,145000 | KRW,0,5000,5000 ⇒ 29000? / +100? / +5000
 통화,출금액,입금액(원) | USD,0,145000 ⇒ +145000
 입금액($),원화금액 | 100,145000 ⇒ +100?
 # 국내와 해외를 함께 적은 제목은 표시가 없는 제목이다
@@ -742,35 +830,35 @@ Amount without Tax,Amount | 10000,11000 ⇒ 10000
 수수료 + 결제금액,이용금액 | 10500,10000 ⇒ 10500
 결제금액-할인금액,이용금액 | 9000,10000 ⇒ 9000
 Amount - Discount,Total | 9000,10000 ⇒ 9000
-할인-금액,이용금액 | 1000,10000 ⇒ 10000
-Discount-Amount,Total | 1000,10000 ⇒ 10000
-수수료+부가세금액,이용금액 | 1000,10000 ⇒ 10000
+할인-금액,이용금액 | 1000,10000 ⇒ 10000?
+Discount-Amount,Total | 1000,10000 ⇒ 10000?
+수수료+부가세금액,이용금액 | 1000,10000 ⇒ 10000?
 할인결제금액,이용금액 | 9000,10000 ⇒ 9000?
 할인이용금액,이용금액 | 0,10000 ⇒ 10000?
 포인트결제금액,이용금액 | 3000,10000 ⇒ 3000?
-취소이용금액,이용금액 | 3000,10000 ⇒ 10000
+취소이용금액,이용금액 | 3000,10000 ⇒ 10000?
 # 통장의 입금·출금 칸은 바꾸지 않는다
 입금액,출금액(해외),원화평가금액,잔액 | 0,5000,10000,90000 ⇒ 5000
 입금액,출금액,원화평가금액,잔액 | 0,5000,10000,90000 ⇒ 5000
-할인금액,원화평가금액 | 1500,29000 ⇒ x missing_amount,ambiguous_amount
+할인금액,원화평가금액,이용금액 | 1500,29000, ⇒ 29000
 통화,승인금액,원화평가금액 | USD,100,145000 ⇒ 145000?
-출금액($),원화금액 | 20,29000 ⇒ 29000
-통화,출금액,원화금액 | USD,20,29000 ⇒ 29000
+출금액($),원화금액 | 20,29000 ⇒ 29000?
+통화,출금액,원화금액 | USD,20,29000 ⇒ 29000?
 # 낸 돈의 칸을 읽지 못했으면 수수료로 대신하지 않는다
 할인금액,이용금액,청구금액,수수료금액 | 0,12000,정산중,500 ⇒ 12000?
 할인금액,이용금액,수수료금액 | 0,정산중,500 ⇒ x invalid_amount
 할인금액,이용금액,수수료금액 | 1500,정산중,500 ⇒ 1500?
 수수료금액,이용금액 | 500,정산중 ⇒ 500?
 # 외국 돈 수수료로 대신하지 않는다
-할인금액,수수료금액($) | 1500,5 ⇒ x missing_amount,ambiguous_amount
-통화,할인금액,수수료금액 | USD,1500,5 ⇒ x missing_amount,ambiguous_amount
-통화,할인금액 | USD,1500 ⇒ 1500?
+할인금액,수수료금액($),이용금액 | 1500,5, ⇒ 1500?
+통화,할인금액,수수료금액,이용금액 | USD,1500,5,0 ⇒ x ambiguous_amount
+통화,할인금액,이용금액 | USD,1500,0 ⇒ x ambiguous_amount
 # ‘매입금액’·‘매출금액’ 은 통장의 입금·출금이 아니다
-해외매입금액,원화금액 | 20,29000 ⇒ 29000
-통화,매입금액,원화금액 | USD,20,29000 ⇒ 29000
+해외매입금액,원화금액 | 20,29000 ⇒ 29000?
+통화,매입금액,원화금액 | USD,20,29000 ⇒ 29000?
 매입금액,원화금액 | 20,29000 ⇒ 20?
 할인매입금액,이용금액 | 1500,12000 ⇒ 1500?
-취소매출금액,이용금액 | 3000,12000 ⇒ 12000
+취소매출금액,이용금액 | 3000,12000 ⇒ 12000?
 매입금액,청구금액 | 12000,11000 ⇒ 12000
 매출금액(할인),이용금액 | 12000,11000 ⇒ 12000
 할인금액,수수료금액(원) | 0,500 ⇒ 500
@@ -787,10 +875,15 @@ Discount-Amount,Total | 1000,10000 ⇒ 10000
 이용금액,취소여부 | -12000,Y | 9000,N | 50000,N ⇒ +12000? / 9000 / 50000
 이용금액 | -12000 | -9000 | 8000 | 7000 | 6000 ⇒ +12000? / +9000? / 8000 / 7000 / 6000
 이용금액,취소여부 | -12000,N | -9000,N | -7000,Y | -6000,Y | 1000,N | 2000,N | 3000,N | 4000,N ⇒ 12000? / 9000? / +7000? / +6000? / +1000? / +2000? / +3000? / +4000?
-구분,이용금액,취소여부 | 지출,-12000,N | ,-9000,Y | ,50000,N ⇒ 12000 / +9000? / +50000?
+구분,이용금액,취소여부 | 지출,-12000,N | ,-9000,Y | ,50000,N ⇒ 12000? / +9000? / +50000?
 입금액,이용금액,취소여부 | ,-12000,N | ,-9000,Y | 50000,,N ⇒ 12000? / +9000? / +50000
 이용금액,취소여부 | -12000,N | -9000,N | -8000,Y | 7000,N ⇒ 12000 / 9000 / +8000? / +7000
-할인금액,이용금액,청구금액 | 100,-12000,-11000 | 100,-9000,-8000 | ,8000, ⇒ +12000? / +9000? / 8000
+할인금액,이용금액,청구금액 | 100,-12000,-11000 | 100,-9000,-8000 | ,8000, ⇒ +12000? / +9000? / 8000?
+할인금액,이용금액,청구금액 | 100,-12000,-11000 | 100,-9000,-8000 | ,8000, | ,7000, | ,6000, ⇒ +12000? / +9000? / 8000 / 7000 / 6000
+할인금액,금액 | 6000,-10000 | 12000,-20000 | 0,50000 ⇒ +10000? / +20000? / 50000?
+할인금액,금액 | 1000,-10000 | 2000,-20000 | 0,50000 ⇒ 10000? / 20000? / +50000?
+할인금액,금액 | 6000,-10000 | 1000,-20000 | 1000,-30000 | 0,50000 ⇒ 10000? / 20000? / 30000? / +50000?
+할인금액,금액,구분 | 6000,-10000, | 12000,-20000, | 0,50000,입금 ⇒ +10000? / +20000? / +50000?
 이용금액,승인상태 | 10000,취소(거절) | 13000,취소(실패) ⇒ 10000 / 13000
 이용금액,승인상태 | 13000,일부취소 | 14000,부분승인취소 | 16000,승인부분취소 ⇒ 13000? / 14000? / 16000?
 이용금액,부분취소여부 | 30000,Y | 20000,N ⇒ 30000? / 20000
@@ -810,22 +903,49 @@ Discount-Amount,Total | 1000,10000 ⇒ 10000
 승인금액,승인/취소 | 50000,취소 ⇒ 50000?
 승인금액,승인/취소 | 50000,승인 ⇒ 50000
 승인금액,상태 | -50000,취소 ⇒ +50000?
+# 0·1 만 적힌 ‘승인/취소’ 칸은 어느 쪽이 취소인지 모른다. 빈 날짜를 채운 값은 취소일이 아니다
+이용금액,승인/취소 | 12000,1 | 9000,0 | 8000,Y ⇒ 12000 / 9000 / 8000
+이용금액,취소일 | 12000,0001-01-01 | 9000,1970-01-01 | 8000,1900-1-1 | 7000,2999-12-31 | 6000,19700101 ⇒ 12000 / 9000 / 8000 / 7000 / 6000
+# 읽지 못한 할인·세금 칸 때문에 외화나 취소한 돈을 고르지 않는다
+할인금액,이용금액,승인금액($) | 없음,145000,100 ⇒ x invalid_amount
+통화,부가세금액,이용금액(단위:원),승인금액 | USD,면세,145000,100 ⇒ x ambiguous_amount
+할인금액,이용금액,취소승인금액 | 없음,12000,50000 ⇒ x invalid_amount
+할인금액,청구금액,승인금액 | 없음,12000,10500 ⇒ x invalid_amount
+# ‘세금’ 이 글자로만 들어 있는 금액
+면세금액,수수료금액,이용금액 | 12000,500,0 ⇒ 12000
+월세금액,수수료금액,이용금액 | 500000,500,0 ⇒ 500000
+부가세합계금액,수수료금액,이용금액 | 11000,500,0 ⇒ 11000?
+Total plus Tax,Fee Amount,Amount | 11000,500,0 ⇒ 11000?
+Amount to Try,Total | 12000, ⇒ 12000
+# 지출이라고 적힌 음수 줄도 파일의 부호 규칙을 정하지 못했으면 확인할 줄이다
+입금액,출금액,취소여부 | ,-12000,N | ,-9000,Y | 50000,,N ⇒ 12000? / +9000? / +50000
+구분,이용금액,취소여부 | 지출,-12000,N | 지출,-9000,Y | 일시불,50000,N ⇒ 12000? / +9000? / +50000?
 `.split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split(" ⇒ "));
 await withClock("2026-12-26", async () => {
   for (const [table, want] of statements) { const [head, ...lines] = table.split(" | "); eq(readRows(`${HEAD}${head}\n${lines.map((line, index) => `2026-12-${24 - index},테스트상점,${line}`).join("\n")}`), want, `명세서 ${table}`); }
   // 낸 돈이 아닌 금액 열은 낱말마다 앞에 두고 본다(왼쪽의 값이 먼저였다).
-  for (const word of ["할인", "적립", "포인트", "쿠폰", "마일리지", "캐시백", "페이백", "리워드", "혜택", "차감", "감면", "부가세", "부가가치세", "세액", "세금", "봉사료", "수수료", "취소", "부분취소", "환불", "누적", "한도", "잔여", "VAT"]) eq(readRows(`${HEAD}${word}금액,이용금액\n${LINE}120,12000`), /취소$|환불/.test(word) ? "12000?" : "12000", `${word}금액은 낸 돈이 아니다`);
-  for (const word of ["Discount", "Points", "Reward", "Cashback", "Cash back", "Coupon", "VAT", "Tax", "Fee", "Refund", "Cancelled", "discount_", "discount"]) eq(readRows(`${HEAD}${word}${word === "discount" ? "Amount" : " Amount"},Amount\n${LINE}120,12000`), "12000", `${word} Amount`);
+  for (const word of ["할인", "적립", "포인트", "쿠폰", "마일리지", "캐시백", "페이백", "리워드", "혜택", "차감", "감면", "부가세", "부가가치세", "세액", "세금", "봉사료", "수수료", "취소", "부분취소", "환불", "누적", "한도", "잔여", "VAT"]) eq(readRows(`${HEAD}${word}금액,이용금액\n${LINE}120,12000`), "12000?", `${word}금액은 낸 돈이 아니다`);
+  // 확인 없이 골라지는 줄은 앞 판(다시 보지 않는 해석)도 같은 금액·구분으로 읽은 줄이다 — 위의 표와 무작위 표 1,500장.
+  const rowsOf = (text, options = {}) => new Map(parseFlexibleImportRecords(text, "house-home", "user-bin", { source: "my_import", ...options }).accepted.map(({ row_number: at, row }) => [at, [row.type, row.amount, row._import_needs_confirmation]]));
+  const unlike = (text) => { const before = rowsOf(text, { plainMoney: true }); return [...rowsOf(text)].filter(([at, [type, won, ask]]) => !ask && (before.get(at)?.[0] !== type || before.get(at)?.[1] !== won)).map(([at]) => `${at}행 ${text}`); };
+  for (const [table] of statements) { const [head, ...lines] = table.split(" | "); eq(unlike(`${HEAD}${head}\n${lines.map((line) => LINE + line).join("\n")}`), [], `앞 판과 다른 금액은 확인할 줄 ${table}`); }
+  { let seed = 4191, wrong = [], seen = 0; const next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, of = (list) => list[next(list.length)];
+    const front = ["", "", "할인", "부가세", "면세", "취소", "해외", "현지", "원화", "수수료", "할인후", "최종", "입", "출", "매입"], back = ["금액", "이용금액", "승인금액", "청구금액", "합계금액", "금액(원)", "금액($)", "금액(VND)", "대금"], side = [["통화", ["USD", "KRW", ""]], ["승인상태", ["정상", "취소", ""]], ["취소여부", ["Y", "N", ""]], ["구분", ["지출", "수입", "일시불", ""]], ["취소금액", ["0", "", "5000"]]];
+    const value = () => { const n = next(12); return n < 8 ? String((next(3) ? 1 : -1) * (1 + next(9)) * of([100, 500, 1000, 5000])) : of(["", "0", "없음", "-", "정산중", "$5"]); };
+    for (let n = 0; n < 1500; n += 1) { const list = Array.from({ length: 1 + next(4) }, () => [of(front) + of(back)]); if (next(2)) list.splice(next(list.length + 1), 0, of(side)); if (next(3) === 0) list.push(of(side)); if (new Set(list.map(([name]) => name)).size < list.length) continue;
+      const text = `${HEAD}${list.map(([name]) => name).join()}\n${Array.from({ length: 1 + next(5) }, () => LINE + list.map(([, values]) => (values ? of(values) : value())).join()).join("\n")}`; seen += [...rowsOf(text).values()].filter(([, , ask]) => !ask).length; wrong.push(...unlike(text)); }
+    eq([seen > 800, wrong.slice(0, 2)], [true, []], "무작위 표에서 확인 없이 골라진 줄은 앞 판과 같은 금액·구분"); }
+  for (const word of ["Discount", "Points", "Reward", "Cashback", "Cash back", "Coupon", "VAT", "Tax", "Fee", "Refund", "Cancelled", "discount_", "discount"]) eq(readRows(`${HEAD}${word}${word === "discount" ? "Amount" : " Amount"},Amount\n${LINE}120,12000`), "12000?", `${word} Amount`);
   for (const code of ["$", "＄", "€", "￡", "¥", "CNY", "RMB", "GBP", "HKD", "TWD", "THB", "VND", "PHP", "SGD", "AUD", "CAD", "CHF", "IDR", "MYR", "KHR", "위안", "파운드", "바트", "프랑", "페소", "루피", "엔", "동", "단위:엔"]) { eq(readRows(`${HEAD}이용금액(${code}),청구금액(원)\n${LINE}100,19000`), "19000", `이용금액(${code}) 옆의 원화 금액`); eq(readRows(`${HEAD}이용금액(${code}),이용금액\n${LINE}100,19000`), "19000?", `이용금액(${code}) 옆의 표시 없는 금액`); }
   for (const won of ["(원)", "( 원 )", "（원）", "[원]", "(단위:원)", "(단위: 원)", "(원화)", "(KRW)", "(₩)", "(￦)"]) eq(readRows(`${HEAD}해외승인금액${won},이용금액(VND)\n${LINE}1890,35000`), "1890", `해외승인금액${won} 은 원화다`);
   // 여러 줄 — 줄마다 따로 본다.
   eq(readRows(`${HEAD}이용금액,할인금액,승인상태\n${LINE}12000,1000,정상\n${LINE}13000,0,취소\n2026-12-23,테스트가게,9000,,정상`), "12000 / 13000? / 9000", "취소인 줄만 확인할 줄");
   const why = (head, line) => parseFlexibleImportRecords(`${HEAD}${head}\n${LINE}${line}`, "house-home", "user-bin", { source: "my_import" }).accepted[0]?.warnings;
-  eq([why("승인금액,취소여부", "50000,Y"), why("할인금액,이용금액,청구금액", "1500,12000,10500"), why("할인금액,청구금액", "1500,0"), why("현지금액,이용금액", "20,29000"), why("할인금액,청구금액", "1500,10500")], [["취소 거래입니다. 원거래·취소 금액과 구분을 확인한 뒤 직접 선택하세요."], ["낸 돈으로 볼 금액 열이 둘 이상이라 앞의 값을 넣었습니다. 확인 후 저장하세요."], ["할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 확인 후 저장하세요."], ["외화로 결제한 금액일 수 있어 원화 금액인지 확인이 필요합니다. 확인 후 저장하세요."], []], "확인할 줄의 까닭");
+  eq([why("승인금액,취소여부", "50000,Y"), why("할인금액,이용금액,청구금액", "1500,12000,10500"), why("할인금액,청구금액", "1500,0"), why("현지금액,이용금액", "20,29000"), why("할인금액,청구금액", "1500,10500")], [["취소 거래입니다. 원거래·취소 금액과 구분을 확인한 뒤 직접 선택하세요."], ["낸 돈으로 볼 금액 열이 둘 이상이라 앞의 값을 넣었습니다. 확인 후 저장하세요."], ["할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 확인 후 저장하세요."], ["외화로 결제한 금액일 수 있어 원화 금액인지 확인이 필요합니다. 확인 후 저장하세요."], ["할인·세금이나 외화로 보이는 열 대신 다른 금액 열을 읽었습니다. 확인 후 저장하세요."]], "확인할 줄의 까닭");
   // 사용자가 직접 연결한 열은 그대로 따른다.
   const link = (field, index) => ({ mappingDelta: [{ section: 1, column_index: index, field }] }), table = `${HEAD}할인금액,청구금액,비고\n${LINE}1500,10500,메모`;
   const three = `${HEAD}할인금액,포인트금액,이용금액\n${LINE}100,200,12000`, won = `${HEAD}현지금액,원화금액\n${LINE}20,29000`;
-  eq([readRows(table), readRows(table, link("ignore", 3)), readRows(table, link("ignore", 2)), readRows(three, link("ignore", 2)), readRows(three, { mappingDelta: [["expense", 2], ["ignore", 3], ["ignore", 4]].flatMap(([field, index]) => link(field, index).mappingDelta) }), readRows(won, link("ignore", 3)), readRows(`${HEAD}이용금액,취소여부\n${LINE}50000,Y`, link("ignore", 3))], ["10500", "1500", "10500", "12000", "100", "20", "50000"], "직접 연결한 열");
+  eq([readRows(table), readRows(table, link("ignore", 3)), readRows(table, link("ignore", 2)), readRows(three, link("ignore", 2)), readRows(three, { mappingDelta: [["expense", 2], ["ignore", 3], ["ignore", 4]].flatMap(([field, index]) => link(field, index).mappingDelta) }), readRows(won, link("ignore", 3)), readRows(`${HEAD}이용금액,취소여부\n${LINE}50000,Y`, link("ignore", 3))], ["10500?", "1500", "10500", "12000?", "100", "20", "50000"], "직접 연결한 열");
   const lone = `${HEAD}할인금액,이용금액,비고\n${LINE}1500,0,메모`;
   eq([readRows(lone, link("ignore", 4)), readRows(lone)], ["1500?", "1500?"], "금액이 아닌 열만 바꾸면 여전히 확인");
   // 제목 차례와 값을 섞은 표 2,400장: 앞 판(다시 보지 않는 해석)이 보통 칸이나 입금·출금 칸에서 읽은 금액은 다른 금액으로 바꾸지 않는다.
@@ -843,7 +963,7 @@ await withClock("2026-12-26", async () => {
       rows.forEach(([won, off], at) => { if (off) { if (!/\?$/.test(got[at])) wrong.push(`취소 ${JSON.stringify(rows)}`); if (won > 0) k += 1; return; } const same = got[at] === plain[at] && got[at] === without[k]; k += 1; if (/\?$/.test(got[at])) asked += 1; else { sure += 1; if (!same) wrong.push(`${won} ${got[at]} ${JSON.stringify(rows)}`); } }); }
     eq([sure > 1000, asked > 300, wrong.slice(0, 2)], [true, true, []], "취소 줄이 섞인 파일의 구분"); }
   // 백업 표 뒤에 이어 붙인 명세서도 명세서로 본다.
-  eq(readRows("날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-12-24,수입,1500,급여,월급,현금,,,r1\n\n이용일,가맹점,할인금액,이용금액\n2026-12-24,서점,-500,12000\n2026-12-23,문구점,-700,9000"), "+1500 / 12000 / 9000", "백업 표 뒤의 명세서");
+  eq(readRows("날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-12-24,수입,1500,급여,월급,현금,,,r1\n\n이용일,가맹점,할인금액,이용금액\n2026-12-24,서점,-500,12000\n2026-12-23,문구점,-700,9000"), "+1500 / 12000? / 9000?", "백업 표 뒤의 명세서");
   // 이 앱이 내보낸 백업은 다시 보지 않는다.
   const backup = "날짜,구분,금액,분류,내용,결제수단,지출자,출처,기록ID\n2026-12-24,지출,1500,식비,승인취소,현금,,,r1"; eq(readRows(backup), "1500", "백업 표");
   // 표시가 없는 보통 제목만 있는 표는 어느 칸 차례로도 운영판이 고른 칸 그대로다(확인할 줄로도 바꾸지 않는다).
@@ -851,7 +971,7 @@ await withClock("2026-12-26", async () => {
   for (const first of plain) for (const second of plain) if (first !== second) eq(/\?/.test(readRows(`${HEAD}${first},${second}\n${LINE}12000,`)), false, `보통 제목 ${first},${second}`);
 });
 const col = (header) => { const { role, mark, cancel } = importStatementColumnV229191(header); return [role, mark, cancel].join("/"); };
-for (const [header, want] of [["할인금액", "aside//"], ["할인후금액", "//"], ["할인된금액", "//"], ["할인 전 금액", "//"], ["할인전체금액", "aside//"], ["부가세포함금액", "//"], ["결제금액(부가세 별도)", "//"], ["공급가액(부가세 제외)", "//"], ["입금액(캐시백)", "//"], ["캐시백입금액", "//"], ["포인트 지출", "//"], ["과세금액", "//"], ["세금계산서금액", "//"], ["Net amount after discount", "//"], ["Amount incl. VAT", "//"], ["Taxi fare", "//"], ["Appointment", "//"], ["수수료(해외)", "fee/abroad/"], ["수수료포함금액", "//"], ["Coffee", "//"], ["금액(원)", "/won/"], ["금액(원/$)", "//"], ["결제금액($/원)", "//"], ["지원금액", "//"], ["엔터금액", "//"], ["금액(엔)", "/foreign/"], ["이동금액", "//"], ["(할인금액)", "aside//"], ["승인상태", "//status"], ["상태(승인/취소)", "//status"], ["취소여부", "aside//cancel"], ["승인/취소", "//cancel"], ["취소금액", "aside//when"], ["승인취소일자", "//"], ["취소수수료", "aside//"], ["Order Status", "//status"], ["Refunded", "aside//cancel"], ["", "//"]]) eq(col(header), want, `열 이름 ${header}`);
+for (const [header, want] of [["할인금액", "aside//"], ["할인후금액", "//"], ["할인된금액", "//"], ["할인 전 금액", "//"], ["할인전체금액", "aside//"], ["부가세포함금액", "//"], ["결제금액(부가세 별도)", "//"], ["공급가액(부가세 제외)", "//"], ["입금액(캐시백)", "//"], ["캐시백입금액", "//"], ["포인트 지출", "//"], ["과세금액", "//"], ["세금계산서금액", "//"], ["Net amount after discount", "//"], ["Amount incl. VAT", "//"], ["Taxi fare", "//"], ["Appointment", "//"], ["수수료(해외)", "fee/abroad/"], ["수수료포함금액", "//"], ["Coffee", "//"], ["금액(원)", "/won/"], ["금액(원/$)", "//"], ["결제금액($/원)", "//"], ["지원금액", "//"], ["엔터금액", "//"], ["금액(엔)", "/foreign/"], ["이동금액", "//"], ["(할인금액)", "aside//"], ["승인상태", "//status"], ["상태(승인/취소)", "//status"], ["취소여부", "aside//cancel"], ["승인/취소", "//status"], ["승인·취소구분", "//status"], ["취소/환불", "aside//"], ["면세금액", "//"], ["영세금액", "//"], ["월세금액", "//"], ["전세금액", "//"], ["상세금액", "//"], ["과세금액", "//"], ["세금금액", "aside//"], ["Amount to Try", "//"], ["Amount (TRY)", "/foreign/"], ["이용금액(해외서비스수수료 포함)", "//"], ["이용금액(해외가맹점수수료 포함)", "//"], ["해외사용금액", "/abroad/"], ["취소금액", "aside//when"], ["승인취소일자", "//"], ["취소수수료", "aside//"], ["Order Status", "//status"], ["Refunded", "aside//cancel"], ["", "//"]]) eq(col(header), want, `열 이름 ${header}`);
 // 규칙의 낱말마다 한 번씩(보내는 제목 → 알리는 것)
 const each = (want, list) => { for (const header of list) eq(col(header), want, `열 이름 ${header}`); };
 each("aside//", ["할인", "적립", "포인트", "쿠폰", "마일리지", "캐시백", "페이백", "리워드", "혜택", "차감", "감면", "부가세", "부가가치세", "세액", "세금", "봉사료", "환불", "누적", "한도", "잔여", "Discount", "Reward", "Cash back", "Coupon", "VAT", "Taxes", "Refund"]);
@@ -881,19 +1001,19 @@ await withClock("2026-12-26", async () => {
     fx.db.__import_rpc_available = true;
     const cookie = await fx.cookieFor(OWNER), had = new Set(fx.db.transactions.map((row) => row.id));
     const send = async (fields) => (await worker.fetch(new Request(SITE + "/my/import", { method: "POST", headers: { cookie, origin: SITE, "sec-fetch-site": "same-origin", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) }), fx.env, { waitUntil() {} })).text();
-    const text = [`${HEAD}할인금액,이용금액,청구금액,승인상태`, "2026-12-24,하늘문구,1500,12000,12000,정상", "2026-12-23,바다서점,1500,20000,18500,정상", "2026-12-22,나무식당,0,50000,50000,승인취소", "2026-12-21,구름빵집,0,7000,7000,취소요청 거절"].join("\n");
+    const text = [`${HEAD}할인금액,이용금액,청구금액,승인상태`, "2026-12-24,하늘문구,1500,12000,12000,정상", "2026-12-23,바다서점,1500,20000,18500,정상", "2026-12-22,나무식당,0,50000,50000,승인취소", "2026-12-21,구름빵집,,7000,7000,취소요청 거절"].join("\n");
     const page = await send({ household_id: "house-home", month: "2026-12", csv_text: text, skip_duplicates: "1" }), token = /name="import_token" value="([^"]+)"/.exec(page)?.[1] || "";
     const boxes = [...page.matchAll(/<input[^>]*name="selected_rows"[^>]*>/g)].map(([tag]) => [/value="([^"]*)"/.exec(tag)?.[1], /\schecked(?:\s|=|>)/.test(tag)]);
-    eq([...page.matchAll(/data-review-needed="(\d)"( checked)?/g)].map(([, need, on]) => (on ? "고름" : `확인${need}`)), ["고름", "확인1", "확인1", "고름"], "미리 고르지 않은 줄은 ‘확인 필요한 행 보기’ 에 나온다");
-    eq([!!token, boxes.length, boxes.filter(([, on]) => on).length, ["취소 거래입니다", "낸 돈으로 볼 금액 열이 둘 이상이라"].map((part) => page.includes(part))], [true, 4, 2, [true, true]], "가져오기 화면의 네 줄 가운데 미리 골라진 것은 둘");
-    await send([["import_action", "commit"], ["import_token", token], ...boxes.filter(([, on]) => on).map(([value]) => ["selected_rows", value])]);
-    eq(fx.db.transactions.filter((row) => !had.has(row.id)).map((row) => `${row.transaction_date} ${row.memo} ${row.amount} ${row.type}`).sort(), ["2026-12-21 구름빵집 7000 expense", "2026-12-24 하늘문구 12000 expense"], "그대로 저장한 줄");
+    eq([...page.matchAll(/data-review-needed="(\d)"( checked)?/g)].map(([, need, on]) => (on ? "고름" : `확인${need}`)), ["확인1", "확인1", "확인1", "고름"], "미리 고르지 않은 줄은 ‘확인 필요한 행 보기’ 에 나온다");
+    eq([!!token, boxes.length, boxes.filter(([, on]) => on).length, ["취소 거래입니다", "낸 돈으로 볼 금액 열이 둘 이상이라"].map((part) => page.includes(part))], [true, 4, 1, [true, true]], "가져오기 화면의 네 줄 가운데 미리 골라진 것은 다른 열로 바꿔 읽지 않은 하나");
+    await send([["import_action", "commit"], ["import_token", token], ...boxes.filter(([, on], at) => on || !at).map(([value]) => ["selected_rows", value])]);
+    eq(fx.db.transactions.filter((row) => !had.has(row.id)).map((row) => `${row.transaction_date} ${row.memo} ${row.amount} ${row.type}`).sort(), ["2026-12-21 구름빵집 7000 expense", "2026-12-24 하늘문구 12000 expense"], "골라진 줄과 직접 고른 첫 줄을 저장");
   } finally { fx.restore(); }
 });
 
 // 관리자 가져오기: 새로 확인할 줄은 저장하지 않고 돌려주고, 행 id 는 앞 판과 같다(아래 id 의 앞 여덟 자는 V22.9.190 코드로 같은 파일을 올려 얻었다 — 앞 판에서 올린 파일을 다시 올려도 겹치지 않는다).
-const ADMIN_FILES = [["다시 본 칸으로 후보가 된 행", "할인금액,청구금액", ["영화관,0,18000", "서점,,15000"], { 서점: "92ce5abb" }, ["서점 15000", "영화관 18000"], []], ["후보에서 빠진 행", "이용금액($),이용금액(원)", ["해외가게,100,", "서점,,15000", "문구점,,7000"], { 서점: "d724c6a3", 문구점: "f97d40e1" }, ["서점 15000", "문구점 7000"], []],
-  ["확인할 줄", "할인금액,이용금액,청구금액,승인상태", ["바다서점,1500,20000,18500,정상", "나무식당,0,50000,50000,승인취소", "문구점,100,5500,5500,정상"], { 문구점: "355624e6" }, ["문구점 5500"], [[2, "money_ask"], [3, "canceled"]]], ["모두 확인할 줄", "할인금액,청구금액,승인상태", ["영화관,1500,18000,승인취소", "서점,1500,0,정상"], {}, [], [[2, "canceled"], [3, "money_ask"]]], ["부호를 정하지 못한 파일", "거래금액,거래상태", ["편의점,-12000,완료", "영화관,-9000,취소", "김하늘,50000,완료"], {}, [], [[2, "type_ask"], [3, "canceled"], [4, "type_ask"]]], ["낸 돈 칸이 둘인 줄", "할인금액,이용금액,청구금액", ["서점,100,5500,5500", "영화관,1500,20000,18500"], {}, ["서점 5500"], [[3, "money_ask"]]], ["보통 표", "이용금액", ["영화관,18000", "서점,15000"], { 영화관: "6e2328d5", 서점: "1ef21861" }, ["영화관 18000", "서점 15000"], []]];
+const ADMIN_FILES = [["다른 열로 바꿔 읽은 행", "할인금액,청구금액", ["영화관,0,18000", "서점,,15000"], { 서점: "92ce5abb" }, ["서점 15000"], [[2, "money_ask"]]], ["후보에서 빠진 행", "이용금액($),이용금액(원)", ["해외가게,100,", "서점,,15000", "문구점,,7000"], { 서점: "d724c6a3", 문구점: "f97d40e1" }, ["서점 15000", "문구점 7000"], []],
+  ["확인할 줄", "할인금액,이용금액,청구금액,승인상태", ["바다서점,1500,20000,18500,정상", "나무식당,0,50000,50000,승인취소", "문구점,,5500,5500,정상"], { 문구점: "cb1edb6a" }, ["문구점 5500"], [[2, "money_ask"], [3, "canceled"]]], ["모두 확인할 줄", "할인금액,청구금액,승인상태", ["영화관,1500,18000,승인취소", "서점,1500,0,정상"], {}, [], [[2, "canceled"], [3, "money_ask"]]], ["부호를 정하지 못한 파일", "거래금액,거래상태", ["편의점,-12000,완료", "영화관,-9000,취소", "김하늘,50000,완료"], {}, [], [[2, "type_ask"], [3, "canceled"], [4, "type_ask"]]], ["낸 돈 칸이 둘인 줄", "할인금액,이용금액,청구금액", ["서점,,5500,5500", "영화관,1500,20000,18500"], {}, ["서점 5500"], [[3, "money_ask"]]], ["보통 표", "이용금액", ["영화관,18000", "서점,15000"], { 영화관: "6e2328d5", 서점: "1ef21861" }, ["영화관 18000", "서점 15000"], []]];
 let adminCookie = ""; // 로그인은 한 번만(여러 번이면 로그인 제한에 걸린다)
 for (const [name, head, lines, ids, want, held] of ADMIN_FILES) for (const before of [false, true]) await withClock("2026-12-26", async () => {
   const fx = await createV2265QaFixture();
@@ -906,9 +1026,10 @@ for (const [name, head, lines, ids, want, held] of ADMIN_FILES) for (const befor
     if (before) { await send(); for (const row of saved()) if (!ids[row.memo]) fx.db.transactions.splice(fx.db.transactions.indexOf(row), 1); } // 앞 판이 저장한 행만 남긴다
     const [status, body] = await send(), [again, repeat] = await send(), label = `관리자 가져오기 ${name}${before ? "(앞 판에서 올린 파일)" : ""}`;
     eq([status, saved().map((row) => `${row.memo} ${row.amount}`).sort(), (body.held_rows || []).map((row) => [row.row_number, row.reason_code])], [want.length ? 200 : 400, [...want].sort(), held], label);
-    if (name === "낸 돈 칸이 둘인 줄") eq(body.held_rows[0].message, "3행: 낸 돈으로 볼 금액 열이 둘 이상이라 저장하지 않았습니다. 넣으려면 금액 열을 하나만 남기고 이 행만 따로 올려 주세요.", `${label} 까닭`);
-    if (!want.length && held.some(([, code]) => code === "type_ask")) return;
-    if (!want.length) { eq([body.message.replace(/^.*까닭별 행: /, ""), body.held_rows.map((row) => row.message)], ["취소로 적힌 결제 1행(2행) · 낸 금액을 정하지 못함 1행(3행). 행을 고친 뒤 다시 올려 주세요.", ["2행: 취소 칸에 취소로 적힌 결제라 저장하지 않았습니다. 넣으려면 취소 칸을 비우고 이 행만 따로 올려 주세요.", "3행: 할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 저장하지 않았습니다. 넣으려면 금액 열을 하나만 남기고 이 행만 따로 올려 주세요."]], `${label} 까닭`); return; }
+    if (name === "다른 열로 바꿔 읽은 행") eq(body.held_rows?.[0]?.message, "2행: 할인·세금이나 외화로 보이는 열 대신 다른 금액 열을 읽었습니다. 저장하지 않았습니다. 넣으려면 금액 열을 하나만 남기고 이 행만 따로 올려 주세요.", `${label} 까닭`);
+    if (name === "낸 돈 칸이 둘인 줄") eq(body.held_rows?.[0]?.message, "3행: 낸 돈으로 볼 금액 열이 둘 이상이라 저장하지 않았습니다. 넣으려면 금액 열을 하나만 남기고 이 행만 따로 올려 주세요.", `${label} 까닭`);
+    if (!want.length && held.some(([, code]) => code === "type_ask")) return eq([0, 2].map((at) => body.held_rows?.[at]?.message), [2, 4].map((no) => `${no}행: 이 파일의 음수 금액이 지출인지 취소인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.`), `${label} 까닭`);
+    if (!want.length) { eq([String(body.message).replace(/^.*까닭별 행: /, ""), (body.held_rows || []).map((row) => row.message)], ["취소로 적힌 결제 1행(2행) · 낸 금액을 정하지 못함 1행(3행). 행을 고친 뒤 다시 올려 주세요.", ["2행: 취소 칸에 취소로 적힌 결제라 저장하지 않았습니다. 넣으려면 취소 칸을 비우고 이 행만 따로 올려 주세요.", "3행: 할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 저장하지 않았습니다. 넣으려면 금액 열을 하나만 남기고 이 행만 따로 올려 주세요."]], `${label} 까닭`); return; }
     eq(Object.fromEntries(saved().filter((row) => ids[row.memo]).map((row) => [row.memo, row.id.slice(0, 8)])), ids, `${label} 행 id`); eq([again, repeat.inserted, repeat.duplicates], [200, 0, want.length], `${label} 다시 올리기`);
   } finally { fx.restore(); }
 });

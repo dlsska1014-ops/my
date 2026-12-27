@@ -3,10 +3,11 @@
 //  ② ‘통화 USD, 승인금액 100, 원화금액 145000’ 이 100원으로 저장됐다(지출 별칭 ‘승인금액’ 이 금액 별칭보다 먼저다).
 //  ③ ‘승인상태 승인취소’·‘취소여부 Y’ 인 줄이 보통 지출로 골라진 채 저장됐다(그 칸을 읽지 않았다).
 // 바탕은 늘 운영판이 고른 칸이다. 그 칸의 제목이 낸 돈이 아니거나(할인·적립·세금·취소한 돈) 외국 돈일 때만 다른 칸을 보고, 하나로 정하지 못하면 값을 그대로 두고 확인할 줄로 남긴다(미리 고르지 않는다).
+// 다른 칸의 값을 넣은 줄도 운영판이 읽던 금액과 다르면 늘 확인할 줄이다(changed — importReviewedMoneyV229191). 제목을 잘못 짚어도 틀린 금액이 확인 없이 저장되지 않는다.
 // 입금·출금·수입·지출 칸과 사용자가 직접 연결한 열은 건드리지 않는다. 새 열 이름을 금액으로 더 읽지 않는다.
 
 // 낸 돈이 아닌 금액 열. 괄호 밖의 제목만 본다(‘결제금액(부가세 별도)’·‘입금액(캐시백)’ 은 결제금액·입금액이다).
-const ASIDE_V229191 = /할인|적립|포인트|쿠폰|마일리지|캐시백|페이백|리워드|혜택|차감|감면|부가세|부가가치세|세액|(?<!과)세금(?!계산서)|봉사료|^취소|부분취소|^환불|누적|한도|잔여/;
+const ASIDE_V229191 = /할인|적립|포인트|쿠폰|마일리지|캐시백|페이백|리워드|혜택|차감|감면|부가세|부가가치세|세액|(?<![과면영월전상])세금(?!계산서)|봉사료|^취소|부분취소|^환불|누적|한도|잔여/;
 const ASIDE_WORD_V229191 = /(?<![a-z])(?:discount|points?|rewards?|cash\s?back|coupons?|vat|tax(?:es)?|refund(?:ed)?|cancell?ed)(?![a-z])/;
 // 깎고 난 돈·세금을 넣거나 뺀 돈은 낸 돈일 수 있다(‘할인후금액’·‘부가세포함금액’·‘할인 전 금액’).
 const PAID_V229191 = /후(?!불)|할인된|할인전(?!체)|포함|제외|별도|실결제/;
@@ -21,7 +22,8 @@ const MIXED_V229191 = /적용|반영|최종|(?:결제|이용|승인|청구|납�
 // ‘매입금액’·‘매출금액’ 에는 ‘입금’·‘출금’ 이 글자로만 들어 있다(카드 명세서의 쓴 돈이다).
 const IN_OUT_V229191 = /(?<!매)입금|(?<!매)출금|수입|지출|맡기신|찾으신/;
 const IN_OUT_WORD_V229191 = /(?<![a-z])(?:deposits?|withdraw\w*|income|expenses?|credit|debit)(?![a-z])/;
-const FOREIGN_CODE_V229191 = /(?<![a-z])(?:usd|eur|jpy|cny|rmb|gbp|hkd|twd|ntd|thb|vnd|php|sgd|aud|cad|chf|nzd|idr|myr|inr|rub|mxn|brl|try|aed|sar|khr|lak|mmk|npr|kzt|uzs|mnt|mop|czk|huf|pln|sek|nok|dkk|ils|zar)(?![a-z])/;
+const FOREIGN_CODE_V229191 = /(?<![a-z])(?:usd|eur|jpy|cny|rmb|gbp|hkd|twd|ntd|thb|vnd|php|sgd|aud|cad|chf|nzd|idr|myr|inr|rub|mxn|brl|aed|sar|khr|lak|mmk|npr|kzt|uzs|mnt|mop|czk|huf|pln|sek|nok|dkk|ils|zar)(?![a-z])/;
+const LIRA_V229191 = /(?<![A-Za-z])TRY(?![A-Za-z])/; // 소문자가 섞인 ‘Amount to Try’ 는 리라가 아니다
 const FOREIGN_NAME_V229191 = /외화|해외통화|달러|엔화|유로|위안|파운드|바트|프랑|페소|루피|링깃|루블|리라|디르함|투그릭/;
 const bracketsV229191 = (text = "") => [...text.matchAll(/[([]([^)\]]*)[)\]]/g)].map((match) => match[1]);
 
@@ -42,9 +44,11 @@ function importStatementColumnV229191(header = "") {
   const aside = ASIDE_V229191.test(key) || ASIDE_WORD_V229191.test(said);
   const role = inOut || paid ? "" : aside ? (MIXED_V229191.test(key) && !/취소|환불/.test(key) ? "mixed" : "aside") : FEE_V229191.test(key) || FEE_V229191.test(said) ? "fee" : "";
   const named = /원화|krw|₩|(?<![a-z])won(?![a-z])/.test(text), won = named || inside.some((part) => /(?:^|[:/,·\s])원(?:$|[/,·\s])/.test(part));
-  const foreign = /[$€£¥]/.test(text) || FOREIGN_CODE_V229191.test(text) || FOREIGN_NAME_V229191.test(text) || inside.some((part) => /^(?:단위)?\s*:?\s*(?:엔|동)$/.test(part.trim()));
-  const mark = won ? (foreign ? "" : "won") : foreign ? "foreign" : /현지/.test(text) ? "here" : /해외(?!\s*(?:결제|이용)?\s*수수료)/.test(text) && !/국내/.test(text) ? "abroad" : ""; // ‘이용금액(국내/해외)’·‘이용금액(해외수수료 포함)’ 은 표시 없음
-  return { role, mark, inOut, valued: /평가/.test(key), named: named && !foreign, cancel: CANCEL_COLUMNS_V229191.find(([, pattern]) => pattern.test(key))?.[0] || "" };
+  const foreign = /[$€£¥]/.test(text) || FOREIGN_CODE_V229191.test(text) || LIRA_V229191.test(raw) || FOREIGN_NAME_V229191.test(text) || inside.some((part) => /^(?:단위)?\s*:?\s*(?:엔|동)$/.test(part.trim()));
+  const mark = won ? (foreign ? "" : "won") : foreign ? "foreign" : /현지/.test(text) ? "here" : /해외(?!\s*(?:결제|이용|서비스|가맹점|브랜드|사용|카드)*\s*수수료)/.test(text) && !/국내/.test(text) ? "abroad" : ""; // ‘이용금액(국내/해외)’·‘이용금액(해외수수료 포함)’ 은 표시 없음
+  const cancel = CANCEL_COLUMNS_V229191.find(([, pattern]) => pattern.test(key))?.[0] || "";
+  // ‘승인/취소’ 는 둘 가운데 하나를 적는 칸이라 ‘1’·‘Y’ 가 승인일 수 있다 — 취소라는 말이 있을 때만 취소다.
+  return { role, mark, inOut, valued: /평가/.test(key), named: named && !foreign, cancel: cancel === "cancel" && /[가-힣]\s*[/|,·]\s*취소/.test(said) ? "status" : cancel };
 }
 
 // 한 줄에서 운영판이 고른 금액 칸을 다시 본다. columns 의 열마다 { field, foreign, mapped, statement }, indexes = 운영판이 고른 칸 번호({ income, expense, amount } — 없으면 -1),
@@ -58,6 +62,7 @@ function importStatementMoneyV229191(columns = [], cells = [], indexes = {}, cur
   if (income.amount > 0) { const { mark } = columns[indexes.income].statement || {}; return mark === "foreign" || currency === "foreign" && mark !== "won" ? { field: "income", index: indexes.income, ask: "abroad" } : null; }
   if (income.present && !income.valid) return null;
   const broken = (info) => info.present && !info.valid;
+  if (broken(amount) && expense.amount > 0) return null; // 지출 칸이 먼저라 금액 칸을 바꿔 읽어도 그 줄의 돈이 되지 않는다 — 운영판처럼 읽지 못한 줄로 둔다
   const field = broken(expense) ? "expense" : broken(amount) ? "amount" : expense.amount > 0 || (expense.present && !amount.present) ? "expense" : "amount";
   const index = indexes[field], info = field === "expense" ? expense : amount;
   if (!(index >= 0)) return null;
@@ -73,17 +78,17 @@ function importStatementMoneyV229191(columns = [], cells = [], indexes = {}, cur
     const same = new Set(live.map((item) => `${item.info.negative ? "-" : ""}${item.info.amount}`)).size === 1;
     return { field, index: live[0].at, ask: !same || list.some((item) => broken(item.info)) ? "many" : live[0].valued ? "abroad" : ask, won: live[0].mark === "won" };
   };
-  // 사용자가 다른 금액 열을 제외 열로 바꿨으면 남은 칸을 고른 것이다 — 묻지 않는다.
-  const chosen = columns.some((column) => column.mapped && column.original_money), keep = (ask) => info.amount > 0 && !chosen ? { field, index, ask } : null;
+  // 사용자가 다른 금액 열을 모두 제외 열로 바꿨으면 남은 하나를 고른 것이다 — 묻지 않는다.
+  const chosen = !others.length && columns.some((column) => column.mapped && column.original_money), keep = (ask) => info.amount > 0 && !chosen ? { field, index, ask } : null;
   const usable = others.filter((item) => item.role === ""), won = usable.filter((item) => item.mark === "won"), plain = usable.filter((item) => item.mark === "");
   if (role === "mixed") return keep("aside") || pick([...won, ...plain].sort((a, b) => a.at - b.at), "many");
   if (role) {
     const instead = pick(currency === "foreign" ? won : [...won, ...plain].sort((a, b) => a.at - b.at));
     // 버리는 칸의 값이 새로 고른 값의 절반을 넘으면 할인·세금·수수료치고는 크다(‘Total plus Tax 11000, Amount 10000’·‘할인가 금액 9000’) — 새로 고른 값을 넣되 확인할 줄로 둔다.
-    if (instead) return !instead.ask && info.amount * 2 > infoAt(instead.index).amount ? { ...instead, ask: "half" } : instead;
-    // 낸 돈의 칸은 있는데 읽지 못했으면(‘정산중’) 수수료로 대신하지 않는다.
-    if (usable.some((item) => broken(item.info))) return keep("aside");
-    if (role === "aside") return pick(others.filter((item) => item.role === "fee" && (item.mark === "won" || item.mark === "" && currency !== "foreign"))) || pick(usable.filter((item) => item.mark === "abroad"), "abroad") || keep("aside");
+    if (instead) { const now = infoAt(instead.index).amount; return !instead.ask && info.amount !== now && info.amount * 2 > now ? { ...instead, ask: "half" } : instead; }
+    // 낸 돈의 칸이 없거나 읽지 못했으면(‘정산중’) 수수료로 대신하지 않고 확인할 줄로 둔다.
+    const unread = usable.some((item) => broken(item.info));
+    if (role === "aside" || unread) return !unread && pick(usable.filter((item) => item.mark === "abroad"), "abroad") || keep("aside");
   }
   // 줄에 든 다른 돈이 0 이면 고른 칸이 그 줄의 돈이다. 원화 표시가 없는 칸으로 바꿔 읽은 값은 확인할 줄로 둔다.
   if (abroadMoney) {
@@ -106,6 +111,7 @@ const IMPORT_STATEMENT_ASK_V229191 = Object.freeze({
   aside: "할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 확인 후 저장하세요.",
   many: "낸 돈으로 볼 금액 열이 둘 이상이라 앞의 값을 넣었습니다. 확인 후 저장하세요.",
   half: "할인·세금·수수료 열의 금액이 커서 어느 열이 낸 돈인지 확인이 필요합니다. 확인 후 저장하세요.",
+  changed: "할인·세금이나 외화로 보이는 열 대신 다른 금액 열을 읽었습니다. 확인 후 저장하세요.",
   abroad: "외화로 결제한 금액일 수 있어 원화 금액인지 확인이 필요합니다. 확인 후 저장하세요.",
 });
 
@@ -119,7 +125,7 @@ const CANCEL_YES_V229191 = /^(?:y|yes|v|예|네|여|유|o|○|●|true|1)$/;
 function importCanceledCellV229191(kind = "", value = "") {
   const text = String(value ?? "").normalize("NFKC").replace(/_/g, " ").trim().toLowerCase();
   if (!text || !kind) return false;
-  if (kind === "when") return /[1-9]/.test(text) && !/^(?:1900|9999)\D?\d\d\D?\d\d(?!\d)/.test(text); // 빈 날짜를 ‘1900-01-01’·‘9999-12-31’ 로 채운 칸은 취소가 아니다
+  if (kind === "when") return /[1-9]/.test(text) && !/^(?:0001|1900|1970|2999|9999)(?:\D\d{1,2}\D\d{1,2}|\d{4})(?!\d)/.test(text); // 빈 날짜를 ‘1900-01-01’·‘9999-12-31’ 로 채운 칸은 취소가 아니다
   if (kind === "cancel" && CANCEL_YES_V229191.test(text)) return true;
   if (bracketsV229191(text).some((part) => CANCEL_FAILED_V229191.test(part))) return false;
   const outside = text.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").trim(), said = !outside || !/취소|환불|반품|cancel|refund|void|revers|chargeback/.test(outside) ? bracketsV229191(text) : [outside];

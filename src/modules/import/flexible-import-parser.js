@@ -84,8 +84,8 @@ const IMPORT_TYPE_ASK_WARNING_V229168 = "내용만으로는 수입인지 지출�
 // V22.9.181 A8-11b: 부호 파일(양수 = 수입)의 양수 행인데 내용에 지출의 근거가 있는 행(importContentSaysExpenseV229181)에 다는 경고(예전 글 그대로). 예전에는 이 글을 달고도 처음에 체크돼 있어
 // 그대로 저장됐다 — 이제 확인 필요로 두고(미리보기에서 처음에 체크되지 않는다) 관리자 가져오기는 저장하지 않고 돌려준다(type_ask).
 const IMPORT_SIGN_ASK_WARNING_V229181 = "파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.";
-// V22.9.191: 취소된 음수 줄을 세느냐에 따라 ‘음수 = 지출’ 인지가 달라지는 파일의 행(detectImportSignConvention 의 unsure).
-const IMPORT_SIGN_UNSURE_WARNING_V229191 = "취소된 결제가 섞여 있어 음수가 지출인지 취소인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.";
+// V22.9.191: 취소된 음수 줄이나 금액을 정하지 못한 음수 줄을 세느냐에 따라 ‘음수 = 지출’ 인지가 달라지는 파일의 행(detectImportSignConvention 의 unsure).
+const IMPORT_SIGN_UNSURE_WARNING_V229191 = "이 파일의 음수 금액이 지출인지 취소인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.";
 const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
 // V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
 // 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
@@ -103,7 +103,8 @@ function adminImportHeldRowV229159(entry = {}) {
 const ADMIN_IMPORT_TYPE_ASK_REASON_V229168 = IMPORT_TYPE_ASK_WARNING_V229168.slice(0, IMPORT_TYPE_ASK_WARNING_V229168.indexOf("."));
 function adminImportAskRowV229168(entry = {}) {
   const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
-  return { row_number: rowNumber, reason_code: "type_ask", message: `${rowNumber}행: ${IMPORT_TYPE_ASK_WARNING_V229168}` };
+  const sign = safeArray(entry.warnings).includes(IMPORT_SIGN_UNSURE_WARNING_V229191); // V22.9.191
+  return { row_number: rowNumber, reason_code: "type_ask", message: `${rowNumber}행: ${sign ? IMPORT_SIGN_UNSURE_WARNING_V229191 : IMPORT_TYPE_ASK_WARNING_V229168}` };
 }
 // V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
 // 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
@@ -875,10 +876,18 @@ function importReviewedMoneyV229191(columns = [], headers = [], cells = []) {
   const currency = at < 0 ? "" : importForeignCurrencyCellV229181(String(cells[at])) ? "foreign" : "won";
   const review = importStatementMoneyV229191(safeArray(columns), cells, indexes, currency, parseImportAmountCell);
   if (review && importParseScope) importParseScope.moneyReviewed = true;
-  return { indexes: review && !review.reject ? { ...indexes, [review.field]: review.index } : indexes, review };
+  if (!review || review.reject) return { indexes, review };
+  const reviewed = { ...indexes, [review.field]: review.index };
+  // 까닭 없이 다른 칸으로 바꾼 줄도 운영판이 읽던 금액과 다르면(운영판이 읽지 못하던 줄이면) 확인할 줄이다 — 운영판과 다른 금액은 확인 없이 저장하지 않는다.
+  if (!review.ask) {
+    const infos = (from) => ["income", "expense", "amount"].map((field) => parseImportAmountCell(from[field] >= 0 ? String(cells[from[field]] ?? "").trim() : ""));
+    const before = infos(indexes), was = importPickMoneyV229159(...before).info, now = importPickMoneyV229159(...infos(reviewed)).info;
+    if (before.some((info) => info.present && !info.valid) || was.amount !== now.amount || !!was.negative !== !!now.negative) review.ask = "changed";
+  }
+  return { indexes: reviewed, review };
 }
 // V22.9.191: 취소 칸이 취소라고 말하는 줄인가. 행 해석과 파일 부호 추론이 같이 쓴다. 사용자가 직접 연결한 열은 보지 않는다.
-const importCanceledRowV229191 = (columns = [], cells = []) => safeArray(columns).some((column, index) => !column.mapped && importCanceledCellV229191(column.statement?.cancel, cells[index]));
+const importCanceledRowV229191 = (columns = [], cells = []) => !importParseScope?.plainMoney && safeArray(columns).some((column, index) => !column.mapped && importCanceledCellV229191(column.statement?.cancel, cells[index]));
 
 // V22.9.181 A2-11: 금액 열(금액·수입·지출 — 외화 열은 아니다)이 있는 행인가. 그 칸이 모두 비었으면 금액을 적지 않은 행이다: 내용의 숫자(‘버스 1001’·‘주차 1204’)를 금액으로
 // 찾지 않는다. ‘키: 값’ 줄은 값이 빈 ‘금액:’ 도 금액 열이다(importKeyValueObject 가 빈 값으로 남긴다). 금액 열이 없는 표·글은 예전처럼 행 안에서 금액을 찾는다.
@@ -962,7 +971,8 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
   let negativeIncome = 0;
   let refundNegative = 0;
   let canceledNegative = 0;
-  const moneyRows = [];
+  let replaced = false;
+  const moneyRows = [], doubtful = [];
   for (let i = headerIndex + 1; i < Math.min(table.length, maxRows); i++) {
     const cells = safeArray(table[i]);
     if (!cells.some((cell) => String(cell ?? "").trim())) continue;
@@ -979,7 +989,9 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
       // 빼고, 값이 든 첫 칸, 원화 표시 칸이 있으면 그 칸)을 놓고 수입 > 지출 > 금액. 예전에는 왼쪽부터 처음 금액이 든 칸이라 칸 순서에 따라 행 해석과
       // 다른 칸을 봤다. 구분 칸의 글과 고른 금액 칸 가운데 뒤에 있는 쪽이 구분(typed)이 되는 것은 예전 그대로다(통장 꼴은 아래에서 금액 칸으로 정한다).
       const reviewed = backupTable ? null : importReviewedMoneyV229191(columns, headers, aligned.cells), moneyIndexes = reviewed ? reviewed.indexes : importMoneyColumnIndexesV229159(columns, headers, aligned.cells);
-      unsure = !!(reviewed?.review?.ask || reviewed?.review?.reject);
+      unsure = !!reviewed?.review?.ask && reviewed.review.ask !== "changed";
+      if (reviewed?.review) replaced = true;
+      if (reviewed?.review?.reject) continue; // 외화뿐이라 저장하지 않는 줄
       const infoAt = (index) => parseImportAmountCell(index >= 0 ? String(aligned.cells[index] ?? "").trim() : "");
       moneyInfos = [infoAt(moneyIndexes.income), infoAt(moneyIndexes.expense), infoAt(moneyIndexes.amount)];
       const picked = importPickMoneyV229159(...moneyInfos);
@@ -1003,13 +1015,12 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     }
     const inferenceCells = aligned.cells.filter((_, index) => ["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(columns[index]?.field));
     if (isImportSummaryRow(inferenceCells, inferenceCells.join(" "), options)) continue;
-    // V22.9.191: 금액을 정하지 못한 줄은 파일의 부호 규칙을 정하는 데 쓰지 않는다. 취소 칸이 취소라고 말하는 음수 줄은 따로 센다(아래).
-    if (unsure) continue;
     const refund = money.negative && typed !== "income" && importRefundContextV22994(inferenceCells.join(" "));
-    const canceled = money.negative && typed !== "income" && !backupTable && importCanceledRowV229191(columns, aligned.cells);
-    moneyRows.push({ negative: money.negative, typed, refund, canceled, infos: moneyInfos, headers, columns, cells, aligned: aligned.cells });
+    // V22.9.191: 금액을 정하지 못한 줄은 파일의 부호 규칙을 정하는 데 쓰지 않고 따로 센다(아래). 취소 칸이 취소라고 말하는 음수 줄도 따로 센다.
+    const canceled = !unsure && money.negative && typed !== "income" && !backupTable && importCanceledRowV229191(columns, aligned.cells);
+    (unsure ? doubtful : moneyRows).push({ negative: money.negative, typed, refund, canceled, infos: moneyInfos, headers, columns, cells, aligned: aligned.cells });
   }
-  const mayBeSigned = moneyRows.filter((row) => row.negative).length >= 2;
+  const mayBeSigned = [...moneyRows, ...doubtful].filter((row) => row.negative).length >= 2;
   const savable = (row) => importSignRowSavableV229181(importObjectFromHeaders(row.headers, row.aligned, row.columns, isBackupExportColumns(row.columns), row.cells), row.infos, options);
   for (const row of mayBeSigned ? moneyRows.filter(savable) : moneyRows) {
     summary.amount_rows += 1;
@@ -1029,6 +1040,14 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     // 구분이 없는 행을 모두 확인할 행으로 남긴다 — 세면 ‘취소 둘 + 지출’ 의 지출이 수입이 되고, 빼면 ‘-12000 · 취소 -9000 · 50000’ 의 수입이 지출이 됐다. 읽는 값은 취소가 아닌 음수가 있으면 예전 그대로다.
     if (!signed(plainNegative, summary.amount_rows - canceledNegative)) summary.unsure = true;
     if (plainNegative > 0) summary.mode = "signed";
+  }
+  // V22.9.191: 금액을 정하지 못한 줄까지 세면 부호 규칙이 달라지는 파일도 정하지 못한 파일이다 — 빼고만 세면 ‘-10000? · -20000? · 50000’ 의 수입이 확인 표시 없는 지출이 됐다.
+  const doubts = mayBeSigned ? doubtful.filter(savable) : [], doubtNegative = doubts.filter((row) => row.negative && row.typed !== "income" && !row.refund).length;
+  if (signed(signedNegative, summary.amount_rows) !== signed(signedNegative + doubtNegative, summary.amount_rows + doubts.length)) summary.unsure = true;
+  // 다시 본 칸이 있는 파일은 운영판이 읽던 금액으로 정한 규칙과도 견준다 — 다르면 다시 보지 않은 줄의 구분까지 말없이 뒤집힌다.
+  if (replaced && importParseScope && !importParseScope.plainMoney) {
+    importParseScope.plainMoney = true;
+    try { if (detectImportSignConvention(table, headerIndex, maxRows, options).mode !== summary.mode) summary.unsure = true; } finally { importParseScope.plainMoney = false; }
   }
   return summary;
 }
@@ -1532,8 +1551,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     if (typeVal) warnings.push(`구분 ‘${String(typeVal).slice(0, 30)}’을 직접 해석하지 못해 문맥으로 ${type === "income" ? "수입" : "지출"} 처리했습니다.`);
     if (typeAskV229168) warnings.push(IMPORT_TYPE_ASK_WARNING_V229168);
   }
-  // V22.9.191: 취소 줄 때문에 파일의 부호 규칙을 정하지 못했으면 구분이 적히지 않은 행은 확인할 행이다(취소 줄은 취소로 따로 알린다).
-  const signUnsure = options.signUnsure === true && !directionTypeV229159 && !forcedType && obj.__canceled !== true;
+  // V22.9.191: 파일의 부호 규칙을 정하지 못했으면 구분이 적히지 않은 행은 확인할 행이다(취소 줄은 취소로 따로 알린다). 지출이라고 적힌 음수 행도 규칙에 따라 지출이거나 환급이라 같다.
+  const signUnsure = options.signUnsure === true && obj.__canceled !== true && (chosen.negative || !directionTypeV229159 && !forcedType);
   if (signUnsure) warnings.push(IMPORT_SIGN_UNSURE_WARNING_V229191);
   type = type === "income" ? "income" : "expense";
   // V22.9.26: 구분 열이 지출인데 금액이 음수면 카드사 명세서의 취소·환불 표기다. 양수 지출로
