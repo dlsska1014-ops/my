@@ -911,6 +911,9 @@ Discount-Amount,Total | 1000,10000 ⇒ 10000?
 통화,부가세금액,이용금액(단위:원),승인금액 | USD,면세,145000,100 ⇒ x ambiguous_amount
 할인금액,이용금액,취소승인금액 | 없음,12000,50000 ⇒ x invalid_amount
 할인금액,청구금액,승인금액 | 없음,12000,10500 ⇒ x invalid_amount
+# 금액은 같고 부호만 다른 칸·값이 같은 칸
+할인금액,청구금액 | 1000,-1000 ⇒ +1000?
+할인금액,청구금액 | 5000,5000 ⇒ 5000
 # ‘세금’ 이 글자로만 들어 있는 금액
 면세금액,수수료금액,이용금액 | 12000,500,0 ⇒ 12000
 월세금액,수수료금액,이용금액 | 500000,500,0 ⇒ 500000
@@ -948,6 +951,9 @@ await withClock("2026-12-26", async () => {
   eq([readRows(table), readRows(table, link("ignore", 3)), readRows(table, link("ignore", 2)), readRows(three, link("ignore", 2)), readRows(three, { mappingDelta: [["expense", 2], ["ignore", 3], ["ignore", 4]].flatMap(([field, index]) => link(field, index).mappingDelta) }), readRows(won, link("ignore", 3)), readRows(`${HEAD}이용금액,취소여부\n${LINE}50000,Y`, link("ignore", 3))], ["10500?", "1500", "10500", "12000?", "100", "20", "50000"], "직접 연결한 열");
   const lone = `${HEAD}할인금액,이용금액,비고\n${LINE}1500,0,메모`;
   eq([readRows(lone, link("ignore", 4)), readRows(lone)], ["1500?", "1500?"], "금액이 아닌 열만 바꾸면 여전히 확인");
+  const asides = `${HEAD}할인금액,포인트금액,이용금액\n${LINE}100,200,12000`, here = `${HEAD}이용금액(현지),비고\n${LINE}20,메모`;
+  eq([readRows(asides, link("ignore", 4)), readRows(here), readRows(here, link("ignore", 3))], ["100?", "20?", "20?"], "낸 돈이 아닌 금액 열이 둘 남거나 금액이 아닌 열을 제외하면 여전히 확인");
+  for (const word of ["", "결제", "이용", "서비스", "가맹점", "브랜드", "사용", "카드", "카드이용"]) eq(readRows(`${HEAD}이용금액(해외${word}수수료 포함),청구금액\n${LINE}12000,11000`), "12000", `이용금액(해외${word}수수료 포함) 은 표시 없는 금액이다`);
   // 제목 차례와 값을 섞은 표 2,400장: 앞 판(다시 보지 않는 해석)이 보통 칸이나 입금·출금 칸에서 읽은 금액은 다른 금액으로 바꾸지 않는다.
   { const NAMES = [["할인금액", 0], ["수수료금액", 0], ["취소금액", 0], ["부가세", 0], ["할인결제금액", 0], ["이용금액($)", 0], ["해외승인금액", 0], ["현지금액", 0], ["원화금액", 1], ["원화평가금액", 1], ["승인금액", 1], ["이용금액", 1], ["청구금액(원)", 1], ["결제금액+수수료", 1], ["Total with Tax", 1], ["결제금액-할인금액", 1], ["입금액", 1], ["출금액(해외)", 1], ["출금액", 1]], CELLS = ["0", "", "12.5", "-", "확인"];
     let seed = 191, wrong = [], counted = 0; const pick = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
