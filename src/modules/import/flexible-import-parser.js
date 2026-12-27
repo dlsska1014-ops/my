@@ -115,6 +115,7 @@ function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
   // V22.9.168 검토 R2-5: 구분 확인 행(reason_code "type_ask")은 따로 묶는다(까닭 = 미리보기 경고의 첫 문장). 그 밖의 보류 행은 예전처럼 방향 다름이다.
   for (const held of safeArray(heldRows)) {
     if (held?.reason_code === "type_ask") add("type_ask", ADMIN_IMPORT_TYPE_ASK_REASON_V229168, Number(held?.row_number || 0));
+    else if (held?.reason_code === "canceled" || held?.reason_code === "money_ask") add(held.reason_code, held.reason_code === "canceled" ? "취소로 적힌 결제" : "낸 금액을 정하지 못함", Number(held?.row_number || 0)); // V22.9.191
     else add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
   }
   for (const item of safeArray(rejected)) add(String(item?.reason_code || "unsupported_row"), String(item?.reason || "제외"), Number(item?.source_location?.start_line || item?.row_number || 0));
@@ -125,6 +126,19 @@ function adminImportReasonMessageV229159(groups = []) {
   const list = (rows) => `${rows.slice(0, 10).map((row) => `${row}행`).join(", ")}${rows.length > 10 ? ` 외 ${numberWithCommas(rows.length - 10)}행` : ""}`;
   const parts = safeArray(groups).map((group) => `${group.reason} ${numberWithCommas(group.rows.length)}행(${list(group.rows)})`);
   return `저장할 수 있는 행이 없어 아무것도 저장하지 않았습니다. 까닭별 행: ${parts.join(" · ")}. 행을 고친 뒤 다시 올려 주세요.`;
+}
+
+// V22.9.191: 금액 칸을 다시 보거나 취소 칸이 취소라고 말해 확인할 줄로 둔 행도 관리자 가져오기는 저장하지 않고 돌려준다(미리보기에서 처음에 체크되지 않는 행과 같다).
+function adminImportMoneyHoldRowV229191(entry = {}) {
+  const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0), canceled = entry.money_hold === "canceled";
+  return { row_number: rowNumber, reason_code: canceled ? "canceled" : "money_ask", message: `${rowNumber}행: ${canceled ? "취소 칸에 취소로 적힌 결제라" : `${String(entry.money_hold || "").split(".")[0]}.`} 저장하지 않았습니다. 넣으려면 ${canceled ? "취소 칸을 비우고" : "금액 열을 하나만 남기고"} 이 행만 따로 올려 주세요.` };
+}
+// V22.9.191: 행 id 는 저장 후보의 차례로 정한다. 금액 칸을 다시 보면 앞 판이 빼던 행이 후보가 되거나 후보가 빠져 뒤 행의 차례가 밀렸고, 앞 판에서 올린 파일을 다시 올리면 같은 행이 다른 id 로 한 번 더
+// 저장됐다. 그래서 다시 본 칸이 있는 파일은 다시 보지 않았을 때의 차례를 쓰고(행 번호 → 차례), 그 차례에 없던 행은 행 번호로 따로 정한다 — 앞 판으로 되돌린 뒤 다시 올려도 같은 행은 같은 id 다.
+function adminImportPlainOrderV229191(rawText = "", householdId = "", defaultUserId = "") {
+  const order = new Map(), plain = parseImportedRecords(rawText, householdId, defaultUserId, { plainMoney: true });
+  for (const entry of safeArray(plain.accepted)) if (cleanImportedRowsForInsert([entry.row])[0]) order.set(Number(entry.row_number), order.size + 1);
+  return order;
 }
 
 async function handleAdminImportJson(request, env) {
@@ -154,10 +168,12 @@ async function handleAdminImportJson(request, env) {
     const heldEntriesV229159 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.type_conflict && entry.row).map((entry) => [entry.row, entry]));
     // V22.9.168 검토 R2-5: 구분 확인 행(경고 IMPORT_TYPE_ASK_WARNING_V229168 — adminImportAskRowV229168 의 주석)도 저장하지 않고 돌려준다. 해석 결과(rows·accepted)는 바꾸지 않는다.
     const askEntriesV229168 = new Map(safeArray(parsed.accepted).filter((entry) => entry?.row && !entry.type_conflict && (entry.type_ask === true || safeArray(entry.row._import_warnings).includes(IMPORT_TYPE_ASK_WARNING_V229168))).map((entry) => [entry.row, entry])); // V22.9.181: 부호와 내용이 어긋난 행(type_ask)도
+    const entriesV229191 = new Map(safeArray(parsed.accepted).map((entry) => [entry.row, entry]));
+    const plainOrderV229191 = parsed.money_reviewed ? adminImportPlainOrderV229191(rawText, householdId, defaultUserId) : null;
     const candidates = [];
     for (const parsedRow of safeArray(parsed.rows)) {
       const [clean] = cleanImportedRowsForInsert([parsedRow]);
-      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null, ask: askEntriesV229168.get(parsedRow) || null });
+      if (clean) candidates.push({ row: clean, held: heldEntriesV229159.get(parsedRow) || null, ask: askEntriesV229168.get(parsedRow) || null, entry: entriesV229191.get(parsedRow) || {} });
     }
     const cleaned = candidates.map((candidate) => candidate.row);
     if (parsed.analysis_complete === false || cleaned.length > ADMIN_IMPORT_MAX_ROWS) {
@@ -169,8 +185,9 @@ async function handleAdminImportJson(request, env) {
     for (const [index, candidate] of candidates.entries()) {
       if (candidate.held) { heldRows.push(adminImportHeldRowV229159(candidate.held)); continue; }
       if (candidate.ask) { heldRows.push(adminImportAskRowV229168(candidate.ask)); continue; }
-      const row = candidate.row;
-      rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(idSeed, index + 1), user_id: row.user_id || defaultUserId });
+      if (candidate.entry.money_hold) { heldRows.push(adminImportMoneyHoldRowV229191(candidate.entry)); continue; }
+      const row = candidate.row, rowNumber = Number(candidate.entry.row_number), place = plainOrderV229191 ? plainOrderV229191.get(rowNumber) || 0 : index + 1;
+      rows.push({ ...row, id: row.id || await myImportDeterministicTransactionId(place ? idSeed : `${idSeed}:v229191`, place || rowNumber), user_id: row.user_id || defaultUserId });
     }
     const heldWarnings = heldRows.map((item) => item.message);
     if (!rows.length && heldRows.length) {
@@ -851,11 +868,15 @@ function importMoneyColumnIndexesV229159(columns = [], headers = [], cells = [])
 // 돌려주는 indexes 는 다시 본 칸이고, review 는 그 까닭이다(null = 고른 칸 그대로).
 function importReviewedMoneyV229191(columns = [], headers = [], cells = []) {
   const indexes = importMoneyColumnIndexesV229159(columns, headers, cells);
+  if (importParseScope?.plainMoney) return { indexes, review: null }; // 관리자 가져오기의 행 차례(adminImportPlainOrderV229191)
   const at = safeArray(columns).findIndex((column, index) => column?.field === "currency" && String(cells[index] ?? "").trim());
   const currency = at < 0 ? "" : importForeignCurrencyCellV229181(String(cells[at])) ? "foreign" : "won";
   const review = importStatementMoneyV229191(safeArray(columns), cells, indexes, currency, parseImportAmountCell);
+  if (review && importParseScope) importParseScope.moneyReviewed = true;
   return { indexes: review && !review.reject ? { ...indexes, [review.field]: review.index } : indexes, review };
 }
+// V22.9.191: 취소 칸이 취소라고 말하는 줄인가. 행 해석과 파일 부호 추론이 같이 쓴다. 사용자가 직접 연결한 열은 보지 않는다.
+const importCanceledRowV229191 = (columns = [], cells = []) => safeArray(columns).some((column, index) => !column.mapped && importCanceledCellV229191(column.statement?.cancel, cells[index]));
 
 // V22.9.181 A2-11: 금액 열(금액·수입·지출 — 외화 열은 아니다)이 있는 행인가. 그 칸이 모두 비었으면 금액을 적지 않은 행이다: 내용의 숫자(‘버스 1001’·‘주차 1204’)를 금액으로
 // 찾지 않는다. ‘키: 값’ 줄은 값이 빈 ‘금액:’ 도 금액 열이다(importKeyValueObject 가 빈 값으로 남긴다). 금액 열이 없는 표·글은 예전처럼 행 안에서 금액을 찾는다.
@@ -949,12 +970,13 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     let money = null;
     let moneyField = "";
     let moneyInfos = [];
-    let typed = "";
+    let typed = "", unsure = false;
     if (aligned.matched) {
       // V22.9.159 (Codex 재검토 17): 금액 칸은 행 해석과 같은 차례(importPickMoneyV229159)로 고른 칸 하나만 본다 — 칸마다 행 해석이 읽는 값(외화 칸은
       // 빼고, 값이 든 첫 칸, 원화 표시 칸이 있으면 그 칸)을 놓고 수입 > 지출 > 금액. 예전에는 왼쪽부터 처음 금액이 든 칸이라 칸 순서에 따라 행 해석과
       // 다른 칸을 봤다. 구분 칸의 글과 고른 금액 칸 가운데 뒤에 있는 쪽이 구분(typed)이 되는 것은 예전 그대로다(통장 꼴은 아래에서 금액 칸으로 정한다).
-      const moneyIndexes = backupTable ? importMoneyColumnIndexesV229159(columns, headers, aligned.cells) : importReviewedMoneyV229191(columns, headers, aligned.cells).indexes;
+      const reviewed = backupTable ? null : importReviewedMoneyV229191(columns, headers, aligned.cells), moneyIndexes = reviewed ? reviewed.indexes : importMoneyColumnIndexesV229159(columns, headers, aligned.cells);
+      unsure = !!(reviewed?.review?.ask || reviewed?.review?.reject);
       const infoAt = (index) => parseImportAmountCell(index >= 0 ? String(aligned.cells[index] ?? "").trim() : "");
       moneyInfos = [infoAt(moneyIndexes.income), infoAt(moneyIndexes.expense), infoAt(moneyIndexes.amount)];
       const picked = importPickMoneyV229159(...moneyInfos);
@@ -978,7 +1000,9 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     }
     const inferenceCells = aligned.cells.filter((_, index) => ["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(columns[index]?.field));
     if (isImportSummaryRow(inferenceCells, inferenceCells.join(" "), options)) continue;
-    const refund = money.negative && typed !== "income" && importRefundContextV22994(inferenceCells.join(" "));
+    // V22.9.191: 금액을 정하지 못한 줄은 파일의 부호 규칙을 정하는 데 쓰지 않고, 취소 칸이 취소라고 말하는 음수 줄은 환불로 센다(취소 두 건 때문에 보통 지출이 수입이 됐다).
+    if (unsure) continue;
+    const refund = money.negative && typed !== "income" && (importRefundContextV22994(inferenceCells.join(" ")) || !backupTable && importCanceledRowV229191(columns, aligned.cells));
     moneyRows.push({ negative: money.negative, typed, refund, infos: moneyInfos, headers, columns, cells, aligned: aligned.cells });
   }
   const mayBeSigned = moneyRows.filter((row) => row.negative).length >= 2;
@@ -1183,7 +1207,7 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
       obj.__money_ask = IMPORT_STATEMENT_ASK_V229191[review.ask] || "";
       if (review.won) obj.__local_money = true;
     }
-    obj.__canceled = columns.some((column, index) => !column.mapped && importCanceledCellV229191(column.statement?.cancel, cells[index]));
+    obj.__canceled = importCanceledRowV229191(columns, cells);
   }
   // V22.9.164 Codex 재검토 W-R11: 백업 표는 날짜로 읽은 칸의 벗기기 전 글을 __date_raw(열거되지 않는 칸)에 둔다 — CSV 는 U+FEFF 가 든 칸만 표 읽기가
   // 남긴 글(sourceRow.raw_cells)이고 나머지 칸은 벗겨도 같은 글이다(JSON 표 칸은 벗기지 않은 글). 칸 수를 맞추느라 칸을 합친 줄(alignImportCells)은 원래 칸
@@ -1509,7 +1533,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   const genericNegative = chosen.negative && !String(typeVal || "").trim() && !forcedType;
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지
   // 않게 한 행만 가져올 때와 같이 환급(수입)·확인 필요로 둔다. 예전에는 같은 행이 둘 이상이면 양수 지출로 기본 선택됐다.
-  const signedRefund = signedFile && chosen.negative && !backup && importRefundContextV22994(contextText);
+  const signedRefund = signedFile && chosen.negative && !backup && (obj.__canceled === true || importRefundContextV22994(contextText));
   if ((!signedFile || signedRefund) && chosen.negative && (directionTypeV229159 === "expense" || forcedType === "expense" || genericNegative)) {
     type = "income";
     refundFlipped = true;
@@ -1580,6 +1604,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
     ...(memoFromCategoryV229169 ? { memoFromCategory: true } : {}),
     ...(signAskV229181 ? { typeAsk: true } : {}),
+    ...(obj.__money_ask || obj.__canceled ? { moneyHold: obj.__canceled ? "canceled" : obj.__money_ask } : {}),
   };
 }
 
@@ -1589,9 +1614,11 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
 function parseFlexibleImportRecords(rawText, householdId, defaultUserId = "", options = {}) {
   if (options?.scopeMemo === false) return withKstNowScope(() => parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId, options));
   const outer = importParseScope;
-  importParseScope = { dates: new WeakMap(), types: new Map() };
+  const scope = importParseScope = { dates: new WeakMap(), types: new Map(), plainMoney: options?.plainMoney === true, moneyReviewed: false };
   try {
-    return withNormalizeTextScope(() => withKstNowScope(() => parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId, options)));
+    const parsed = withNormalizeTextScope(() => withKstNowScope(() => parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId, options)));
+    if (scope.moneyReviewed) parsed.money_reviewed = true; // V22.9.191: 다시 본 금액 칸이 있는 파일
+    return parsed;
   } finally {
     importParseScope = outer;
   }
@@ -1753,7 +1780,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     // V22.9.153 (Codex 재검토 P2): 이 앱이 내보낸 백업 표면 기록ID 칸(내보낼 때의 기록 번호)을 행 밖에 함께 넘긴다 — 같은 가계부로 다시 가져올 때 지출자를
     // 알 수 없는 행이 가계부에 남아 있는 바로 그 기록인지 가리는 데만 쓴다(my/backup-import.js). 저장할 행의 값에는 넣지 않는다.
     const backupRecordId = obj.__backup === true ? String(obj[BACKUP_EXPORT_HEADER_KEYS[8]] ?? "").trim().slice(0, 80) : "";
-    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}), ...(detailed.memoFromCategory ? { memo_filled: true } : {}), ...(detailed.typeAsk ? { type_ask: true } : {}) });
+    result.accepted.push({ row_number: rowNumber, source_location: { ...(cells.source_location || { record: rowNumber }), section: sectionId }, raw: raw.slice(0, 240), row: detailed.row, warnings: detailed.warnings || [], ...(backupRecordId ? { backup_record_id: backupRecordId } : {}), ...(detailed.typeConflict ? { type_conflict: detailed.typeConflict } : {}), ...(detailed.moneyHold ? { money_hold: detailed.moneyHold } : {}), ...(detailed.memoFromCategory ? { memo_filled: true } : {}), ...(detailed.typeAsk ? { type_ask: true } : {}) });
   }
   if (result.total_rows > maxRows) {
     for (let i = maxRows; i < Math.min(table.length, maxRows + 100); i++) addRejected(importRejection("over_limit", i + 1, table[i].join(delimiter || " | ")));
@@ -1766,8 +1793,8 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
   return result;
 }
 
-function parseImportedRecords(rawText, householdId, defaultUserId = "") {
-  return parseFlexibleImportRecords(rawText, householdId, defaultUserId, { source: "import_smart", maxRows: 5000 });
+function parseImportedRecords(rawText, householdId, defaultUserId = "", options = {}) {
+  return parseFlexibleImportRecords(rawText, householdId, defaultUserId, { ...options, source: "import_smart", maxRows: 5000 });
 }
 
 function normalizeImportedArray(cells, householdId, raw, defaultUserId = "") {

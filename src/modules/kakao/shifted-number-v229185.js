@@ -66,14 +66,16 @@ function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", mi
 // 지운 뒤에 그날 목록을 다시 본 대화면 새 번호를 보고 보낸 말이다. 이 isolate 의 기억이라, 다른 isolate 로 간 요청은 한 번 더 물을 뿐이다(묻는 쪽이 안전하다).
 const KAKAO_DAY_LIST_SEEN_V229185 = globalThis.__AB_KAKAO_DAY_LIST_SEEN_V229185 || (globalThis.__AB_KAKAO_DAY_LIST_SEEN_V229185 = new Map());
 const kakaoDayListKeyV229185 = (scope = "", householdId = "", date = "") => `${scope}|${householdId}|${date}`;
-function rememberKakaoDayListSeenV229185(scope = "", householdId = "", date = "", at = 0) {
-  const key = kakaoDayListKeyV229185(scope, householdId, date);
+// V22.9.191: 답이 실제로 나간 뒤에 적는다(부르는 곳 — 늦은 답 안내만 나간 목록은 본 것이 아니다). omitted = 답이 줄인 앞 번호의 수 — 줄인 번호는 그 앞에 본 때(low)로 남는다.
+function rememberKakaoDayListSeenV229185(scope = "", householdId = "", date = "", at = 0, omitted = 0) {
+  const key = kakaoDayListKeyV229185(scope, householdId, date), low = omitted > 0 ? KAKAO_DAY_LIST_SEEN_V229185.get(key)?.low || 0 : at;
   KAKAO_DAY_LIST_SEEN_V229185.delete(key);
-  KAKAO_DAY_LIST_SEEN_V229185.set(key, at);
+  KAKAO_DAY_LIST_SEEN_V229185.set(key, { at, low, omitted });
   if (KAKAO_DAY_LIST_SEEN_V229185.size > 500) KAKAO_DAY_LIST_SEEN_V229185.delete(KAKAO_DAY_LIST_SEEN_V229185.keys().next().value);
 }
-function kakaoDayListSeenAtV229185(scope = "", householdId = "", date = "") {
-  return KAKAO_DAY_LIST_SEEN_V229185.get(kakaoDayListKeyV229185(scope, householdId, date)) || 0;
+function kakaoDayListSeenAtV229185(scope = "", householdId = "", date = "", seq = 0) {
+  const seen = KAKAO_DAY_LIST_SEEN_V229185.get(kakaoDayListKeyV229185(scope, householdId, date));
+  return !seen ? 0 : Number(seq) <= seen.omitted ? seen.low : seen.at;
 }
 // @build:exports-start
 export {
