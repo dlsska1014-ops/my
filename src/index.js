@@ -22151,15 +22151,15 @@ function safeUserReturnPath(raw = "", fallback = "/my/households") {
 const ASIDE_V229191 = /할인|적립|포인트|쿠폰|마일리지|캐시백|페이백|리워드|혜택|차감|감면|부가세|부가가치세|세액|(?<!과)세금(?!계산서)|봉사료|^취소|부분취소|^환불|누적|한도|잔여/;
 const ASIDE_WORD_V229191 = /(?<![a-z])(?:discount|points?|rewards?|cash\s?back|coupons?|vat|tax(?:es)?|refund(?:ed)?|cancell?ed)(?![a-z])/;
 // 깎고 난 돈·세금을 넣거나 뺀 돈은 낸 돈일 수 있다(‘할인후금액’·‘부가세포함금액’·‘할인 전 금액’).
-const PAID_V229191 = /후|할인된|할인전(?!체)|적용|반영|포함|제외|별도|실결제|최종/;
-const PAID_WORD_V229191 = /(?<![a-z])(?:after|before|incl\w*|excl\w*|net|paid|with|without)(?![a-z])/;
+const PAID_V229191 = /후(?!불)|할인된|할인전(?!체)|포함|제외|별도|실결제/;
+const PAID_WORD_V229191 = /(?<![a-z])(?:after|before|inc(?:l\w*)?|excl\w*|net|paid|with|without)(?![a-z])/;
 // 낸 돈에 더하거나 뺀 돈(‘결제금액+수수료’·‘결제금액-할인금액’)도 낸 돈이다. ‘-’ 는 앞쪽이 낸 돈일 때만 뺀 것으로 본다(‘할인-금액’ 은 할인금액이다).
 const MONEY_PART_V229191 = /금액|대금|요금|합계|총액|(?<![a-z])(?:amount|total|price)(?![a-z])/;
 const FEE_V229191 = /수수료|(?<![a-z])fees?(?![a-z])/;
 const paidPartV229191 = (part = "") => MONEY_PART_V229191.test(part) && !ASIDE_V229191.test(part.replace(/\s+/g, "")) && !ASIDE_WORD_V229191.test(part) && !FEE_V229191.test(part);
 const composedV229191 = (said = "") => { const parts = said.split(/\s*[+＋]\s*/); return parts.length > 1 && parts.some(paidPartV229191) || /[^\s-]\s*[-−–]\s*[^\s-]/.test(said) && paidPartV229191(said.split(/[-−–]/)[0]); };
-// ‘할인결제금액’·‘포인트결제금액’ 은 깎고 낸 돈인지 깎은 돈인지 제목만으로 모른다 — 다른 칸으로 바꾸지 않고 확인할 줄로 둔다.
-const MIXED_V229191 = /(?:결제|이용|승인|청구|납부|매출|매입|거래)(?:금액|대금|액)$/;
+// ‘할인결제금액’·‘할인적용금액’·‘최종할인금액’ 은 깎고 낸 돈인지 깎은 돈인지 제목만으로 모른다 — 다른 칸으로 바꾸지 않고 확인할 줄로 둔다.
+const MIXED_V229191 = /적용|반영|최종|(?:결제|이용|승인|청구|납부|매출|매입|거래)(?:금액|대금|액)$/;
 // ‘매입금액’·‘매출금액’ 에는 ‘입금’·‘출금’ 이 글자로만 들어 있다(카드 명세서의 쓴 돈이다).
 const IN_OUT_V229191 = /(?<!매)입금|(?<!매)출금|수입|지출|맡기신|찾으신/;
 const IN_OUT_WORD_V229191 = /(?<![a-z])(?:deposits?|withdraw\w*|income|expenses?|credit|debit)(?![a-z])/;
@@ -22185,7 +22185,7 @@ function importStatementColumnV229191(header = "") {
   const role = inOut || paid ? "" : aside ? (MIXED_V229191.test(key) && !/취소|환불/.test(key) ? "mixed" : "aside") : FEE_V229191.test(key) || FEE_V229191.test(said) ? "fee" : "";
   const named = /원화|krw|₩|(?<![a-z])won(?![a-z])/.test(text), won = named || inside.some((part) => /(?:^|[:/,·\s])원(?:$|[/,·\s])/.test(part));
   const foreign = /[$€£¥]/.test(text) || FOREIGN_CODE_V229191.test(text) || FOREIGN_NAME_V229191.test(text) || inside.some((part) => /^(?:단위)?\s*:?\s*(?:엔|동)$/.test(part.trim()));
-  const mark = won ? (foreign ? "" : "won") : foreign ? "foreign" : /현지/.test(text) ? "here" : /해외/.test(text) ? "abroad" : "";
+  const mark = won ? (foreign ? "" : "won") : foreign ? "foreign" : /현지/.test(text) ? "here" : /해외(?!\s*(?:결제|이용)?\s*수수료)/.test(text) && !/국내/.test(text) ? "abroad" : ""; // ‘이용금액(국내/해외)’·‘이용금액(해외수수료 포함)’ 은 표시 없음
   return { role, mark, inOut, valued: /평가/.test(key), named: named && !foreign, cancel: CANCEL_COLUMNS_V229191.find(([, pattern]) => pattern.test(key))?.[0] || "" };
 }
 
@@ -22196,7 +22196,9 @@ function importStatementMoneyV229191(columns = [], cells = [], indexes = {}, cur
   if (columns.some((column) => column.mapped && ["income", "expense", "amount"].includes(column.field))) return null;
   const infoAt = (index) => read(index >= 0 ? String(cells[index] ?? "").trim() : "");
   const income = infoAt(indexes.income), expense = infoAt(indexes.expense), amount = infoAt(indexes.amount);
-  if (income.amount > 0 || (income.present && !income.valid)) return null;
+  // 외화 통장의 입금 줄(‘통화 USD, 입금액 100, 원화금액 145000’)은 입금 칸을 그대로 두고 확인할 줄로 남긴다.
+  if (income.amount > 0) { const { mark } = columns[indexes.income].statement || {}; return mark === "foreign" || currency === "foreign" && mark !== "won" ? { field: "income", index: indexes.income, ask: "abroad" } : null; }
+  if (income.present && !income.valid) return null;
   const broken = (info) => info.present && !info.valid;
   const field = broken(expense) ? "expense" : broken(amount) ? "amount" : expense.amount > 0 || (expense.present && !amount.present) ? "expense" : "amount";
   const index = indexes[field], info = field === "expense" ? expense : amount;
@@ -22219,7 +22221,8 @@ function importStatementMoneyV229191(columns = [], cells = [], indexes = {}, cur
   if (role === "mixed") return keep("aside") || pick([...won, ...plain].sort((a, b) => a.at - b.at), "many");
   if (role) {
     const instead = pick(currency === "foreign" ? won : [...won, ...plain].sort((a, b) => a.at - b.at));
-    if (instead) return instead;
+    // 버리는 칸의 값이 새로 고른 값의 절반을 넘으면 할인·세금·수수료치고는 크다(‘Total plus Tax 11000, Amount 10000’·‘할인가 금액 9000’) — 새로 고른 값을 넣되 확인할 줄로 둔다.
+    if (instead) return !instead.ask && info.amount * 2 > infoAt(instead.index).amount ? { ...instead, ask: "half" } : instead;
     // 낸 돈의 칸은 있는데 읽지 못했으면(‘정산중’) 수수료로 대신하지 않는다.
     if (usable.some((item) => broken(item.info))) return keep("aside");
     if (role === "aside") return pick(others.filter((item) => item.role === "fee" && (item.mark === "won" || item.mark === "" && currency !== "foreign"))) || pick(usable.filter((item) => item.mark === "abroad"), "abroad") || keep("aside");
@@ -22244,20 +22247,21 @@ function importStatementMoneyV229191(columns = [], cells = [], indexes = {}, cur
 const IMPORT_STATEMENT_ASK_V229191 = Object.freeze({
   aside: "할인·적립·세금처럼 낸 돈이 아닐 수 있는 금액 열입니다. 확인 후 저장하세요.",
   many: "낸 돈으로 볼 금액 열이 둘 이상이라 앞의 값을 넣었습니다. 확인 후 저장하세요.",
+  half: "할인·세금·수수료 열의 금액이 커서 어느 열이 낸 돈인지 확인이 필요합니다. 확인 후 저장하세요.",
   abroad: "외화로 결제한 금액일 수 있어 원화 금액인지 확인이 필요합니다. 확인 후 저장하세요.",
 });
 
 // 취소된 결제인가. 확실한 취소 말일 때만이다 — ‘취소요청 거절’·‘취소가능’·‘Refund declined’ 처럼 다른 말이 붙은 값은 취소로 보지 않는다. 줄은 빼지 않고 확인할 줄로 둔다
 // (원거래와 취소를 따로 적는 명세서도 있어 어느 쪽을 넣을지는 보고 정한다). 괄호 밖에 취소 말이 있으면 그것으로 정하고(‘취소완료(취소가능기간 지남)’), 없으면 괄호 안을 본다(‘승인(취소)’).
 // 괄호 안이 거절·실패라고 말하면(‘취소(거절)’) 취소되지 않은 결제다.
-const CANCELED_V229191 = /^(?:전체|전액|부분|일부|승인|결제|거래|이용|매입|매출|주문|카드|고객|자동|정상){0,3}(?:취소|환불|반품)(?:승인|처리|확정)?(?:완료|됨|함)?(?:전표|거래|매출|건)?$/;
+const CANCELED_V229191 = /^(?:전체|전액|부분|일부|승인|결제|거래|이용|사용|구매|예약|당일|매입|매출|주문|카드|고객|자동|정상){0,3}(?:취소|환불|반품)(?:승인|처리|확정)?(?:완료|됨|함)?(?:전표|거래|매출|건)?$/;
 const CANCELED_WORD_V229191 = /^(?:(?:fully|partially|partial|full|transaction|payment|order)\s*)?(?:cancell?ed|cancel|cancell?ation|refunded|refund|voided|void|reversed|chargeback)(?:\s*(?:completed?|processed|done))?$/;
 const CANCEL_FAILED_V229191 = /거절|거부|실패|반려|철회|declin|denied|reject|fail|^\s*(?:처리\s*)?(?:불가|안\s*됨|못\s*함)\s*$/;
-const CANCEL_YES_V229191 = /^(?:y|yes|예|네|여|o|○|●|true|1)$/;
+const CANCEL_YES_V229191 = /^(?:y|yes|v|예|네|여|유|o|○|●|true|1)$/;
 function importCanceledCellV229191(kind = "", value = "") {
-  const text = String(value ?? "").normalize("NFKC").trim().toLowerCase();
+  const text = String(value ?? "").normalize("NFKC").replace(/_/g, " ").trim().toLowerCase();
   if (!text || !kind) return false;
-  if (kind === "when") return /[1-9]/.test(text);
+  if (kind === "when") return /[1-9]/.test(text) && !/^(?:1900|9999)\D?\d\d\D?\d\d(?!\d)/.test(text); // 빈 날짜를 ‘1900-01-01’·‘9999-12-31’ 로 채운 칸은 취소가 아니다
   if (kind === "cancel" && CANCEL_YES_V229191.test(text)) return true;
   if (bracketsV229191(text).some((part) => CANCEL_FAILED_V229191.test(part))) return false;
   const outside = text.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").trim(), said = !outside || !/취소|환불|반품|cancel|refund|void|revers|chargeback/.test(outside) ? bracketsV229191(text) : [outside];
@@ -22306,6 +22310,8 @@ const IMPORT_TYPE_ASK_WARNING_V229168 = "내용만으로는 수입인지 지출�
 // V22.9.181 A8-11b: 부호 파일(양수 = 수입)의 양수 행인데 내용에 지출의 근거가 있는 행(importContentSaysExpenseV229181)에 다는 경고(예전 글 그대로). 예전에는 이 글을 달고도 처음에 체크돼 있어
 // 그대로 저장됐다 — 이제 확인 필요로 두고(미리보기에서 처음에 체크되지 않는다) 관리자 가져오기는 저장하지 않고 돌려준다(type_ask).
 const IMPORT_SIGN_ASK_WARNING_V229181 = "파일 전체의 부호 규칙(양수 = 수입)으로 수입 처리했습니다. 내용이 지출로 보여 확인이 필요합니다.";
+// V22.9.191: 취소된 음수 줄을 세느냐에 따라 ‘음수 = 지출’ 인지가 달라지는 파일의 행(detectImportSignConvention 의 unsure).
+const IMPORT_SIGN_UNSURE_WARNING_V229191 = "취소된 결제가 섞여 있어 음수가 지출인지 취소인지 정할 수 없어 확인이 필요합니다. 구분을 확인한 뒤 저장하세요.";
 const IMPORT_INCOME_REVERSED_WARNING_V229159 = "음수 수입 금액이라 수입 취소·정정(지출)으로 처리했습니다. 확인 후 저장하세요.";
 // V22.9.159 (Codex 처음 검토 18): 관리자 가져오기가 저장하지 않은 방향 어긋남 행(D1)의 안내 — 행 번호(파일의 줄)와 까닭. 다시 올릴 때 이미 저장한 행이
 // 겹치지 않게 그 행만 고쳐 따로 올리라고 한다(행 id 는 원문 전체로 정하므로 고친 파일 전체를 다시 올리면 저장한 행을 같은 행으로 알아보지 못한다).
@@ -22353,7 +22359,7 @@ function adminImportReasonMessageV229159(groups = []) {
 // V22.9.191: 금액 칸을 다시 보거나 취소 칸이 취소라고 말해 확인할 줄로 둔 행도 관리자 가져오기는 저장하지 않고 돌려준다(미리보기에서 처음에 체크되지 않는 행과 같다).
 function adminImportMoneyHoldRowV229191(entry = {}) {
   const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0), canceled = entry.money_hold === "canceled";
-  return { row_number: rowNumber, reason_code: canceled ? "canceled" : "money_ask", message: `${rowNumber}행: ${canceled ? "취소 칸에 취소로 적힌 결제라" : `${String(entry.money_hold || "").split(".")[0]}.`} 저장하지 않았습니다. 넣으려면 ${canceled ? "취소 칸을 비우고" : "금액 열을 하나만 남기고"} 이 행만 따로 올려 주세요.` };
+  return { row_number: rowNumber, reason_code: canceled ? "canceled" : "money_ask", message: `${rowNumber}행: ${canceled ? "취소 칸에 취소로 적힌 결제라" : String(entry.money_hold || "").split(".")[0].replace(/ 앞의 값을 넣었습니다$|$/, (tail) => (tail ? "" : "."))} 저장하지 않았습니다. 넣으려면 ${canceled ? "취소 칸을 비우고" : "금액 열을 하나만 남기고"} 이 행만 따로 올려 주세요.` };
 }
 // V22.9.191: 행 id 는 저장 후보의 차례로 정한다. 금액 칸을 다시 보면 앞 판이 빼던 행이 후보가 되거나 후보가 빠져 뒤 행의 차례가 밀렸고, 앞 판에서 올린 파일을 다시 올리면 같은 행이 다른 id 로 한 번 더
 // 저장됐다. 그래서 다시 본 칸이 있는 파일은 다시 보지 않았을 때의 차례를 쓰고(행 번호 → 차례), 그 차례에 없던 행은 행 번호로 따로 정한다 — 앞 판으로 되돌린 뒤 다시 올려도 같은 행은 같은 id 다.
@@ -23181,6 +23187,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
   let positiveExpense = 0;
   let negativeIncome = 0;
   let refundNegative = 0;
+  let canceledNegative = 0;
   const moneyRows = [];
   for (let i = headerIndex + 1; i < Math.min(table.length, maxRows); i++) {
     const cells = safeArray(table[i]);
@@ -23217,15 +23224,16 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     if (bankbook && (moneyField === "income" || moneyField === "expense")) typed = moneyField;
     // 금액이 없는 행만 제목 행인지 본다(제목 판정은 비싸고, 금액이 있는 행은 제목이 아니다).
     if (!money) {
-      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); bankbook = importBankbookColumnsV229159(columns, headers); }
+      if (!options.mappingPlan && looksLikeImportHeader(cells, options)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map((column) => column.field); bankbook = importBankbookColumnsV229159(columns, headers); backupTable = isBackupExportColumns(columns); }
       continue;
     }
     const inferenceCells = aligned.cells.filter((_, index) => ["date", "amount", "income", "expense", "memo", "type", "category", "payment"].includes(columns[index]?.field));
     if (isImportSummaryRow(inferenceCells, inferenceCells.join(" "), options)) continue;
-    // V22.9.191: 금액을 정하지 못한 줄은 파일의 부호 규칙을 정하는 데 쓰지 않고, 취소 칸이 취소라고 말하는 음수 줄은 환불로 센다(취소 두 건 때문에 보통 지출이 수입이 됐다).
+    // V22.9.191: 금액을 정하지 못한 줄은 파일의 부호 규칙을 정하는 데 쓰지 않는다. 취소 칸이 취소라고 말하는 음수 줄은 따로 센다(아래).
     if (unsure) continue;
-    const refund = money.negative && typed !== "income" && (importRefundContextV22994(inferenceCells.join(" ")) || !backupTable && importCanceledRowV229191(columns, aligned.cells));
-    moneyRows.push({ negative: money.negative, typed, refund, infos: moneyInfos, headers, columns, cells, aligned: aligned.cells });
+    const refund = money.negative && typed !== "income" && importRefundContextV22994(inferenceCells.join(" "));
+    const canceled = money.negative && typed !== "income" && !backupTable && importCanceledRowV229191(columns, aligned.cells);
+    moneyRows.push({ negative: money.negative, typed, refund, canceled, infos: moneyInfos, headers, columns, cells, aligned: aligned.cells });
   }
   const mayBeSigned = moneyRows.filter((row) => row.negative).length >= 2;
   const savable = (row) => importSignRowSavableV229181(importObjectFromHeaders(row.headers, row.aligned, row.columns, isBackupExportColumns(row.columns), row.cells), row.infos, options);
@@ -23235,12 +23243,19 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
       summary.negative_rows += 1;
       if (row.typed === "income") negativeIncome += 1;
       else if (row.refund) refundNegative += 1;
+      else if (row.canceled) canceledNegative += 1;
     }
     else if (row.typed === "expense") positiveExpense += 1;
   }
   // 음수 행 수(negative_rows)는 미리보기 안내용으로 그대로 두고, 판정에는 환불 말이 없는 음수 행만 쓴다(행 수와 절반 비교 모두).
-  const signedNegative = summary.negative_rows - refundNegative;
-  if (signedNegative >= 2 && signedNegative * 2 >= summary.amount_rows && positiveExpense === 0 && negativeIncome === 0) summary.mode = "signed";
+  const signedNegative = summary.negative_rows - refundNegative, plainNegative = signedNegative - canceledNegative;
+  const signed = (negative, rows) => negative >= 2 && negative * 2 >= rows && positiveExpense === 0 && negativeIncome === 0;
+  if (signed(signedNegative, summary.amount_rows)) {
+    // V22.9.191: 음수인 취소 줄은 부호 파일의 취소된 지출일 수도, 카드 명세서의 취소 금액일 수도 있다. 취소 줄을 빼고 세어도 같은 규칙이면 그대로 정하고, 달라지면 정하지 못한 파일(unsure)로 두어
+    // 구분이 없는 행을 모두 확인할 행으로 남긴다 — 세면 ‘취소 둘 + 지출’ 의 지출이 수입이 되고, 빼면 ‘-12000 · 취소 -9000 · 50000’ 의 수입이 지출이 됐다. 읽는 값은 취소가 아닌 음수가 있으면 예전 그대로다.
+    if (!signed(plainNegative, summary.amount_rows - canceledNegative)) summary.unsure = true;
+    if (plainNegative > 0) summary.mode = "signed";
+  }
   return summary;
 }
 
@@ -23743,6 +23758,9 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     if (typeVal) warnings.push(`구분 ‘${String(typeVal).slice(0, 30)}’을 직접 해석하지 못해 문맥으로 ${type === "income" ? "수입" : "지출"} 처리했습니다.`);
     if (typeAskV229168) warnings.push(IMPORT_TYPE_ASK_WARNING_V229168);
   }
+  // V22.9.191: 취소 줄 때문에 파일의 부호 규칙을 정하지 못했으면 구분이 적히지 않은 행은 확인할 행이다(취소 줄은 취소로 따로 알린다).
+  const signUnsure = options.signUnsure === true && !directionTypeV229159 && !forcedType && obj.__canceled !== true;
+  if (signUnsure) warnings.push(IMPORT_SIGN_UNSURE_WARNING_V229191);
   type = type === "income" ? "income" : "expense";
   // V22.9.26: 구분 열이 지출인데 금액이 음수면 카드사 명세서의 취소·환불 표기다. 양수 지출로
   // 더하면 원거래와 취소가 둘 다 지출로 집계된다. 환급(수입)으로 돌리고 확인 표시를 남긴다.
@@ -23817,7 +23835,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168 || signAskV229181 || !!obj.__money_ask,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168 || signAskV229181 || signUnsure || !!obj.__money_ask,
   };
   // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
   // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.
@@ -23825,7 +23843,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     row, rejection: null, warnings, twoDigitYear: isTwoDigitYearImportDate(dateVal),
     ...(typeConflictV229159 ? { typeConflict: { text: String(typeVal).slice(0, 30), amount: forcedType } } : {}),
     ...(memoFromCategoryV229169 ? { memoFromCategory: true } : {}),
-    ...(signAskV229181 ? { typeAsk: true } : {}),
+    ...(signAskV229181 || signUnsure ? { typeAsk: true } : {}),
     ...(obj.__money_ask || obj.__canceled ? { moneyHold: obj.__canceled ? "canceled" : obj.__money_ask } : {}),
   };
 }
@@ -23991,7 +24009,7 @@ function parseFlexibleImportRecordsInScope(rawText, householdId, defaultUserId =
     if (obj && Object.keys(safeObject(obj.__canonical)).length) natural = false;
     if (!currentHeaders.length && delimiter === "," && /\d{1,3},\d{3}(?:,\d{3})*(?:원)?(?:\s|$)/.test(raw) && !findImportDateInValues(cells, options)) effectiveCells = [raw];
     else if (!currentHeaders.length && delimiter === ",") effectiveCells = joinImportSplitThousandCells(cells);
-    const detailed = normalizeImportedRecordDetailed(obj, householdId, raw, effectiveCells, defaultUserId, { ...options, natural, rowNumber, source: options.source || "import_smart", signConvention: signConvention.mode });
+    const detailed = normalizeImportedRecordDetailed(obj, householdId, raw, effectiveCells, defaultUserId, { ...options, natural, rowNumber, source: options.source || "import_smart", signConvention: signConvention.mode, signUnsure: signConvention.unsure === true });
     if (!detailed.row) { addRejected(detailed.rejection || importRejection("unsupported_row", rowNumber, raw)); continue; }
     if (detailed.twoDigitYear) twoDigitYearRows += 1;
     if (alignmentWarnings.length) {
@@ -68540,12 +68558,12 @@ function rememberKakaoShownListV229191(talk = {}, date = "", rows = [], omitted 
   });
 }
 
-function writeKakaoShownNumberV229191(talk, date, seq, row, deleted, at) {
+function writeKakaoShownNumberV229191(talk, date, seq, row, deleted, at, unread = false) {
   const day = kakaoShownDayV229191(talk, date, at), id = String(row?.id || "");
   if (id) day.gone?.delete(id);
   if (deleted?.id) putRecentV229191(day.gone || (day.gone = new Map()), String(deleted.id), at, KAKAO_SHOWN_NUMBER_MAX_V229191);
   if (!id && !deleted?.id) day.delete(seq);
-  else day.set(seq, { ...kakaoShownEntryV229191({ ...row, id }, at), ...(deleted?.id ? { was: String(deleted.id), cut: Math.round(Number(deleted.amount) || 0), by: String(talk.userKey || "") } : {}) });
+  else day.set(seq, { ...kakaoShownEntryV229191({ ...row, id }, at), ...(deleted?.id ? { was: String(deleted.id), cut: Math.round(Number(deleted.amount) || 0), by: String(talk.userKey || "") } : {}), ...(unread ? { unread } : {}) });
 }
 const kakaoShownSeqOkV229191 = (date, seq) => !!date && Number(seq) >= 1 && Number(seq) <= KAKAO_SHOWN_NUMBER_MAX_V229191;
 // 번호 하나를 보인 답(저장·수정·복구한 기록의 줄, 지운 뒤 그 번호를 이어받은 기록의 줄). row 가 없으면 그 번호를 잊는다. deleted = 이 번호에서 지운 기록.
@@ -68554,6 +68572,7 @@ function rememberKakaoShownNumberV229191(talk = {}, date = "", seq = 0, row = nu
 }
 
 // 수정 창에서 지운 기록: 그날 목록을 읽지 않아 번호를 이어받은 기록을 모른다 — 앞서 본 뒤 번호 가운데 아직 지우지 않은 첫 기록이 그것이다(사이에 본 적이 없는 번호가 있으면 비운다).
+// 비운 번호에는 표시(unread)를 남긴다 — 그 뒤 다른 날(오늘)의 같은 번호를 지우거나 고치려 하면 그날 목록을 읽어 지금 그 번호의 기록과 함께 묻는다.
 // 뒤 번호의 기억은 당기지 않는다: 앞서 본 목록의 번호로 보낸 말을 알아보는 데 쓴다.
 function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted = {}) {
   if (!kakaoShownSeqOkV229191(date, seq)) return;
@@ -68561,7 +68580,8 @@ function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted
     const at = Date.now(), day = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date);
     let after = Number(seq) + 1, next = day?.get(after);
     while (next?.id && (next.id === String(deleted.id) || day.gone?.has(next.id))) next = day.get(after += 1);
-    writeKakaoShownNumberV229191(talk, date, Number(seq), next?.id && kakaoShownFreshV229191(next, at) ? next : null, deleted, at);
+    const known = !!next?.id && kakaoShownFreshV229191(next, at);
+    writeKakaoShownNumberV229191(talk, date, Number(seq), known ? next : null, deleted, at, !known);
   });
 }
 
@@ -68578,14 +68598,17 @@ function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, e
   return true;
 }
 // 이 대화가 그날 번호로 그 기록을 그 금액으로 보인 적이 있는가(10분 안). 번호와 금액만 적은 말(‘02번 9000원 삭제’ — 대화에 남은 앞 판의 단추도 이 꼴이다)은 보인 적이 있는 기록만 바로 지운다.
-function kakaoShownKnownV229191(talk = {}, date = "", row = null, now = Date.now()) {
+// 그 번호로 보인 것이 아니면, 같은 금액으로 보인 다른 기록이 이제 그날 목록(rows)에 없을 때도 거짓이다 — 이 대화가 지운 것(gone)이 아니면 그 기록을 말한 것인지 모른다.
+function kakaoShownKnownV229191(talk = {}, date = "", row = null, { seq = 0, rows = [], now = Date.now() } = {}) {
   const day = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date), id = String(row?.id || ""), won = Math.round(Number(row?.amount) || 0);
-  return !!id && [...(day?.values() || [])].some((entry) => entry.id === id && entry.won === won && kakaoShownFreshV229191(entry, now));
+  const shown = [...(day?.values() || [])].filter((entry) => entry.id && entry.won === won && kakaoShownFreshV229191(entry, now));
+  if (!id || !shown.some((entry) => entry.id === id)) return false;
+  return shown.includes(day.get(Number(seq))) && day.get(Number(seq)).id === id || !shown.some((entry) => entry.id !== id && !day.gone?.has(entry.id) && !rows.some((item) => String(item?.id || "") === entry.id));
 }
 
 // rows = 지금 그날 목록(번호 순), bare = 날짜 없이 번호만 적은 말인가(‘오늘 삭제 01번’·번호와 금액을 적은 말은 아니다).
 // amount = 번호와 함께 적은 금액(‘01번 4500원 삭제’). 금액이 어느 기록인지 알려 주므로 앞서 본 그 번호의 기록이 그 금액이었을 때(다른 번호로 갔거나 웹에서 지워 없어졌다)와, 그 번호에서 같은 금액의 기록을 이미 지운 때만 묻는다.
-// 돌려주는 값: null = 묻지 않아도 된다. { day, id, same } = 앞서 본 번호는 다른 날(day)의 것이다(same = 아래 꼴이거나 null). { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
+// 돌려주는 값: null = 묻지 않아도 된다. { day, id, same } = 앞서 본 번호는 다른 날(day)의 것이다(same = 아래 꼴이거나 null, id 가 비면 그 번호의 기록을 지웠고 이어받은 기록을 모른다). { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
 function kakaoShownMismatchV229191(talk = {}, { date = "", seq = 0, rows = [], bare = false, amount = undefined, now = Date.now() } = {}) {
   const seen = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk));
   if (!seen || !(Number(seq) >= 1)) return null;
@@ -68594,6 +68617,7 @@ function kakaoShownMismatchV229191(talk = {}, { date = "", seq = 0, rows = [], b
   // 다른 날의 번호를 봤어도 같은 날의 어긋남을 함께 돌려준다(same) — 다른 날 쪽만 보면, 그 기록이 옮겨지거나 지워진 뒤 묻지 않고 딴 기록을 지웠다.
   if (bare && kakaoShownFreshV229191(looked, now) && looked.date !== date) {
     const other = seen.days.get(looked.date)?.get(Number(seq));
+    if (kakaoShownFreshV229191(other, now) && other.unread) return { day: looked.date, id: "", same };
     if (kakaoShownFreshV229191(other, now) && other.id && String(rows[Number(seq) - 1]?.id || "") !== other.id) return { day: looked.date, id: other.id, same };
   }
   return same;
@@ -71180,7 +71204,8 @@ async function applyKakaoEditFieldV4(env, { session, field, value, config, kakao
   const movedLine = patch.transaction_date && patch.transaction_date !== row.transaction_date ? `\n번호가 바뀌었어요. 다음 번호는 ‘${kakaoEditDayPrefixV4(row.transaction_date) || "오늘"}기록’에서 확인해 주세요.` : "";
   // V22.9.186 K4: 금액은 ‘복구’ 로 되돌릴 수 없다 — 번호 없이 고친 답(방금 …)에는 바꾸기 전 금액을 남긴다(다른 기록을 고쳤을 때 알아채고 다시 적을 수 있게).
   const beforeLine = field === "amount" && session.latestV229186 && Number(row.amount) !== Number(patch.amount) ? `\n바꾸기 전 금액: ${numberWithCommas(row.amount)}원` : "";
-  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${beforeLine}${rememberLine ? `\n${rememberLine}` : ""}${movedLine}`, nextSession: null, nlu: "handled" };
+  // V22.9.191: 답에 보인 고친 뒤의 금액으로 기억한다(고치기 전 금액을 기억하면 ‘02번 6000원 삭제’ 가 같은 금액의 다른 기록을 지웠다). 다른 날로 옮겼으면 앞서 본 날의 번호로 둔다 — 다음 번호 말에서 묻는다.
+  return { reply: `${reply}\n${kakaoEditRecordLineV4(changed)}${ownerSuffix}${beforeLine}${rememberLine ? `\n${rememberLine}` : ""}${movedLine}`, nextSession: null, nlu: "handled", shownRow: movedLine ? row : changed };
 }
 
 // V22.9.162 ③: 고친 분류 기억하기. 메모에서 정확히 한 낱말이 남을 때만(kakaoKeywordCandidateV229162) 그 가계부의 지출 키워드에 더한다(rememberCategoryKeywordV229162 —
@@ -71298,7 +71323,7 @@ async function processKakaoEditResultV4(env, ctx, session, result, config) {
     if (applied.log) {
       await logKakaoEditTelemetryV4(env, payload, { userKey: kakaoUserKey, entryNo: applied.log.entryNo || session.entryNo, input: applied.log.input || "", attempt: applied.log.attempt || 0, type: applied.log.type });
     }
-    return sendKakaoEditReplyV4(env, ctx, session, applied.reply, applied.nextSession || null, { gone: !!applied.gone, nlu: applied.nlu });
+    return sendKakaoEditReplyV4(env, applied.shownRow ? { ...ctx, shownRowV229191: { item: applied.shownRow, seq: Number(session.entryNo) || 0 } } : ctx, session, applied.reply, applied.nextSession || null, { gone: !!applied.gone, nlu: applied.nlu });
   }
   if (result?.action === "delete") {
     const row = await getKakaoRowById(env, session.householdId, session.userId, kakaoUserKey, session.entryId);
@@ -71755,10 +71780,13 @@ async function kakaoShownNumberAskV229191(env, ctx, raw = "", target = {}, rows 
   const listed = found.day ? await getDailyKakaoRows(env, ctx.household.id, ctx.user.id, ctx.kakaoUserKey, found.day).catch(() => null) : [];
   if (!listed) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
   const place = (id) => { for (const list of [listed, rows]) { const at = list.findIndex((row) => String(row?.id || "") === id); if (at >= 0) return { row: list[at], seq: at + 1 }; } return null; };
-  const seenDay = found.day ? kakaoEditDayPrefixV4(found.day) || "오늘 " : "", elsewhere = found.day ? place(found.id) : null;
+  const seenDay = found.day ? kakaoEditDayPrefixV4(found.day) || "오늘 " : "", unread = !!found.day && !found.id;
+  const elsewhere = !found.day ? null : !unread ? place(found.id) : listed[seq - 1] ? { row: listed[seq - 1], seq } : null;
+  // 창에서 지운 그 번호를 이어받은 기록이 없으면 다른 날의 번호가 아니다.
+  if (unread && !elsewhere && !found.same) return null;
   // 다른 날에 본 기록이 이제 어디에도 없고 오늘 본 번호가 어긋났으면 그 물음만 한다.
-  const byDay = !!found.day && !(found.same && !elsewhere), same = found.day ? found.same : found;
-  const seen = [...(byDay ? [{ label: seenDay, date: found.day, pick: elsewhere }] : []), ...(same && !(byDay && same.id === found.id) ? [{ label: byDay ? "오늘 " : "", date: target.date, pick: place(same.id) }] : [])];
+  const byDay = !!found.day && !(found.same && !elsewhere), nowDay = unread ? "지금" : "앞서 본", same = found.day ? found.same : found;
+  const seen = [...(byDay ? [{ label: seenDay, date: found.day, pick: elsewhere, when: nowDay }] : []), ...(same && !(byDay && same.id === found.id) ? [{ label: byDay ? "오늘 " : "", date: target.date, pick: place(same.id) }] : [])];
   const current = rows[seq - 1] || null, picks = kakaoNamedPicksV229191(target, erase, { current, was: seen.map((item) => item.pick).filter(Boolean), lost: seen.some((item) => !item.pick) });
   if (!picks) return null;
   const { was, otherNameV229191 } = picks;
@@ -71768,7 +71796,7 @@ async function kakaoShownNumberAskV229191(env, ctx, raw = "", target = {}, rows 
   return kakaoShiftedNumberReplyV229185(env, ctx, raw, target, { current, was, otherNameV229191, byDayV229191: byDay, shownV229191: [
     byDay ? `앞서 ${seenDay}기록의 번호를 봐서 어느 날의 ${no}번인지 몰라 ${yet}` : `그사이 ${day}번호가 바뀌었어요. 어느 기록인지 몰라 ${yet}`,
     now ? `${byDay ? "오늘" : "지금"} ${no}번: ${kakaoRowShortV229185(now)}` : `${byDay ? "오늘은" : "지금은"} ${no}번 기록이 없어요.`,
-    ...seen.map(({ label, date, pick }) => (pick ? `앞서 본 ${label}${no}번: ${kakaoRowShortV229185(pick.row)}${at(pick, date)}` : `앞서 본 ${label}${no}번 기록은 지금 ${label || day || "오늘 "}목록에 없어요.`)),
+    ...seen.map(({ label, date, pick, when = "앞서 본" }) => (pick ? `${when} ${label}${no}번: ${kakaoRowShortV229185(pick.row)}${at(pick, date)}` : `앞서 본 ${label}${no}번 기록은 지금 ${label || day || "오늘 "}목록에 없어요.`)),
   ] }, { erase });
 }
 
@@ -72333,7 +72361,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const shownDay = shownFound?.day ? await kakaoShownNumberAskV229191(env, ctx, raw, deleteTarget, rows, shownFound, { erase: true }) : null;
     if (shownDay) return shownDay;
     if (shift && shownFound && !shownFound.day) shift.shownV229191 = shownFound;
-    else if (shift && priced && !confirmed) shift.unseenV229191 = !kakaoShownKnownV229191(kakaoShownTalkV229191(env, ctx), deleteTarget.date, row);
+    else if (shift && priced && !confirmed) shift.unseenV229191 = !kakaoShownKnownV229191(kakaoShownTalkV229191(env, ctx), deleteTarget.date, row, { seq, rows: safeArray(rows) });
     // V22.9.135 N-2: 다른 사람의 기록을 지우면 답의 기록 줄에 그 기록의 지출자 이름을 붙인다. 이름표는 지우는 동안 함께 읽는다(늦으면 이름 없이).
     const namesPromise = kakaoOwnerNamesPromiseV229135(env, household.id, [row], user.id);
     let deleted = null;
@@ -72462,13 +72490,15 @@ async function handleKakaoEditCommandV4(env, ctx) {
     { const refused = await refuseRecordChange(); if (refused) return refused; }
     // V22.9.185 N23: 값까지 적은 번호 고치기(‘수정 02번 금액 5000’)는 바로 바뀌고 금액은 되돌릴 수 없다 — 지우기 전 번호로 센 말인지 함께 읽어 본다(복구 목록 한 번, 읽지 못하면 바꾸지 않는다).
     // 값 없는 ‘수정 02번’ 은 그 기록을 보여 주고 묻는 창이라 보지 않는다.
-    const undoRead = !editTarget.latest && !editTarget.nowNumberV229185 && editTarget.rest ? readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => undefined) : null;
+    // V22.9.191: 값이 아닌 말(‘02번 커피 삭제’·‘02번 금액 이상해’)은 기록을 바꾸지 않고 보여 주기만 한다 — 어느 기록인지 물으면 알려 준 말을 보내도 아무 일이 없었다.
+    const notValue = !!editTarget.rest && isKakaoEditNotValue(editTarget.rest) && !/^구분(?:\s|$)/.test(editTarget.rest);
+    const undoRead = !editTarget.latest && !editTarget.nowNumberV229185 && editTarget.rest && !notValue ? readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => undefined) : null;
     const { row, rows, recent, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, editTarget);
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (undoRead && await undoRead === undefined) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
     // V22.9.191: 지우기와 같다 — 물음에 보인 그 기록이면 바로 고치고, ‘지금’ 이 붙었는데 보인 적이 없으면 한 번 묻는다(값 없는 ‘지금 수정 02번’ 은 그 기록을 보여 주는 창이라 그대로 연다).
     const confirmed = !!editTarget.rest && kakaoConfirmedNumberV229191(env, ctx, editTarget, row);
-    if (row && editTarget.rest && editTarget.nowNumberV229185 && !confirmed) return kakaoNowNumberAskV229191(env, ctx, raw, editTarget, row);
+    if (row && editTarget.rest && !notValue && editTarget.nowNumberV229185 && !confirmed) return kakaoNowNumberAskV229191(env, ctx, raw, editTarget, row);
     const shifted = undoRead && !confirmed ? kakaoShiftedByUndoV229185(await undoRead, kakaoShiftContextV229185(ctx, { rows, date: editTarget.date, seq })) : null;
     const shiftedPicks = shifted ? kakaoNamedPicksV229191(editTarget, false, shifted) : null; // V22.9.191: 이름을 적었으면 이름이 맞는 기록만 고르게 한다
     if (shiftedPicks) return kakaoShiftedNumberReplyV229185(env, ctx, raw, editTarget, { ...shifted, ...shiftedPicks });
@@ -72485,7 +72515,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(editTarget, dailyLimit, { dayCount }));
     const bareNumber = !confirmed && kakaoBareNumberV229185(editTarget); // V22.9.185 N32
     // V22.9.93 Q-32: ‘방금 분류 이상해’ 는 그 칸을 다시 묻고, ‘아까 거 내용 뭐였지’ 는 기록을 보여 준다. 둘 다 값이 아니라 기록을 바꾸지 않는다.
-    if (isKakaoEditNotValue(editTarget.rest) && !/^구분(?:\s|$)/.test(editTarget.rest)) {
+    if (notValue) {
       const complaint = kakaoEditComplaintField(editTarget.rest);
       if (complaint) return startKakaoEditFlowV4(env, ctx, { row, seq, rest: complaint, dailyLimit, bareNumber });
       rememberKakaoShownRowsV229191(env, ctx, [{ item: row, seq }]); // V22.9.191

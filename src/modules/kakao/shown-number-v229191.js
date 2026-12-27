@@ -72,12 +72,12 @@ function rememberKakaoShownListV229191(talk = {}, date = "", rows = [], omitted 
   });
 }
 
-function writeKakaoShownNumberV229191(talk, date, seq, row, deleted, at) {
+function writeKakaoShownNumberV229191(talk, date, seq, row, deleted, at, unread = false) {
   const day = kakaoShownDayV229191(talk, date, at), id = String(row?.id || "");
   if (id) day.gone?.delete(id);
   if (deleted?.id) putRecentV229191(day.gone || (day.gone = new Map()), String(deleted.id), at, KAKAO_SHOWN_NUMBER_MAX_V229191);
   if (!id && !deleted?.id) day.delete(seq);
-  else day.set(seq, { ...kakaoShownEntryV229191({ ...row, id }, at), ...(deleted?.id ? { was: String(deleted.id), cut: Math.round(Number(deleted.amount) || 0), by: String(talk.userKey || "") } : {}) });
+  else day.set(seq, { ...kakaoShownEntryV229191({ ...row, id }, at), ...(deleted?.id ? { was: String(deleted.id), cut: Math.round(Number(deleted.amount) || 0), by: String(talk.userKey || "") } : {}), ...(unread ? { unread } : {}) });
 }
 const kakaoShownSeqOkV229191 = (date, seq) => !!date && Number(seq) >= 1 && Number(seq) <= KAKAO_SHOWN_NUMBER_MAX_V229191;
 // 번호 하나를 보인 답(저장·수정·복구한 기록의 줄, 지운 뒤 그 번호를 이어받은 기록의 줄). row 가 없으면 그 번호를 잊는다. deleted = 이 번호에서 지운 기록.
@@ -86,6 +86,7 @@ function rememberKakaoShownNumberV229191(talk = {}, date = "", seq = 0, row = nu
 }
 
 // 수정 창에서 지운 기록: 그날 목록을 읽지 않아 번호를 이어받은 기록을 모른다 — 앞서 본 뒤 번호 가운데 아직 지우지 않은 첫 기록이 그것이다(사이에 본 적이 없는 번호가 있으면 비운다).
+// 비운 번호에는 표시(unread)를 남긴다 — 그 뒤 다른 날(오늘)의 같은 번호를 지우거나 고치려 하면 그날 목록을 읽어 지금 그 번호의 기록과 함께 묻는다.
 // 뒤 번호의 기억은 당기지 않는다: 앞서 본 목록의 번호로 보낸 말을 알아보는 데 쓴다.
 function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted = {}) {
   if (!kakaoShownSeqOkV229191(date, seq)) return;
@@ -93,7 +94,8 @@ function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted
     const at = Date.now(), day = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date);
     let after = Number(seq) + 1, next = day?.get(after);
     while (next?.id && (next.id === String(deleted.id) || day.gone?.has(next.id))) next = day.get(after += 1);
-    writeKakaoShownNumberV229191(talk, date, Number(seq), next?.id && kakaoShownFreshV229191(next, at) ? next : null, deleted, at);
+    const known = !!next?.id && kakaoShownFreshV229191(next, at);
+    writeKakaoShownNumberV229191(talk, date, Number(seq), known ? next : null, deleted, at, !known);
   });
 }
 
@@ -110,14 +112,17 @@ function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, e
   return true;
 }
 // 이 대화가 그날 번호로 그 기록을 그 금액으로 보인 적이 있는가(10분 안). 번호와 금액만 적은 말(‘02번 9000원 삭제’ — 대화에 남은 앞 판의 단추도 이 꼴이다)은 보인 적이 있는 기록만 바로 지운다.
-function kakaoShownKnownV229191(talk = {}, date = "", row = null, now = Date.now()) {
+// 그 번호로 보인 것이 아니면, 같은 금액으로 보인 다른 기록이 이제 그날 목록(rows)에 없을 때도 거짓이다 — 이 대화가 지운 것(gone)이 아니면 그 기록을 말한 것인지 모른다.
+function kakaoShownKnownV229191(talk = {}, date = "", row = null, { seq = 0, rows = [], now = Date.now() } = {}) {
   const day = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date), id = String(row?.id || ""), won = Math.round(Number(row?.amount) || 0);
-  return !!id && [...(day?.values() || [])].some((entry) => entry.id === id && entry.won === won && kakaoShownFreshV229191(entry, now));
+  const shown = [...(day?.values() || [])].filter((entry) => entry.id && entry.won === won && kakaoShownFreshV229191(entry, now));
+  if (!id || !shown.some((entry) => entry.id === id)) return false;
+  return shown.includes(day.get(Number(seq))) && day.get(Number(seq)).id === id || !shown.some((entry) => entry.id !== id && !day.gone?.has(entry.id) && !rows.some((item) => String(item?.id || "") === entry.id));
 }
 
 // rows = 지금 그날 목록(번호 순), bare = 날짜 없이 번호만 적은 말인가(‘오늘 삭제 01번’·번호와 금액을 적은 말은 아니다).
 // amount = 번호와 함께 적은 금액(‘01번 4500원 삭제’). 금액이 어느 기록인지 알려 주므로 앞서 본 그 번호의 기록이 그 금액이었을 때(다른 번호로 갔거나 웹에서 지워 없어졌다)와, 그 번호에서 같은 금액의 기록을 이미 지운 때만 묻는다.
-// 돌려주는 값: null = 묻지 않아도 된다. { day, id, same } = 앞서 본 번호는 다른 날(day)의 것이다(same = 아래 꼴이거나 null). { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
+// 돌려주는 값: null = 묻지 않아도 된다. { day, id, same } = 앞서 본 번호는 다른 날(day)의 것이다(same = 아래 꼴이거나 null, id 가 비면 그 번호의 기록을 지웠고 이어받은 기록을 모른다). { id, seq } = 앞서 본 그 번호의 기록 id 와 지금 번호(0 = 지금 그날 목록에 없다).
 function kakaoShownMismatchV229191(talk = {}, { date = "", seq = 0, rows = [], bare = false, amount = undefined, now = Date.now() } = {}) {
   const seen = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk));
   if (!seen || !(Number(seq) >= 1)) return null;
@@ -126,6 +131,7 @@ function kakaoShownMismatchV229191(talk = {}, { date = "", seq = 0, rows = [], b
   // 다른 날의 번호를 봤어도 같은 날의 어긋남을 함께 돌려준다(same) — 다른 날 쪽만 보면, 그 기록이 옮겨지거나 지워진 뒤 묻지 않고 딴 기록을 지웠다.
   if (bare && kakaoShownFreshV229191(looked, now) && looked.date !== date) {
     const other = seen.days.get(looked.date)?.get(Number(seq));
+    if (kakaoShownFreshV229191(other, now) && other.unread) return { day: looked.date, id: "", same };
     if (kakaoShownFreshV229191(other, now) && other.id && String(rows[Number(seq) - 1]?.id || "") !== other.id) return { day: looked.date, id: other.id, same };
   }
   return same;
