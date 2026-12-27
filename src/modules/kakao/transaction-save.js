@@ -44,6 +44,7 @@ import {
   isUncertainStorageWrite, kakaoGroupChoiceButtons, kakaoSafeText, kakaoSameTextExistsTextV229119,
   kakaoSameTextLongV229119, kakaoSaveFailedText, kakaoText,
 } from "./response-builders.js";
+import { rememberKakaoShownNumberV229191 } from "./shown-number-v229191.js";
 import {
   KAKAO_DAILY_ROW_LIMIT_V22980, getDailyKakaoRawRows, kakaoCategoryButtonTextV229162,
   kakaoCategoryGuardWordV229162, kakaoCategoryStepButtonTextV229165,
@@ -508,6 +509,8 @@ async function saveKakaoParsedTransactionsReply(env, context = {}) {
     feedbackPromise && newCount === 1 ? optionalWithin(feedbackPromise, Math.min(enrichBudgetMs, 350), null) : null,
   ]);
   const seq = Number(seqPair?.seq || 0), ownSeq = Number(seqPair?.ownSeq || 0);
+  // V22.9.191: 이 답에 적는 번호를 기억해 둔다(다음에 번호로 지우거나 고칠 때 다른 기록이면 묻는다).
+  if (saved?.id) rememberKakaoShownNumberV229191({ request: env?.__AB_KAKAO_REQUEST || null, room: context.groupKey || household.bot_group_key || "", userKey: String(kakaoUserKey || ""), householdId: String(household.id || "") }, saved.transaction_date, seq, saved);
   // 독립 검토 뒤: 읽은 자료가 이상해(원소가 null 등) 줄을 만들다 던지면 저장된 기록에 일반 오류 답이 나가므로, 줄 만들기도 방어 안에 둔다(그 줄만 빠진다).
   // 읽기를 던진 뒤 달이 넘어갔으면(말일 23:59 의 기록) ‘이번 달’ 이라고 부를 수 없으므로 붙이지 않는다.
   let feedbackLine = "";

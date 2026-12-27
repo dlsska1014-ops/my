@@ -141,6 +141,9 @@ try {
 
   // 4. 빈 결과: 두 기록을 지운 뒤 조회는 "아직 … 없어요" + 기록하기.
   ok((await skill("@말해가계부 삭제 01번", MINA)).text.includes("삭제했어요"), "구성원 기록 삭제");
+  // V22.9.191: 다른 분이 방금 01번을 지웠으면 같은 번호는 한 번 묻는다. 목록을 다시 보고 보낸 번호는 바로 지운다.
+  ok((await skill("@말해가계부 삭제 01번", OWNER)).text.includes("아직 지우지 않았어요"), "다른 분이 지운 바로 뒤의 같은 번호는 묻는다");
+  await skill("@말해가계부 오늘기록", OWNER);
   ok((await skill("@말해가계부 삭제 01번", OWNER)).text.includes("삭제했어요"), "소유자 기록 삭제");
   const emptyToday = await skill("@말해가계부 오늘기록", MINA);
   ok(emptyToday.text.includes("아직 기록이 없어요.\n지금 내역을 기록해 보세요."), "빈 오늘기록 안내");

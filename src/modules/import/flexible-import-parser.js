@@ -9,6 +9,10 @@ import { htmlResponse, jsonResponse, redirectResponse } from "../runtime/http.js
 import { sha256Hex, verifyAdminSession } from "../auth/crypto-admin-session.js";
 import { MAX_TRANSACTION_AMOUNT } from "../admin/transactions-households.js";
 import {
+  IMPORT_STATEMENT_ASK_V229191, importCanceledCellV229191, importStatementColumnV229191,
+  importStatementMoneyV229191,
+} from "./statement-columns-v229191.js";
+import {
   fetchAdminRows, fetchHouseholdMembers, isRowLimitExceededError, isRowsChangedDuringReadError,
 } from "../data/households-members-rows.js";
 import { safeArray, safeObject } from "../admin/backup-compare.js";
@@ -391,7 +395,7 @@ function importColumnMetadata(headers = []) {
     const timeKey = (/[\[(]/.test(String(header)) ? normalizeImportHeader(String(header).replace(/\([^)]*\)|\[[^\]]*\]/g, "")) : key).replace(/(?:kst|utc|서울시간)$/, "");
     const timeOnly = /^(?:거래시간|사용시간|이용시간|승인시간|결제시간|시간|time|transactiontime)$/.test(timeKey);
     const field = timeOnly ? "time" : canonicalImportField(header);
-    return { key, field, original_money: ["amount", "income", "expense"].includes(field), exact: timeOnly ? "time" : canonicalImportHeaderField(header), foreign: /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(header)), local: /원화|KRW|won|\(원\)|\[원\]/i.test(String(header)) };
+    return { key, field, original_money: ["amount", "income", "expense"].includes(field), exact: timeOnly ? "time" : canonicalImportHeaderField(header), foreign: /외화|해외통화|USD|EUR|JPY|달러|엔화|유로/i.test(String(header)), local: /원화|KRW|won|\(원\)|\[원\]/i.test(String(header)), statement: importStatementColumnV229191(header) };
   });
 }
 
@@ -457,7 +461,7 @@ function importMappingPlan(table, headerIndex, maxRows, options = {}) {
   for (const item of normalized) {
     const section = sections.get(item.section);
     if (section.columns === section.base) section.columns = section.base.map(column => ({ ...column }));
-    Object.assign(section.columns[item.column_index], { field: item.field, exact: item.field });
+    Object.assign(section.columns[item.column_index], { field: item.field, exact: item.field, mapped: true }); // mapped: 사용자가 직접 연결한 열(V22.9.191 — 명세서 규칙이 건드리지 않는다)
   }
   for (const section of sections.values()) {
     if (section.columns === section.base) continue;
@@ -843,6 +847,15 @@ function importMoneyColumnIndexesV229159(columns = [], headers = [], cells = [])
   });
   return indexes;
 }
+// V22.9.191(V188:F-25): 위에서 고른 칸이 할인·적립·세금이나 외국 돈의 칸이면 다시 본다(statement-columns-v229191.js). 행 해석과 파일 부호 추론이 같은 칸을 쓰도록 이 함수 하나로 정한다.
+// 돌려주는 indexes 는 다시 본 칸이고, review 는 그 까닭이다(null = 고른 칸 그대로).
+function importReviewedMoneyV229191(columns = [], headers = [], cells = []) {
+  const indexes = importMoneyColumnIndexesV229159(columns, headers, cells);
+  const at = safeArray(columns).findIndex((column, index) => column?.field === "currency" && String(cells[index] ?? "").trim());
+  const currency = at < 0 ? "" : importForeignCurrencyCellV229181(String(cells[at])) ? "foreign" : "won";
+  const review = importStatementMoneyV229191(safeArray(columns), cells, indexes, currency, parseImportAmountCell);
+  return { indexes: review && !review.reject ? { ...indexes, [review.field]: review.index } : indexes, review };
+}
 
 // V22.9.181 A2-11: 금액 열(금액·수입·지출 — 외화 열은 아니다)이 있는 행인가. 그 칸이 모두 비었으면 금액을 적지 않은 행이다: 내용의 숫자(‘버스 1001’·‘주차 1204’)를 금액으로
 // 찾지 않는다. ‘키: 값’ 줄은 값이 빈 ‘금액:’ 도 금액 열이다(importKeyValueObject 가 빈 값으로 남긴다). 금액 열이 없는 표·글은 예전처럼 행 안에서 금액을 찾는다.
@@ -921,6 +934,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
   let columns = effectiveImportColumns(headers, sectionId, options);
   let fields = columns.map((column) => column.field);
   let bankbook = importBankbookColumnsV229159(columns, headers);
+  let backupTable = isBackupExportColumns(columns);
   let positiveExpense = 0;
   let negativeIncome = 0;
   let refundNegative = 0;
@@ -930,7 +944,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
     if (!cells.some((cell) => String(cell ?? "").trim())) continue;
     if (cells.csv_error) continue;
     if (isImportSheetMarker(cells)) continue;
-    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); bankbook = importBankbookColumnsV229159(columns, headers); continue; }
+    if (options.mappingPlan?.headerIndexes.has(i)) { headers = cells; columns = effectiveImportColumns(headers, ++sectionId, options); fields = columns.map(column => column.field); bankbook = importBankbookColumnsV229159(columns, headers); backupTable = isBackupExportColumns(columns); continue; }
     const aligned = alignImportCells(headers, cells, columns);
     let money = null;
     let moneyField = "";
@@ -940,7 +954,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
       // V22.9.159 (Codex 재검토 17): 금액 칸은 행 해석과 같은 차례(importPickMoneyV229159)로 고른 칸 하나만 본다 — 칸마다 행 해석이 읽는 값(외화 칸은
       // 빼고, 값이 든 첫 칸, 원화 표시 칸이 있으면 그 칸)을 놓고 수입 > 지출 > 금액. 예전에는 왼쪽부터 처음 금액이 든 칸이라 칸 순서에 따라 행 해석과
       // 다른 칸을 봤다. 구분 칸의 글과 고른 금액 칸 가운데 뒤에 있는 쪽이 구분(typed)이 되는 것은 예전 그대로다(통장 꼴은 아래에서 금액 칸으로 정한다).
-      const moneyIndexes = importMoneyColumnIndexesV229159(columns, headers, aligned.cells);
+      const moneyIndexes = backupTable ? importMoneyColumnIndexesV229159(columns, headers, aligned.cells) : importReviewedMoneyV229191(columns, headers, aligned.cells).indexes;
       const infoAt = (index) => parseImportAmountCell(index >= 0 ? String(aligned.cells[index] ?? "").trim() : "");
       moneyInfos = [infoAt(moneyIndexes.income), infoAt(moneyIndexes.expense), infoAt(moneyIndexes.amount)];
       const picked = importPickMoneyV229159(...moneyInfos);
@@ -950,7 +964,7 @@ function detectImportSignConvention(table = [], headerIndex = -1, maxRows = 5000
         if (!value) return;
         if (field === "type") typed = normalizeImportTypeValue(value) || typed;
         if (index !== pickedIndex) return;
-        money = picked.info; moneyField = field; if (field !== "amount") typed = field;
+        money = picked.info; moneyField = picked.field; if (moneyField !== "amount") typed = moneyField;
       });
     }
     // V22.9.159 (Codex 처음 검토 17): 통장 꼴 표는 행 해석(D1)처럼 금액이 든 수입·지출 칸이 구분 글보다 먼저다 — 열을 다 본 뒤 정하므로 칸 순서와 상관없다.
@@ -1160,6 +1174,17 @@ function importObjectFromHeaders(headers = [], cells = [], columns = importColum
     }
   });
   obj.__local_money = localMoney.size > 0;
+  // V22.9.191(V188:F-25): 고른 금액 칸이 낸 돈이 아니거나 외국 돈이면 다시 본 칸의 값을 쓴다. 정하지 못했으면 까닭(__money_ask)을 남겨 확인할 줄로 둔다. 취소 칸이 취소라고 말하는 줄도 표시한다.
+  if (backup !== true) {
+    const { review } = importReviewedMoneyV229191(columns, headers, cells);
+    if (review?.reject) { obj.__foreign_money = true; obj.__local_money = false; }
+    else if (review) {
+      obj.__canonical[review.field] = String(cells[review.index] ?? "").trim();
+      obj.__money_ask = IMPORT_STATEMENT_ASK_V229191[review.ask] || "";
+      if (review.won) obj.__local_money = true;
+    }
+    obj.__canceled = columns.some((column, index) => !column.mapped && importCanceledCellV229191(column.statement?.cancel, cells[index]));
+  }
   // V22.9.164 Codex 재검토 W-R11: 백업 표는 날짜로 읽은 칸의 벗기기 전 글을 __date_raw(열거되지 않는 칸)에 둔다 — CSV 는 U+FEFF 가 든 칸만 표 읽기가
   // 남긴 글(sourceRow.raw_cells)이고 나머지 칸은 벗겨도 같은 글이다(JSON 표 칸은 벗기지 않은 글). 칸 수를 맞추느라 칸을 합친 줄(alignImportCells)은 원래 칸
   // 자리를 알 수 없어, 원래 글이 남은 줄이면 모르는 것(null)으로 둔다.
@@ -1478,7 +1503,8 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
   let refundFlipped = false;
   // V22.9.79 감사 E-15: 이 앱이 내보낸 백업 CSV 는 구분(수입·지출)이 이미 정해져 있고 취소·환불 표기를 풀어 읽을 파일이 아니므로 메모의 ‘취소’
   // 같은 말로 확인 필요 표시를 하지 않는다(예전에는 그런 행이 기본 선택에서 빠져 복원 때 조용히 빠졌다).
-  const cancellation = !backup && /취소|승인취소|결제취소|cancel(?:led|lation)?|refund/i.test(contextText) && !/취소\s*수수료/.test(contextText);
+  const cancellation = !backup && (obj.__canceled === true || /취소|승인취소|결제취소|cancel(?:led|lation)?|refund/i.test(contextText) && !/취소\s*수수료/.test(contextText));
+  if (obj.__money_ask) warnings.push(obj.__money_ask); // V22.9.191
   if (cancellation && !chosen.negative) warnings.push("취소 거래입니다. 원거래·취소 금액과 구분을 확인한 뒤 직접 선택하세요.");
   const genericNegative = chosen.negative && !String(typeVal || "").trim() && !forcedType;
   // V22.9.94 C-8: 부호 파일(음수 = 지출)이라도 환불 말이 든 음수 행은 부호 규칙과 맞지 않는다(그런 파일의 환불은 양수다). 행 수로 뜻이 바뀌지
@@ -1545,7 +1571,7 @@ function normalizeImportedRecordDetailed(obj = {}, householdId = "", raw = "", c
     raw_text: String(rawField || (backup ? memoVal : rawText)).slice(0, 500),
     _import_spender: String(spender || "").slice(0, 80),
     _import_warnings: warnings.slice(),
-    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168 || signAskV229181,
+    _import_needs_confirmation: refundFlipped || incomeReversed || cancellation || yearBasisReview || foreignCodeCell || typeConflictV229159 || typeAskV229168 || signAskV229181 || !!obj.__money_ask,
   };
   // V22.9.159 (Codex 처음 검토 18): D1 방향 어긋남은 행 밖에 함께 돌려준다(저장할 행의 값에는 넣지 않는다 — 관리자 가져오기가 그 행을 저장하지 않는다).
   // 어긋난 행에만 붙여 다른 행의 결과는 예전과 같다.

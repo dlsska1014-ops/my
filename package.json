@@ -7,6 +7,7 @@
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229191-record-match": "node validation/validate-v229191-record-match.mjs",
     "validate:v229190-fx-date": "node validation/validate-v229190-fx-date.mjs",
     "validate:v229188-fx-line": "node validation/validate-v229188-fx-line.mjs",
     "validate:v229188-small-fixes": "node validation/validate-v229188-small-fixes.mjs",

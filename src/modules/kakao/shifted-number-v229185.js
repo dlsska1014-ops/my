@@ -7,14 +7,12 @@ import { KAKAO_DELETE_WORD_V4 } from "./edit-vocabulary.js";
 //  ① 지운 답에 그 번호를 이어받은 기록을 한 줄로 알리고(edit-session-v4.js kakaoShiftLineV229185),
 //  ② 지운 지 10분 안에 같은 사람이 같은 대화에서 그날 번호로 다시 지우거나 고치면, 지우기 전 번호로 셌을 때의 기록이 지금 번호의 기록과 다를 때만 바꾸지 않고 어느 기록인지 묻는다.
 //     지우기 전 번호 = 복구 목록(지운 행·지운 때)을 지금 그날 목록에 저장 순서로 다시 끼운 것이다 — 새 칸·새 쓰기가 없다.
-//  ③ 물음의 단추는 지금 번호로 바로 하는 글을 보낸다: 지우기 = ‘02번 9000원 삭제’(번호와 금액 — 그 번호의 기록 금액이 같을 때만 지운다. 같은 단추를 다시 눌러도 다음 기록이 지워지지 않는다),
-//     고치기 = ‘지금 수정 02번 금액 5000’(다시 보내도 같은 값이다). 날짜를 바꾸는 말은 되풀이하면 다음 기록까지 옮겨지므로 그 기록의 수정 창을 여는 ‘지금 수정 02번’ 만 보낸다.
+//  ③ 물음은 맞는 기록을 ‘지금 삭제 01번’·‘지금 수정 02번 금액 5000’ 으로 고르게 한다 — 그 답에 보인 기록이 아직 그 번호일 때만 한다(V22.9.191, shown-number-v229191.js). V22.9.190 까지는 번호와 금액을 담은
+//     단추(‘02번 9000원 삭제’)를 냈는데, 번호가 또 바뀌거나 가계부를 바꾼 뒤 누르면 금액이 같은 다른 기록이 지워졌다. 그 꼴의 말은 지금도 받는다(대화에 남은 단추·손으로 적은 말).
 // 이 모듈은 판정만 한다(DB·답 글 없음). 다른 사람이나 웹에서 지워 당겨진 번호는 알 수 없다(복구 목록은 지운 사람·대화마다 따로다).
 const KAKAO_SHIFT_WINDOW_MS_V229185 = 10 * 60 * 1000;
 // 지운 번호를 다시 지우는 말은 앞 답이 그 번호의 새 기록을 알려 주었으므로 묻지 않는다. 지운 지 20초 안이면 같은 말을 두 번 보낸 것일 수 있어 묻는다.
 const KAKAO_SHIFT_REPEAT_MS_V229185 = 20 * 1000;
-// 어느 기록인지 물은 답을 읽고 다시 보낸 말로 보는 가장 짧은 사이. 이보다 빠르면 같은 단추를 잇달아 누른 것이다.
-const KAKAO_SHIFT_READ_MS_V229185 = 1500;
 
 const KAKAO_NOW_NUMBER_V229185 = new RegExp(String.raw`^((?:\S.{0,18}\s)?)지금\s+((?:삭제|지워|지우기)\s*\d{1,2}\s*번?|\d{1,2}\s*번\s*${KAKAO_DELETE_WORD_V4}|수정\s*\d{1,2}\s*번(?:\s.*)?)$`);
 // ‘지금’ 표시를 뗀 글. 받는 꼴(위)이 아니면 받은 글 그대로다(‘지금 2번 커피 5000원’ 은 기록이다).
@@ -37,18 +35,16 @@ const kakaoShiftSameV229185 = (a, b) => String(a?.id || "") === String(b?.id || 
 // rows = 지금 그날 목록(번호 순), items = 복구 목록({row, expires_at} — 지운 때 = expires_at − ttlMs), seq = 받은 번호, seenAt = 이 대화에서 그날 목록을 마지막으로 보인 때.
 // 돌려주는 값: null = 묻지 않아도 된다. { current, was: [{ row, seq }], repeated } = 지금 그 번호의 기록(없으면 null), 지우기 전 그 번호였던 기록(지금 번호와 함께 둘까지), 방금 지운 번호인가.
 // mine(row) = 묻는 사람이 이 대화에서 적은 기록인가(적은 사람의 카카오 식별 — 지출자 user_id 는 바꿀 수 있어 보지 않는다, Codex 재검토 P1-03).
-// again = 번호와 금액을 적은 삭제의 그 금액(없으면 undefined). 그 번호의 금액이 같을 때만 본다(다르면 null — 부르는 곳이 지우지 않고 답한다): 같은 번호의 같은 금액을 방금 지웠으면(같은 단추를 잇달아
-// 누른 것) repeated 이고, 다른 기록을 지운 사이에 금액이 같은 다른 기록이 그 번호로 당겨졌으면(같은 답의 두 단추를 차례로 누른 것 — P1-02) 그 둘을 돌려준다. askedAt = 이 번호를 적어 물은 때 — 그 답을
-// 읽고 보낸 말이면 다시 묻지 않는다.
-function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", mine = () => false, date = "", seq = 0, seenAt = 0, askedAt = 0, now = 0, ttlMs = 0, repeat = false, again } = {}) {
+// again = 번호와 금액을 적은 삭제의 그 금액(없으면 undefined). 그 번호의 금액이 같을 때만 본다(다르면 null — 부르는 곳이 지우지 않고 답한다): 목록을 다시 보지 않은 채 10분 안에 같은 번호의 같은 금액을 이미
+// 지웠으면(같은 말을 다시 보내거나 옛 단추를 또 누른 것 — V22.9.191 부터 20초가 아니라 10분이고, 목록을 다시 봤으면 앞처럼 20초) repeated 이고, 다른 기록을 지운 사이에 금액이 같은 다른 기록이 그 번호로 당겨졌으면 그 둘을 돌려준다.
+function kakaoShiftedTargetV229185({ rows = [], items = [], householdId = "", mine = () => false, date = "", seq = 0, seenAt = 0, now = 0, ttlMs = 0, repeat = false, again } = {}) {
   if (!(Number(seq) >= 1)) return null;
-  const current = rows[seq - 1] || null, priced = again !== undefined, read = askedAt && now - askedAt >= KAKAO_SHIFT_READ_MS_V229185 ? askedAt : 0;
+  const current = rows[seq - 1] || null, priced = again !== undefined;
   if (priced && (!current || Number(current.amount) !== Number(again))) return null;
-  const since = priced ? Math.max(seenAt, read) : seenAt;
   const today = items.map((item) => ({ row: item?.row, seq: Number(item?.seq || 0), at: Number(item?.expires_at || 0) - ttlMs }))
     .filter(({ row }) => row?.id && String(row.household_id || "") === String(householdId) && String(row.transaction_date || "") === String(date));
-  if (priced && today.some((item) => item.seq === Number(seq) && Number(item.row.amount) === Number(again) && item.at > read && now - item.at < KAKAO_SHIFT_REPEAT_MS_V229185)) return { current, was: [], repeated: true };
-  const gone = today.filter(({ row, at }) => at > since && now - at < KAKAO_SHIFT_WINDOW_MS_V229185 && !rows.some((other) => kakaoShiftSameV229185(other, row))).sort((a, b) => b.at - a.at);
+  if (priced && today.some((item) => item.seq === Number(seq) && Number(item.row.amount) === Number(again) && now - item.at < (item.at > seenAt ? KAKAO_SHIFT_WINDOW_MS_V229185 : KAKAO_SHIFT_REPEAT_MS_V229185))) return { current, was: [], repeated: true };
+  const gone = today.filter(({ row, at }) => at > seenAt && now - at < KAKAO_SHIFT_WINDOW_MS_V229185 && !rows.some((other) => kakaoShiftSameV229185(other, row))).sort((a, b) => b.at - a.at);
   if (!gone.length) return null;
   // 지운 뒤에 내가 저장한 기록의 번호는 지운 뒤의 답에서만 볼 수 있다 — 지금 번호를 보고 보낸 말이다. 그사이 다른 사람이 적은 기록이면 옛 목록의 번호일 수 있어 아래에서 견준다.
   if (current && Date.parse(String(current.created_at || "")) > gone[0].at && mine(current)) return null;

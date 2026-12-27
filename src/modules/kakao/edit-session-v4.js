@@ -238,6 +238,7 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     ]);
     const shifted = shift ? kakaoShiftedByUndoV229185(previous, { ...shift, repeat: true }) : null;
     if (shifted) throw Object.assign(new Error("kakao_delete_shifted"), { kakaoDeleteShifted: shifted });
+    if (shift?.shownV229191) throw Object.assign(new Error("kakao_delete_shown"), { kakaoDeleteShifted: { shownV229191: shift.shownV229191 } }); // V22.9.191: 다른 분이 지웠거나 날짜를 옮겨 당겨진 번호
     const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);
@@ -661,8 +662,8 @@ function splitKakaoEditDatePrefixV4(text = "") {
   return { body, prefix, date, dateError: !!prefix && !date };
 }
 
-// V22.9.185 N23: 번호 앞에 ‘지금’ 이 붙은 말(‘지금 02번 삭제’·‘지금 수정 02번 금액 5000’)의 ‘지금’ 은 떼고 읽는다. 고치는 말은 지금 번호를 보고 보낸 말이라 당겨진 번호인지 묻지 않는다(nowNumberV229185).
-// 지우는 말은 되풀이하면 다른 기록이 지워지므로 ‘지금’ 이 있어도 묻는다 — 물음의 단추는 번호와 금액을 적은 ‘02번 9000원 삭제’(amountV229185)다.
+// V22.9.185 N23: 번호 앞에 ‘지금’ 이 붙은 말(‘지금 삭제 02번’·‘지금 수정 02번 금액 5000’)의 ‘지금’ 은 떼고 읽고 그 표시(nowNumberV229185)를 남긴다. V22.9.191 부터 지우는 말과 고치는 말 모두 바로 앞 물음에
+// 보인 그 기록일 때만 바꾸고, 아니면 지금 그 번호의 기록을 보이고 한 번 묻는다(edit-flow-v4.js kakaoConfirmedNumberV229191).
 function parseKakaoDeleteCommandV4(text = "") {
   const said = normalizeText(text), raw = stripKakaoNowNumberV229185(said);
   if (!raw) return null;
@@ -670,8 +671,8 @@ function parseKakaoDeleteCommandV4(text = "") {
   const date = dateError ? "" : (explicitDate || formatDate(nowKstDate()));
   // V22.9.93 Q-25: 안내의 ‘삭제 01번’ 에서 ‘번’ 을 뺀 ‘삭제 01’ 이 ‘금액이 1원으로 읽혀’ 라는 답을 받았다.
   const m = body.match(/^(?:삭제|지워|지우기)\s*(\d{1,2})\s*번?$/) || body.match(KAKAO_SEQ_DELETE_V4);
-  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError };
-  const priced = kakaoNumberAmountDeleteV229185(body); // ‘02번 9000원 삭제’ — 번호 물음의 단추(shifted-number-v229185.js)
+  if (m) return { seq: Number(m[1]), latest: false, date, prefix, dateError, ...(raw === said ? {} : { nowNumberV229185: true }) };
+  const priced = kakaoNumberAmountDeleteV229185(body); // ‘02번 9000원 삭제’ — 번호와 금액으로 지우는 말(shifted-number-v229185.js)
   if (priced) return { seq: priced.seq, latest: false, date, prefix, dateError, amountV229185: priced.amount };
   // V22.9.93 Q-25: ‘방금 거 지워줘’·‘방금꺼 삭제’·‘마지막 거 삭제해줘’·‘아까 거 삭제’·‘최근 기록 삭제’ 도 ‘방금 삭제’ 다(지운 기록은 ‘복구’ 로 되돌린다). ‘취소’ 는 지우지 않고 안내한다(isUndoCommand).
   if (KAKAO_LATEST_DELETE_V4.test(body)) {
@@ -735,18 +736,12 @@ function kakaoEditAmountRestV4(rest = "") {
 function kakaoEditSeqHeadV229185(body = "") {
   return body.match(/^수정\s*(\d{1,2})(?:\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를)?\s*|\s+|$)(.*)$/) || body.match(/^(\d{1,2})\s*번(?:\s*(?:거|것|꺼|건|기록|입력)(?=\s|을|를|$))?(?:을|를|(?:은|는)(?=\s|$))?\s*(.*)$/);
 }
-// V22.9.185 N23: 번호로 고치는 말을 다른 번호의 ‘지금 수정 NN번 …’ 으로 옮긴 글(되묻기의 단추·예). 번호 뒤의 말은 받은 글 그대로 싣고, 40자를 넘으면 그 기록의 수정 창을 여는 말만 적는다.
-// 날짜를 바꾸는 말도 창을 여는 말만 적는다 — 그 기록이 다른 날로 가면 번호가 당겨져, 같은 단추를 한 번 더 누르면 다음 기록까지 옮겨졌다(Codex 재검토 P1-04). 창은 기록 하나를 쥐고 있어 두 번 눌러도 같다.
+// V22.9.185 N23: 번호로 고치는 말에서 번호 뒤의 글(‘어제 수정 02번 금액 5000’ → ‘금액 5000’).
 const kakaoNumberEditRestV229185 = (text = "") => kakaoEditSeqHeadV229185(splitKakaoEditDatePrefixV4(stripKakaoNowNumberV229185(normalizeText(text))).body)?.[2]?.trim() || "";
-const KAKAO_DATE_EDIT_V229185 = /날짜|일자|날자|그끄저께|그끄제|그저께|그제|어저께|어제|어젯밤|엊저녁|전날|오늘|내일|모레|[월화수목금토일]요일|\d\s?월|\d\s?일|\d[./-]\d|[난번전]\s?(?:주|달)/;
-const KAKAO_OTHER_FIELD_EDIT_V229185 = /^(?:금액|가격|얼마|액수|돈|값|분류|카테고리|항목|결제|결재|수단|지불|내용|이름|품목|제목|메모|지출자|수입자|구분)/;
-function kakaoDateEditRestV229185(text = "") {
+// V22.9.191: 어느 기록인지 물은 답의 예문 — 받은 말을 그 기록의 지금 번호로 다시 적는다(날짜·‘지금’ 머리는 부르는 곳이 붙인다). 40자가 넘는 말은 옮기지 않고 수정 창을 여는 ‘수정 02번’ 만 적는다.
+function kakaoEditAgainV229191(text = "", seq = 0) {
   const said = kakaoNumberEditRestV229185(text);
-  return said.length <= 40 && KAKAO_DATE_EDIT_V229185.test(said) && !KAKAO_OTHER_FIELD_EDIT_V229185.test(said) ? said : "";
-}
-function kakaoNowEditCommandV229185(text = "", date = "", seq = 0) {
-  const said = kakaoNumberEditRestV229185(text);
-  return `${kakaoEditDayPrefixV4(date)}지금 수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 && !kakaoDateEditRestV229185(text) ? ` ${said}` : ""}`;
+  return `수정 ${twoDigitSeq(seq)}번${said && said.length <= 40 ? ` ${said}` : ""}`;
 }
 
 // V22.9.186 K4: 되묻는 답의 단추 ‘방금 점심 8000 수정’(방금 + 내용 + 숫자 + 수정, 이 꼴만). 지우기·칸 이름보다 먼저 읽는다 — ‘메모장’·‘지우개’ 처럼 칸 이름이나 지우는 말로 시작하는 내용이 다른 뜻이 되지 않게(Codex 검토 P1-01).
@@ -1154,20 +1149,20 @@ export {
   isKakaoSessionSeqReplyV4, isKakaoTransactionSpenderChangeCommand, kakaoActiveSpenderMembers,
   kakaoCategoryButtonLikeV229163, kakaoCategoryButtonTextV229162, kakaoCategoryGuardWordV229162,
   kakaoCategoryStepButtonTextV229165, kakaoCategoryStepPickTextV229165,
-  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDateEditRestV229185,
-  kakaoDayLabelV229179, kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4,
+  kakaoDailySeqPairFromRowsV229135, kakaoDailySeqPairV229135, kakaoDayLabelV229179,
+  kakaoEditAgainV229191, kakaoEditCommandHeadV229185, kakaoEditDayPrefixV4,
   kakaoEditDeleteFailedReplyV229148, kakaoEditDeletedTextV4, kakaoEditGuideText,
   kakaoEditInputTextV4, kakaoEditMenuTextV4, kakaoEditRecordLineV4, kakaoEditSeenStateV229181,
   kakaoEditSeenV229181, kakaoEditSessionKeyV4, kakaoEditSessionTextV4, kakaoEditTargetRejectTextV4,
   kakaoEditUndoItemsV4, kakaoGuardedCategoryRowStatusV229162, kakaoKeywordCandidateV229162,
-  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoNowEditCommandV229185,
-  kakaoRefundLinkUndoNoteV4, kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel,
-  kakaoRowOwnerSuffixV229135, kakaoRowShortV229185, kakaoSavedBulkRowLineV229148,
-  kakaoSavedRowLineV229148, kakaoShiftedByUndoV229185, parseKakaoCategoryStepOpenV229165,
-  parseKakaoCategoryStepPickV229165, parseKakaoDeleteCommandV4, parseKakaoEditCommandV4,
-  parseKakaoGuardedCategoryEditV229162, parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue,
-  postgrestQuotedValueV22979, readKakaoEditUndoItemsV4, resolveKakaoEditDateV4,
-  saveKakaoEditSessionV4, saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4,
-  stripKakaoEditDatePrefixV4, twoDigitSeq, withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
+  kakaoKeywordMethodNamesV229162, kakaoLatestWordV229167, kakaoRefundLinkUndoNoteV4,
+  kakaoRestoreFailedNluV229148, kakaoRestoreRowV4, kakaoRowLabel, kakaoRowOwnerSuffixV229135,
+  kakaoRowShortV229185, kakaoSavedBulkRowLineV229148, kakaoSavedRowLineV229148,
+  kakaoShiftedByUndoV229185, parseKakaoCategoryStepOpenV229165, parseKakaoCategoryStepPickV229165,
+  parseKakaoDeleteCommandV4, parseKakaoEditCommandV4, parseKakaoGuardedCategoryEditV229162,
+  parseKakaoRestoreCommandV4, parseKakaoSpenderChoiceValue, postgrestQuotedValueV22979,
+  readKakaoEditUndoItemsV4, resolveKakaoEditDateV4, saveKakaoEditSessionV4,
+  saveKakaoEditStepV229181, splitKakaoEditDatePrefixV4, stripKakaoEditDatePrefixV4, twoDigitSeq,
+  withKakaoEditUndoLeaseV4, writeKakaoEditUndoItemsV4,
 };
 // @build:exports-end
