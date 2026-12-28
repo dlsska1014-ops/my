@@ -104,7 +104,7 @@ const ADMIN_IMPORT_TYPE_ASK_REASON_V229168 = IMPORT_TYPE_ASK_WARNING_V229168.sli
 function adminImportAskRowV229168(entry = {}) {
   const rowNumber = Number(entry.source_location?.start_line || entry.row_number || 0);
   const sign = safeArray(entry.warnings).includes(IMPORT_SIGN_UNSURE_WARNING_V229191); // V22.9.191
-  return { row_number: rowNumber, reason_code: "type_ask", message: `${rowNumber}행: ${sign ? IMPORT_SIGN_UNSURE_WARNING_V229191 : IMPORT_TYPE_ASK_WARNING_V229168}` };
+  return { row_number: rowNumber, reason_code: sign ? "sign_unsure" : "type_ask", message: `${rowNumber}행: ${sign ? IMPORT_SIGN_UNSURE_WARNING_V229191 : IMPORT_TYPE_ASK_WARNING_V229168}` };
 }
 // V22.9.159 (Codex 재검토 — 관리자 보류 행): 저장할 행이 없을 때(400 import_rows_need_review) 까닭별로 행 번호(파일의 줄)를 묶는다 — 방향이 다른 행만이
 // 아니라 해석기가 뺀 행(날짜·금액 오류, 제목·합계 행 등)도 까닭마다 보인다. 예전 글은 ‘방향이 다른 1행뿐’ 이라 함께 빠진 날짜 오류 행을 가렸다.
@@ -118,6 +118,7 @@ function adminImportReasonGroupsV229159(heldRows = [], rejected = []) {
   // V22.9.168 검토 R2-5: 구분 확인 행(reason_code "type_ask")은 따로 묶는다(까닭 = 미리보기 경고의 첫 문장). 그 밖의 보류 행은 예전처럼 방향 다름이다.
   for (const held of safeArray(heldRows)) {
     if (held?.reason_code === "type_ask") add("type_ask", ADMIN_IMPORT_TYPE_ASK_REASON_V229168, Number(held?.row_number || 0));
+    else if (held?.reason_code === "sign_unsure") add("sign_unsure", IMPORT_SIGN_UNSURE_WARNING_V229191.slice(0, IMPORT_SIGN_UNSURE_WARNING_V229191.indexOf(".")), held.row_number); // V22.9.191
     else if (held?.reason_code === "canceled" || held?.reason_code === "money_ask") add(held.reason_code, held.reason_code === "canceled" ? "취소로 적힌 결제" : "낸 금액을 정하지 못함", Number(held?.row_number || 0)); // V22.9.191
     else add("type_conflict", ADMIN_IMPORT_TYPE_CONFLICT_REASON_V229159, Number(held?.row_number || 0));
   }
@@ -878,11 +879,13 @@ function importReviewedMoneyV229191(columns = [], headers = [], cells = []) {
   if (review && importParseScope) importParseScope.moneyReviewed = true;
   if (!review || review.reject) return { indexes, review };
   const reviewed = { ...indexes, [review.field]: review.index };
-  // 까닭 없이 다른 칸으로 바꾼 줄도 운영판이 읽던 금액과 다르면(운영판이 읽지 못하던 줄이면) 확인할 줄이다 — 운영판과 다른 금액은 확인 없이 저장하지 않는다.
+  // 까닭 없이 다른 칸으로 바꾼 줄도 운영판이 읽던 금액과 다르면(운영판이 읽지 못하던 줄이면) 확인할 줄이다 — 운영판과 다른 금액은 확인 없이 저장하지 않는다. 읽지 못하는 칸이 있어 운영판이 뺀 줄도 같다(‘출금액(VND)’ 이 ‘정산중’ 이고 ‘원화금액’ 이 3000).
+  // 숫자가 같아도 운영판이 외화라 받지 않던 줄이면 같다: 고른 칸에 외화 기호가 있거나(‘$100’ 옆의 ‘100’), 외화 통화·외화 열이 있는데 운영판이 고른 칸이 원화 열(column.local)이 아닌 줄(‘이용금액(단위:원)’).
   if (!review.ask) {
     const infos = (from) => ["income", "expense", "amount"].map((field) => parseImportAmountCell(from[field] >= 0 ? String(cells[from[field]] ?? "").trim() : ""));
     const before = infos(indexes), was = importPickMoneyV229159(...before).info, now = importPickMoneyV229159(...infos(reviewed)).info;
-    if (before.some((info) => info.present && !info.valid) || was.amount !== now.amount || !!was.negative !== !!now.negative) review.ask = "changed";
+    const abroad = currency === "foreign" || safeArray(columns).some((column) => column?.foreign), local = Object.values(indexes).some((index) => columns[index]?.local);
+    if (IMPORT_FOREIGN_MARK_V22994.test(was.raw) || abroad && !local || before.some((info) => !info.valid) || was.amount !== now.amount || !!was.negative !== !!now.negative) review.ask = "changed";
   }
   return { indexes: reviewed, review };
 }
