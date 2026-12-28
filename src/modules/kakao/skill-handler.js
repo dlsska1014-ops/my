@@ -58,6 +58,7 @@ import {
 import {
   KAKAO_MANUAL_INTENTS_V229187, kakaoManualReply, kakaoManualTopic,
 } from "./manual-guides.js";
+import { settleKakaoShownV229191 } from "./shown-number-v229191.js";
 import {
   KAKAO_EDIT_WINDOW_STUCK_TEXT_V229181, closeKakaoEditWindowV229181,
   getRecentKakaoOwnedTransactionsV2254, isKakaoDailyListCommand, isKakaoSessionSeqReplyV4,
@@ -355,6 +356,7 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   } catch (err) {
     // V22.9.122 KR-3: 아래 진단 저장이 쓰기를 보내기 전에, 이 요청이 내용 쓰기를 보냈는지 먼저 읽어 둔다(data/supabase-client.js 표시, 없으면 모름).
     const contentWriteV229122 = env.__AB_KAKAO_REQUEST ? env.__AB_KAKAO_REQUEST.contentWriteV229122 || "" : "unknown";
+    settleKakaoShownV229191(env, false); // V22.9.191: 오류 답이 나간다 — 만들던 답의 번호는 아무도 보지 못했다
     const latencyMs = Date.now() - skillStartedAt;
     const nluEvent = { at: new Date().toISOString(), request_id: requestId, intent: metricIntent(), confidence: intentMatch.confidence, result: "error", reason: safeError(err), latency_ms: latencyMs, block: blockName, version: APP_VERSION, utterance: loggedUtteranceV229154 };
     rememberNluRuntimeEvent(nluEvent, env);
@@ -395,12 +397,13 @@ async function handleKakaoSkillStable(request, env, ctx = null) {
   // 로그인이 켜진 곳에서는 그 진단의 한 시간 기억(isolate·칸마다)이 빈 때 온 긴 글에도 설정 줄 쓰기 하나가 나갔다. 모아 둔 잇기 제안 쓰기(flushKakaoAccountLinkOffers)는 그대로다
   // (길이 안내는 제안을 모으지 않는다).
   if (canDeferSave) ctx.waitUntil(work.then(() => {}, () => {}).then(() => runKakaoAfterReply(env)).then(() => afterKakaoSkillIdentityWork(env, payload, !tooLongV229168 && trustedChatFirstSkillCaller(request, env))).catch(() => {}));
-  if (!canDeferSave) return await work;
+  // V22.9.191: 이 답을 돌려줄 때에만 답에 적은 번호를 본 번호로 기억한다(shown-number-v229191.js). 늦은 답이 나가면 버린다.
+  if (!canDeferSave) { const done = await work; settleKakaoShownV229191(env); return done; }
   const budgetMs = boundedRuntimeNumber(env.KAKAO_RESPONSE_BUDGET_MS, 4000, 200, 4700);
   let deadlineTimer = null;
   const first = await Promise.race([work, new Promise((resolve) => { deadlineTimer = setTimeout(() => resolve(null), Math.max(0, budgetMs - (Date.now() - requestStartedAt))); })]);
   if (deadlineTimer) clearTimeout(deadlineTimer);
-  if (first) return first;
+  if (first) { settleKakaoShownV229191(env); return first; }
   if (env.__AB_KAKAO_REQUEST) env.__AB_KAKAO_REQUEST.lateV229173 = true; // V22.9.173: 이제 본 처리의 답을 볼 사람이 없다 — 되묻는 확인을 열지 않는다(settle-commands-v229173.js).
   ctx.waitUntil(work.then(() => {}, () => {}));
   abMonitorOutcome(env, "deferred", work); // V22.9.77(G-5): 뒤 작업이 끝나면 관제에 최종 결과 표본을 한 번 더 보낸다.

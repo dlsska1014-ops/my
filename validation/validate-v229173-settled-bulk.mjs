@@ -1303,6 +1303,7 @@ await scene("W-2 정산한 기록의 날짜 옮기기", async (fx) => {
   eq([row(fx, "m10").transaction_date, (await state("2026-09")).includes("m10")], ["2026-09-16", true], "W-2 카톡에서 날짜를 옮겨도 정산 완료다");
   fx.db.transactions.push(txRow("m12", BIN, DAY, 2500, "카페/간식", "녹차", "현금"));
   await send(fx, picking("settle", [valueOf((await page(fx, pickPath())).html, "m12")]));
+  await say(fx, "오늘기록"); // V22.9.191: 앞의 01번을 옮겨 번호가 바뀌었다 — 목록을 다시 본 뒤 번호로 고친다
   await say(fx, "01번 날짜 9월 17일로 수정");
   eq([row(fx, "m12").transaction_date, (await state("2026-09")).includes("m12")], ["2026-09-17", true], "W-2 한 줄로 날짜를 고쳐도 정산 완료다");
 });

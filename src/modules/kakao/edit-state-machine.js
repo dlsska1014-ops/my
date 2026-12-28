@@ -112,6 +112,8 @@ const KAKAO_AMOUNT_ANSWER_V4 = new RegExp(String.raw`^(?:(?:아니(?:요|오)?|�
 const KAKAO_NAMED_AMOUNT_ANSWER = new RegExp(String.raw`^\S.*?\s(${KAKAO_EDIT_AMOUNT_V4})\s*(?:으로|로)$`);
 // V22.9.93 Q-60: 지우는 말만 있을 때만 지운다. ‘삭제하지 마’·‘삭제 취소’·‘삭제 말고 금액 5000’·‘7번 금액 5000’ 이 낱말 머리만 보고 기록을 지웠다.
 const KAKAO_PLAIN_DELETE = new RegExp(String.raw`^(?:7\s*번?|지우기|${KAKAO_DELETE_WORD_V4})$`);
+// V22.9.191: 번호 뒤에 적은 말이 지우는 말인가(‘수정 01번 7’·‘수정 01번 삭제할게’) — 창은 묻지 않고 바로 지운다.
+const isKakaoEditEraseV229191 = (rest = "") => KAKAO_PLAIN_DELETE.test(normalize(rest));
 // V22.9.93 Q-32: 칸 이름 뒤의 질문·불평·지우기 말은 바꿀 값이 아니다(‘아까 거 내용 뭐였지’ 가 메모를 ‘뭐였지’ 로 덮어썼다). ‘지우개’·‘맞춤’·‘이상형’ 은 값이라 낱말째로 본다.
 const KAKAO_EDIT_COMPLAINT = String.raw`틀렸(?:어요?|네|음|다)?|틀려(?:요)?|틀림|잘못(?:됐어요?|됐네|됐음|됨|되었어요?)?|이상(?:해요?|함|한데|하네|합니다)|아니(?:야|에요|잖아|지)|아닌(?:데|듯|것\s*같아)`;
 const KAKAO_EDIT_NOT_VALUE = new RegExp(String.raw`(?:^|\s)(?:뭐(?:야|예요|에요|임|냐|니|지|였지|였어요?|였더라|더라)?|얼마(?:야|예요|에요|임|냐|니|지|였지|였어요?)|언제(?:야|예요|에요|임|냐|니|지|였지|였어요?)|왜|어때요?|어떻게(?:\s*돼)?|확인(?:\s*해\s*(?:줘|주세요)?|\s*좀)?|알려(?:\s*(?:줘요?|주세요))?|보여(?:\s*(?:줘요?|주세요))?|맞(?:아요?|지|죠|나요?|니|냐|습니까|음)?|${KAKAO_EDIT_COMPLAINT}|지워(?:줘|주세요|요)?|지우기|삭제(?:해(?:줘|주세요)?)?|없애(?:줘|주세요)?|비워(?:줘|주세요)?|몰라(?:요)?)\s*[?？!]*$`);
@@ -1032,8 +1034,9 @@ export {
   FIELD_BY_NUMBER, FIELD_LABEL, FIELD_SYNONYMS, KAKAO_EDIT_DEFAULT_CATEGORIES, KAKAO_EDIT_RO_WORD,
   KAKAO_EDIT_TWO_AMOUNTS, KAKAO_EDIT_VALUE_MONEY, MAX_FAILS, MAX_TOTAL_TURNS, SESSION_TTL_MS,
   buildValuePrompt, compact, handleEditMessage, isExactKakaoEditFieldStart, isKakaoAmountAnswer,
-  isKakaoBareAmountAnswerV229169, isKakaoClearAmount, isKakaoEditNotValue, isSessionExpired, josa,
-  kakaoEditComplaintField, kakaoEditNamedFieldAmountV229169, kakaoEditTypeValue, loopFuzzTest,
-  normalizeKakaoEditAmountValue, parseEditInput, selfTest, startsWithKakaoEditField,
+  isKakaoBareAmountAnswerV229169, isKakaoClearAmount, isKakaoEditEraseV229191, isKakaoEditNotValue,
+  isSessionExpired, josa, kakaoEditComplaintField, kakaoEditNamedFieldAmountV229169,
+  kakaoEditTypeValue, loopFuzzTest, normalizeKakaoEditAmountValue, parseEditInput, selfTest,
+  startsWithKakaoEditField, tokenToField,
 };
 // @build:exports-end

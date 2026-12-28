@@ -307,6 +307,7 @@ await scene("고친 기록이 지워진 뒤 방금", async (fx) => {
   const kimbap = () => byMemo(fx, householdId, "김밥");
   if (kimbap()) kimbap().created_at = ago(15000);
   if (coffee()) coffee().created_at = ago(10000);
+  await say(fx, "오늘기록", { user: B, room }); // 위에서 시각을 바꿔 번호가 뒤집혔다 — 목록을 다시 본 뒤 번호로 고친다(V22.9.191)
   await say(fx, "수정 01번 금액 3500", { user: B, room });
   await say(fx, "삭제 01번", { user: B, room });
   const mineGone = await say(fx, "방금 거 금액 5500원으로", { user: B, room });

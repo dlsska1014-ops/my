@@ -133,6 +133,7 @@ try {
   // 삭제·복구는 배열 끝에 다시 붙으므로 위치가 아니라 "내용의 집합"으로 대조한다.
   const memosBefore = todayRows(fixture, 0).map((row) => row.memo).sort().join(",");
 
+  await say(fixture, "오늘기록"); // V22.9.191: 위에서 01번의 날짜를 옮겨 번호가 바뀌었다 — 목록을 다시 본 뒤 번호로 지운다
   ok((await say(fixture, "삭제 01번")).includes("복구 01번"), "첫 삭제가 복구 번호를 안내한다");
   ok((await say(fixture, "01번 12000원 삭제")).includes("복구 01번"), "둘째 삭제도 복구 번호를 안내한다"); // V22.9.185 N23: 방금 지운 번호를 바로 또 지우면 묻는다 — 답이 알려 준 대로 번호와 금액을 함께 적으면 지운다
   eq(fixture.db.transactions.length, beforeDelete - 2, "두 건이 삭제된다");
