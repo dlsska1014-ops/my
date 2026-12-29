@@ -94,12 +94,13 @@ function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted
 // 어느 기록인지 물은 답에 ‘지금 NN번’ 으로 보인 기록. 물은 그 사람 것으로만 적고, 본 번호의 기억(days·looked)은 건드리지 않는다.
 function rememberKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, erase = false) {
   if (!row?.id || !kakaoShownSeqOkV229191(date, seq)) return;
-  whenKakaoShownV229191(talk, () => { putRecentV229191(kakaoShownTalkStateV229191(talk).asked, kakaoAskedKeyV229191(talk, date, seq, erase), { id: String(row.id), at: Date.now() }, KAKAO_SHOWN_ASKED_MAX_V229191); });
+  whenKakaoShownV229191(talk, () => { putRecentV229191(kakaoShownTalkStateV229191(talk).asked, kakaoAskedKeyV229191(talk, date, seq, erase), { id: String(row.id), rev: String(row.updated_at || ""), at: Date.now() }, KAKAO_SHOWN_ASKED_MAX_V229191); });
 }
 // 물은 답이 이 사람에게 보인 바로 그 기록이 아직 그 번호인가(10분 안). 가계부·날짜가 바뀌었거나 번호가 또 당겨졌거나, 고치는지 물은 답인데 지우는 말이면 거짓이다. 지우는 말에는 한 번만 쓴다.
 function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, erase = false, now = Date.now()) {
   const list = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.asked, key = kakaoAskedKeyV229191(talk, date, seq, erase), asked = list?.get(key);
   if (!row?.id || !kakaoShownFreshV229191(asked, now) || asked.id !== String(row.id)) return false;
+  if (erase && asked.rev !== String(row.updated_at || "")) return false; // V22.9.193: 물은 뒤 고쳤거나 지웠다 복구한 기록은 다시 묻는다(asked-number-v229193.js)
   if (erase) list.delete(key);
   return true;
 }

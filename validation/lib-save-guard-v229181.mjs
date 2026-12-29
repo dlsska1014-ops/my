@@ -81,7 +81,7 @@ export function snapshot(fx) {
     rows: new Map(fx.db.transactions.map((row) => [String(row.id), { ...row }])),
     budgets: new Map((fx.db.accountbook_budgets || []).map((row) => [`${row.household_id}|${row.month}|${row.category}`, Number(row.amount)])),
     flows: settings.filter((row) => /^kakao_flow_v215:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value?.flow).map((value) => `${value.flow}/${value.step}`),
-    windows: settings.filter((row) => /^kakao_edit_v4:/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
+    windows: settings.filter((row) => /^kakao_edit_v4:(?!asked:)/.test(row.key)).map((row) => parsed(row.value)).filter((value) => value && typeof value === "object" && Object.keys(value).length).length,
     aliases: settings.filter((row) => /^member_aliases:/.test(row.key)).flatMap((row) => Object.values(parsed(row.value) || {}).map((value) => typeof value === "string" ? value : value?.name || "")),
     households: fx.db.households.length, users: fx.db.users.length,
   };
