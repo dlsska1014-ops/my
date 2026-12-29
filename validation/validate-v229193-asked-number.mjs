@@ -42,6 +42,12 @@ for (const way of ["a 1:1", "a"]) {
     eq([head(await cold(way, "지금 삭제 01번")), names()], [ASK("01"), ["커피 4500", "택시 9000"]], `${way} 같은 말을 또 보내면 다음 기록은 다시 묻는다`);
     await cold(way, "복구"); eq([head(await cold(way, "지금 삭제 01번")), names().length], [ASK("01"), 3], `${way} 복구한 기록은 다시 묻는다`);
   });
+  // 그사이 다른 물음이 없어 설정 줄에 바로 그 기록의 물음이 남아 있을 때도, 복구한 기록은 고친 시각이 달라 다시 묻는다.
+  await stage(async ({ cold, all, names }, fx) => {
+    await all(way, ["생수 910원", "커피 4500원", "지금 삭제 01번", "지금 삭제 01번", "복구"]); const [kept] = items(fx), row = fx.db.transactions.find((item) => item.memo === "생수");
+    eq([items(fx).length, kept.id === row.id, kept.rev === row.updated_at], [1, true, false], `${way} 복구 뒤의 설정 줄: 같은 기록, 다른 고친 시각`);
+    eq([head(await cold(way, "지금 삭제 01번")), names().length], [ASK("01"), 2], `${way} 복구한 바로 그 기록도 다시 묻는다`);
+  });
   // 물은 Worker 의 메모리에 물음이 남아 있어도, 다른 Worker 가 지우고 복구한 기록이면 다시 묻는다. 번호로 지운 뒤 복구한 것도 같다.
   for (const erase of ["지금 삭제 01번", "삭제 01번"]) await stage(async ({ cold, warm, all, names }) => {
     await all(way, ["생수 910원", "커피 4500원"]); await warm(way, "지금 삭제 01번");
@@ -52,7 +58,7 @@ for (const way of ["a 1:1", "a"]) {
   for (const send of ["cold", "warm"]) await stage(async (at, fx) => {
     await at.all(way, ["생수 910원", "커피 4500원"]); await at[send](way, "지금 삭제 01번"); const row = fx.db.transactions.find((item) => item.memo === "생수"); row.amount = 99000; row.updated_at = new Date(Date.now() + 1000).toISOString();
     const again = await at[send](way, "지금 삭제 01번"); eq([head(again), again.text.includes("99,000원"), at.names().length], [ASK("01"), true, 2], `${way} ${send} 물은 뒤 고친 기록`);
-    const failed = await at[send](way, "지금 삭제 01번", { hook: (request) => (/\/rpc\/.*delete/.test(request.url.pathname) || request.method === "DELETE" && request.url.pathname.endsWith("/transactions") ? failure(503, "57014") : null) }); eq([head(failed).includes("삭제했어요"), at.names().length], [false, 2], `${way} ${send} 지우지 못함`);
+    let hits = 0; const failed = await at[send](way, "지금 삭제 01번", { hook: (request) => (/\/rpc\/.*delete/.test(request.url.pathname) || request.method === "DELETE" && request.url.pathname.endsWith("/transactions") ? (hits += 1, failure(503, "57014")) : null) }); eq([hits > 0, head(failed), at.names().length], [true, "삭제 결과를 확인하지 못했어요.", 2], `${way} ${send} 지우지 못함`);
     eq([head(await at[send](way, "지금 삭제 01번")), at.names().length], [GONE("01"), 1], `${way} ${send} 지우지 못한 뒤 같은 말`);
   });
   // 적은 이름이 그 번호의 기록이 아니면 한 번에 고칠 말을 알려 주고, 그 말이면 고친다(앞 판은 알려 준 말을 보내도 두 번 더 물었다).
@@ -141,8 +147,15 @@ for (const [way, room] of [["1:1", " 1:1"], ["단톡방", ""]]) await stage(asyn
   eq(await count(warm, "지금 삭제 01번"), [], `${way} 같은 Worker 의 확인은 읽지도 적지도 않는다`);
   eq(await count(cold, "지금 삭제 01번"), ["GET", "POST"], `${way} 다음 기록은 다시 묻는다`);
   eq(await count(cold, "지금 삭제 01번"), ["GET"], `${way} 다른 Worker 의 확인: 답 앞에 읽기 하나`);
+  eq(await count(cold, "지금 수정 01번 빵 5000원으로"), ["POST"], `${way} 이름이 다른 말: 읽지 않고 답 뒤에 적기 하나`);
   await cold("a" + room, "빵 3000원", { wait: 60_000 });
   for (const text of ["우유 2000원", "오늘기록", "삭제 01번", "수정 01번 금액 5000", "어제기록", "이번달", "방금 삭제"]) eq(await count(cold, text), [], `${way} ‘${text}’ 는 그 줄을 읽지도 적지도 않는다`);
+});
+// 물은 기록과 견주는 고친 시각은 그날 목록을 읽을 때 함께 받는다. 픽스처는 고르지 않은 칸도 돌려주므로 요청이 고른 칸을 본다.
+for (const text of ["지금 삭제 01번", "지금 수정 01번 금액 5000", "01번 910원 삭제"]) await stage(async ({ cold, all }) => {
+  await all("a", ["생수 910원", "커피 4500원"]); const picked = [];
+  await cold("a", text, { hook: (request) => { if (request.method === "GET" && request.url.pathname.endsWith("/transactions") && request.url.searchParams.has("transaction_date")) picked.push(String(request.url.searchParams.get("select")).split(",").includes("updated_at")); return null; } });
+  eq([picked.length > 0, picked.every(Boolean)], [true, true], `‘${text}’ 의 그날 목록은 고친 시각을 함께 읽는다`);
 });
 // 답을 보내기 전에는 줄만 세우고, 늦은 답·오류 답이면 그 일을 하지 않는다. 뒤로 미룰 수 없는 요청에서 쓰기가 실패해도 답은 나간다.
 await stage(async (_, fx) => {
@@ -153,13 +166,24 @@ await stage(async (_, fx) => {
     await keepKakaoAskedV229193(env, talkOf(request), [pick(1)], true); eq([request.afterReply.length, askedRows(fx).length], [1, 0], `${name}: 답 앞에는 적지 않는다`);
     mark(request, env); for (const { job } of request.afterReply) await job(); eq(items(fx).length, want, `${name} 뒤에 적은 물음`);
   }
-  const wrote = fx.db.accountbook_settings.length, posted = [], stop = intercept(async (request) => { if (request.method === "POST") posted.push(...JSON.parse(request.init.body)); return null; }); await keepKakaoAskedV229193(fx.env, talkOf(null), [pick(14), pick(15), pick(15, "row-14")], true); stop(); eq([posted.length, fx.db.accountbook_settings.length - wrote, items(fx).filter((item) => item.seq > 1).map((item) => [item.seq, item.id])], [2, 2, [[14, "row-14"], [15, "row-14"]]], "두 기록을 한 번에 적고, 같은 번호가 두 번이면 한 줄만 적는다");
+  const wrote = fx.db.accountbook_settings.length, posted = [], stop = intercept(async (request) => { if (request.method === "POST") posted.push(JSON.parse(request.init.body).length); return null; }); await keepKakaoAskedV229193(fx.env, talkOf(null), [pick(14), pick(15), pick(15, "row-14")], true); stop(); eq([posted, fx.db.accountbook_settings.length - wrote, items(fx).filter((item) => item.seq > 1).map((item) => [item.seq, item.id])], [[2], 2, [[14, "row-14"], [15, "row-14"]]], "두 기록을 한 번에 적고, 같은 번호가 두 번이면 한 줄만 적는다");
   const broken = { ...fx.env, SUPABASE_URL: "" }; let threw = false; try { await keepKakaoAskedV229193(broken, talkOf(null), [pick(1)], true); } catch { threw = true; } eq(threw, false, "적지 못해도 오류를 내지 않는다");
   resetIsolate(); eq(await useKakaoAskedV229193(fx.env, { ...talkOf(null), householdId: "house-other" }, DAY, 14, { id: "row-14", updated_at: "2026-12-24T00:00:00Z" }, true), false, "다른 가계부에서 물은 것이 아니다");
   eq([await useKakaoAskedV229193(fx.env, talkOf(null), DAY, 14, { id: "row-14", updated_at: "2026-12-24T00:00:00Z" }, false), await useKakaoAskedV229193(fx.env, talkOf(null), DAY, 14, { id: "row-14", updated_at: "2026-12-24T00:00:00Z" }, true), await useKakaoAskedV229193(fx.env, talkOf(null), DAY, 14, { id: "row-14", updated_at: "2026-12-24T00:00:00Z" }, true)], [false, true, true], "지우는지 물은 것은 지우는 말에만 쓴다");
   eq(await useKakaoAskedV229193(fx.env, talkOf(null), DAY, 14, { id: "row-14" }, true), false, "고친 시각을 모르면 지우는 말은 묻는다");
+  await keepKakaoAskedV229193(fx.env, talkOf(null), [{ date: DAY, seq: 16, row: { id: "row-16" } }], true); resetIsolate(); eq([items(fx).find((item) => item.seq === 16)?.rev, await useKakaoAskedV229193(fx.env, talkOf(null), DAY, 16, { id: "row-16" }, true)], ["", false], "물을 때도 확인할 때도 고친 시각을 모르면 지우는 말은 묻는다");
 });
 // ── 5. 여러 사람·여러 방 ──
+// 이름이 다른 말의 답은 물은 분의 것으로만 적는다. 방이 함께 쓰는 본 번호의 기억은 그대로라, 앞서 다른 목록을 본 분의 번호는 다시 묻는다(재검토에서 찾음 — 묻지 않고 당겨진 택시를 지웠다).
+for (const [text, erase] of [["삭제 02번", true], ["수정 02번 금액 1000", false]]) for (const who of ["a", "b"]) await stage(async ({ warm, all, names }) => {
+  await all("a", ["생수 910원", "커피 4500원", "택시 9000원"], warm); await warm("a", "오늘기록"); await warm("b", "오늘기록"); await warm("b", "삭제 01번");
+  eq((await warm("b", "지금 수정 02번 빵 5000원으로")).text.includes("보낸 내용(‘빵’)과 달라서"), true, `${who} ${text} 앞의 이름이 다른 말`);
+  const reply = await warm(who, text); eq([/아직 (?:지우지|고치지) 않았어요/.test(reply.text), names()], [true, ["커피 4500", "택시 9000"]], `${who} ‘${text}’ 은 묻는다: ${head(reply)}`);
+});
+await stage(async ({ warm, all, names }) => {
+  await all("a", ["생수 910원", "커피 4500원", "택시 9000원", "오늘기록", "수정 01번 날짜 어제", "지금 수정 02번 빵 5000원으로"], warm);
+  const reply = await warm("a", "삭제 02번"); eq([/아직 지우지 않았어요/.test(reply.text), names().length], [true, 3], `날짜를 옮긴 뒤 이름이 다른 말 다음의 ‘삭제 02번’: ${head(reply)}`);
+});
 await stage(async ({ cold, all, names }, fx) => {
   await all("a", ["생수 910원", "커피 4500원", "택시 9000원"]); await cold("b", "오늘기록"); await cold("a", "지금 삭제 01번");
   eq([head(await cold("b", "지금 삭제 01번")), names().length], [ASK("01"), 3], "다른 분에게 물은 답으로는 지우지 않는다");

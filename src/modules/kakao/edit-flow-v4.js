@@ -1837,9 +1837,9 @@ async function handleKakaoEditCommandV4(env, ctx) {
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (undoRead && await undoRead === undefined) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
     // V22.9.191: 지우기와 같다 — 물음에 보인 그 기록이면 바로 고치고, ‘지금’ 이 붙었는데 보인 적이 없으면 한 번 묻는다(값 없는 ‘지금 수정 02번’ 은 그 기록을 보여 주는 창이라 그대로 연다).
-    const confirmed = !!editTarget.rest && await kakaoConfirmedNumberV229191(env, ctx, editTarget, row, erase);
-    // V22.9.193: 적은 이름이 지금 그 번호의 기록이 아니면 아래 ‘보낸 내용과 달라서’ 답이 고칠 말을 바로 알려 준다 — 여기서 먼저 물으면 알려 준 말을 보내도 두 번 더 물었다.
+    // V22.9.193: 적은 이름이 지금 그 번호의 기록이 아니면 아래 ‘보낸 내용과 달라서’ 답이 고칠 말을 바로 알려 준다 — 여기서 먼저 물으면 알려 준 말을 보내도 두 번 더 물었다. 이 말은 물은 기록인지 볼 것이 없다.
     const misnamed = !!row && !!editTarget.namedWord && !editTarget.latest && !notValue && !kakaoEditNamesRowV4(row, editTarget.namedWord);
+    const confirmed = !!editTarget.rest && !misnamed && await kakaoConfirmedNumberV229191(env, ctx, editTarget, row, erase);
     if (row && editTarget.rest && !showOnly && editTarget.nowNumberV229185 && !confirmed && !misnamed) return kakaoNowNumberAskV229191(env, ctx, raw, editTarget, row, { erase });
     const shifted = undoRead && !confirmed ? kakaoShiftedByUndoV229185(await undoRead, kakaoShiftContextV229185(ctx, { rows, date: editTarget.date, seq })) : null;
     const shiftedPicks = shifted ? kakaoNamedPicksV229191(editTarget, erase, shifted) : null; // V22.9.191: 이름을 적었으면 이름이 맞는 기록만 고르게 한다
@@ -1869,10 +1869,11 @@ async function handleKakaoEditCommandV4(env, ctx) {
       if (choice) return choice;
     } else if (editTarget.namedWord && !kakaoEditNamesRowV4(row, editTarget.namedWord)) {
       const shown = twoDigitSeq(seq);
-      rememberKakaoShownRowsV229191(env, ctx, [{ item: row, seq }]); // V22.9.191
       // 내가 방금 지워 번호가 당겨진 기록이거나 ‘지금’ 을 붙여 보낸 말이면(V22.9.193) 알려 준 말에 ‘지금’ 을 붙인다 — 붙이지 않으면 그대로 보내도 번호를 한 번 더 물었다.
+      // 그 답은 물은 답과 같아 물은 그 사람 것으로만 적는다: 방이 함께 쓰는 본 번호의 기억까지 바꾸면, 앞서 다른 목록을 본 분의 ‘삭제 02번’ 이 묻지 않고 당겨진 기록을 지웠다.
       const now = shifted || editTarget.nowNumberV229185 ? "지금 " : "";
       if (now) await keepKakaoAskedV229193(env, kakaoShownTalkV229191(env, ctx), [{ date: row.transaction_date, seq, row }], erase);
+      else rememberKakaoShownRowsV229191(env, ctx, [{ item: row, seq }]); // V22.9.191
       return kakaoEditRowReplyV229148(env, "handled", [kakaoRowLabel(row, seq), `보낸 내용(‘${editTarget.namedWord}’)과 달라서 고치지 않았어요. 이 기록이 맞다면 이렇게 보내 주세요.`, `${kakaoEditDayPrefixV4(row.transaction_date)}${now}수정 ${shown}번 ${editTarget.rest}`].join("\n"));
     }
     return startKakaoEditFlowV4(env, ctx, { row, seq, rest: editTarget.rest, dailyLimit, directed: editTarget.directed, bareNumber, latest: !!editTarget.latest });
