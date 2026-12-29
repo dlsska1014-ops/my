@@ -11689,7 +11689,7 @@ async function supportUsageSummaryV22997(env) {
 // V22.9.192 단톡방으로 가는 문: 공개 웹의 [단톡방에 초대하기] 단추를 누른 수를 자리(표식)별로 하루 한 줄에 센다.
 // 단추의 주소는 카카오 초대 주소 그대로 두고(휴대폰에서 확인한 길이 그것뿐이라 경유 주소를 쓰지 않는다), 누를 때 이 화면이 신호 한 번(POST /invite/click?at=<표식>, 204)만 보낸다.
 // 방식은 후원 지표(public/support-page.js — /support/visit 의 신호, support_stats 의 하루 한 줄)와 같다: 설정 표 한 줄 invite_clicks:<KST 날짜>, 값 { 표식: 수 }. 새 표·SQL 은 없다.
-// 읽고-더하고-올리는 방식이라 같은 순간에 둘이 누르면 하나가 빠질 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없다(백업에서 읽는다).
+// 읽고-더하고-올리는 방식이라 같은 순간에 겹쳐 누른 것은 하나만 남을 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없다(백업에서 읽는다).
 // 누른 수일 뿐이다 — 카카오톡에서 방을 골라 실제로 넣었는지는 우리에게 오지 않는다.
 const INVITE_CLICK_PATH_V229192 = "/invite/click";
 const INVITE_CLICKS_PREFIX_V229192 = "invite_clicks:";
@@ -12672,7 +12672,7 @@ function publicPageCatalog(env = {}, url = null) {
         { title: "필수 쿠키", paragraphs: ["로그인 세션 유지, 요청 위조 방지, 사용자 화면 설정과 보안 기능에 필요한 쿠키입니다. 필수 쿠키를 차단하면 로그인이나 가계부 기능이 정상 작동하지 않을 수 있습니다."] },
         adfit ? { title: "광고 및 측정 기술", paragraphs: [adsPolicyText(env, "cookies"), adsPolicyText(env, "cookies-control")], links: adsPolicyLinks(env) } : { title: "광고 및 측정 기술", paragraphs: [adsPolicyText(env, "cookies") || "현재 공개 페이지에서는 Google 광고 실행 코드와 광고 쿠키를 사용하지 않습니다. 향후 광고 기능을 활성화하면 Google과 제3자 광고 사업자가 쿠키와 유사 기술을 사용해 광고를 제공하고 성과를 측정할 수 있습니다.", "사용자는 Google 광고 설정과 브라우저의 사이트별 쿠키 설정을 통해 광고 개인화와 저장된 쿠키를 관리할 수 있습니다."], links: [...adsPolicyLinks(env), ["Google 쿠키 사용 안내", "https://policies.google.com/technologies/cookies?hl=ko"], ["Google 광고 및 데이터 이용 안내", "https://policies.google.com/technologies/ads?hl=ko"], ["Google 개인정보처리방침", "https://policies.google.com/privacy?hl=ko"]] },
         // V22.9.142 E4: 공개 화면에서만 허용한 Cloudflare Web Analytics(쿠키 없음)를 알린다. 방침·약관과 동의 기준일(POLICY_REVISION_DATE)은 그대로다.
-        { title: "방문 측정", paragraphs: ["로그인 없이 읽는 안내·생활비 글 화면에서는 Cloudflare Web Analytics로 화면별 방문 수와 화면을 불러오는 데 걸린 시간을 셉니다. 이 측정은 쿠키나 브라우저 저장소를 쓰지 않고 방문자 한 사람을 구별하는 값을 만들지 않습니다(Cloudflare 안내 기준). 로그인 화면과 가계부 화면에서는 측정 스크립트가 실행되지 않게 막아 두었습니다.", "공개 화면의 [단톡방에 초대하기] 단추는 어느 화면의 단추를 눌렀는지와 누른 횟수를 날짜별 합계로 셉니다. 누른 사람을 알아볼 수 있는 정보나 IP 주소는 이 합계에 적지 않으며, 이 집계를 위해 쿠키를 만들지 않습니다."] },
+        { title: "방문 측정", paragraphs: ["로그인 없이 읽는 안내·생활비 글 화면에서는 Cloudflare Web Analytics로 화면별 방문 수와 화면을 불러오는 데 걸린 시간을 셉니다. 이 측정은 쿠키나 브라우저 저장소를 쓰지 않고 방문자 한 사람을 구별하는 값을 만들지 않습니다(Cloudflare 안내 기준). 로그인 화면과 가계부 화면에서는 측정 스크립트가 실행되지 않게 막아 두었습니다.", "공개 화면의 [단톡방에 초대하기] 단추는 어느 화면의 단추를 눌렀는지와 누른 횟수를 날짜별 합계로 셉니다. 한 화면에서 거듭 누르면 한 번으로 셉니다. 누른 사람을 알아볼 수 있는 정보나 IP 주소는 이 합계에 적지 않으며, 이 집계를 위해 쿠키를 만들지 않습니다."] },
         { title: "쿠키 관리", bullets: ["브라우저 설정에서 쿠키 확인·삭제", "사이트별 쿠키 허용 또는 차단", adfit ? "카카오 맞춤형 광고 안내 확인" : "Google 광고 및 개인정보 안내 확인", "공용 기기 사용 후 로그아웃"] },
         ...(adfit ? [] : [{ title: "지역별 동의", paragraphs: ["유럽경제지역, 영국, 스위스 등 별도의 동의 요건이 적용되는 지역에 광고를 제공할 경우 Google이 요구하는 인증된 동의 관리 플랫폼과 관련 절차를 적용합니다."] }]),
       ],

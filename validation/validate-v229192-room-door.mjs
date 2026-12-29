@@ -99,6 +99,13 @@ await withClock(TODAY, () => fixture(async (fx) => {
       // 같은 무게의 규칙은 뒤에 온 것이 이긴다: display 를 정하는 .pubHeroActions·.pubBtn 규칙보다 뒤여야 숨는다.
       ok([".pubHeroActions{display:flex", ".pubBtn{border:0;display:inline-flex"].every((rule) => css.includes(rule) && css.lastIndexOf(rule) < css.indexOf(PHONE_CSS)), `A ${path}: 그 규칙은 단추·묶음의 display 규칙 뒤에 온다`);
       ok(!css.slice(css.indexOf(PHONE_CSS) + PHONE_CSS.length).match(/\.pub(?:HeroActions|Btn|DoorEnd|DoorPhone|DoorWide)[^{}]*\{[^}]*display:/), `A ${path}: 그 뒤에 단추·묶음의 display 를 다시 정하는 규칙이 없다`);
+      // 단추·묶음에 display 를 정하는 규칙은 아래가 전부여야 한다 — 무게가 더 큰 선택자(.pubHome .pubHeroActions 등)가 어디에 있든 숨기는 규칙을 이겨 두 묶음이 함께 보인다(검토 지적).
+      // /demo 는 따로 부르는 홈 스타일 파일(home-v….css)도 함께 본다.
+      const linked = [...html[path].matchAll(/<link rel="stylesheet" href="([^"]+\.css)"/g)].map((m) => m[1]);
+      const sheets = [...html[path].matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+      for (const href of linked) { const sheet = await open(fx, href); ok(sheet.status === 200, `A ${path}: 스타일 파일 ${href}`); sheets.push(sheet.html); }
+      const displays = sheets.flatMap((sheet) => [...sheet.matchAll(/([^{}]*\.pub(?:HeroActions|Btn|Door)[^{}]*)\{([^{}]*)\}/g)]).filter((m) => /(?:^|;)\s*display\s*:/.test(m[2])).map((m) => `${m[1].trim()}{${(m[2].match(/display\s*:[^;]*/) || [""])[0]}}`).sort();
+      eq(displays, [".pubBtn{display:inline-flex}", ".pubDoorPhone{display:none}", ".pubDoorWide{display:none}", ".pubHeroActions{display:flex}"], `A ${path}: 단추·묶음의 display 를 정하는 규칙은 넷뿐이다`);
       ok(!/[{;]order:/.test(css), `A ${path}: 차례를 CSS order 로 바꾸지 않는다(보이는 차례와 초점 차례가 같다)`);
     }
   });
@@ -254,7 +261,7 @@ await withClock(TODAY, () => fixture(async (fx) => {
   await section("H 쿠키 안내", async () => {
     const cookies = (await open(fx, "/cookies")).html;
     const body = plain(between(cookies, "<h2>방문 측정</h2>", "</section>"));
-    ok(body.includes("공개 화면의 [단톡방에 초대하기] 단추는 어느 화면의 단추를 눌렀는지와 누른 횟수를 날짜별 합계로 셉니다. 누른 사람을 알아볼 수 있는 정보나 IP 주소는 이 합계에 적지 않으며, 이 집계를 위해 쿠키를 만들지 않습니다."), `H 방문 측정 절의 문단: ${show(body.slice(-160))}`);
+    ok(body.includes("공개 화면의 [단톡방에 초대하기] 단추는 어느 화면의 단추를 눌렀는지와 누른 횟수를 날짜별 합계로 셉니다. 한 화면에서 거듭 누르면 한 번으로 셉니다. 누른 사람을 알아볼 수 있는 정보나 IP 주소는 이 합계에 적지 않으며, 이 집계를 위해 쿠키를 만들지 않습니다."), `H 방문 측정 절의 문단: ${show(body.slice(-160))}`);
     ok(body.includes("Cloudflare Web Analytics로 화면별 방문 수"), "H 앞 문단은 그대로 있다");
     eq(modified(cookies), GUIDE_DATE, "H 쿠키 안내의 수정일");
     eq([modified((await open(fx, "/privacy")).html), modified((await open(fx, "/terms")).html)], ["2026-12-16", "2026-11-13"], "H 방침·약관의 수정일은 그대로다");

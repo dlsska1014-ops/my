@@ -8,7 +8,7 @@ import { supabase } from "../data/supabase-client.js";
 // V22.9.192 단톡방으로 가는 문: 공개 웹의 [단톡방에 초대하기] 단추를 누른 수를 자리(표식)별로 하루 한 줄에 센다.
 // 단추의 주소는 카카오 초대 주소 그대로 두고(휴대폰에서 확인한 길이 그것뿐이라 경유 주소를 쓰지 않는다), 누를 때 이 화면이 신호 한 번(POST /invite/click?at=<표식>, 204)만 보낸다.
 // 방식은 후원 지표(public/support-page.js — /support/visit 의 신호, support_stats 의 하루 한 줄)와 같다: 설정 표 한 줄 invite_clicks:<KST 날짜>, 값 { 표식: 수 }. 새 표·SQL 은 없다.
-// 읽고-더하고-올리는 방식이라 같은 순간에 둘이 누르면 하나가 빠질 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없다(백업에서 읽는다).
+// 읽고-더하고-올리는 방식이라 같은 순간에 겹쳐 누른 것은 하나만 남을 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없다(백업에서 읽는다).
 // 누른 수일 뿐이다 — 카카오톡에서 방을 골라 실제로 넣었는지는 우리에게 오지 않는다.
 const INVITE_CLICK_PATH_V229192 = "/invite/click";
 const INVITE_CLICKS_PREFIX_V229192 = "invite_clicks:";
