@@ -185,7 +185,8 @@ const HEROES = {
 // V22.9.192: 첫 화면은 600px 보다 넓은 폭의 묶음(pubDoorWide)이 앞 판 차례 그대로다. 휴대폰 폭의 묶음과 /demo·신호 스크립트는 validate-v229192-room-door 가 본다.
 const heroOf = (html) => (html.match(/<div class="pubHeroActions(?: pubDoorWide)?">([\s\S]*?)<\/div>/) || ["", ""])[1];
 const INVITE_COUNT = { "/": 2, "/kakao-guide": 2 }; // 첫 화면 = 두 폭의 묶음에 하나씩, /kakao-guide = 머리와 새 절. 나머지는 머리 단추 하나
-const heroesOn = {};
+const heroesOn = {}, invitesOn = {};
+const invitesOf = (html) => [...html.matchAll(/<a class="[^"]*" href="[^"]*chatbot\/invite[^"]*">[^<]*<\/a>/g)].map((m) => m[0]).join("\n"); // 그 쪽의 모든 초대 단추(폭별 묶음·새 절·맨 아래 띠까지)
 const publicGet = (fx, path) => app.fetch(new Request(`${BASE}${path}`, { headers: { accept: "text/html", "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" }, redirect: "manual" }), fx.env, ctx)
   .then(async (res) => ({ status: res.status, body: await res.text() }));
 const modifiedOf = (html) => (html.match(/수정 <time datetime="(\d{4}-\d{2}-\d{2})">/) || ["", ""])[1];
@@ -196,6 +197,7 @@ await withClock("2026-12-18", () => fixture(async (fx) => {
     const page = await get(path);
     seen.add(path);
     heroesOn[path] = heroOf(page.body);
+    invitesOn[path] = invitesOf(page.body);
     check(() => eq(page.status, 200, `B ${path} 열림`), `B status ${path}`);
     check(() => eq(heroOf(page.body), `${hero}<a class="pubBtn secondary" href="${INVITE_URL}?referer=${mark}">${LABEL}</a>`, `B ${path} 머리 단추: 앞 판 두 단추 + 끝에 [단톡방에 초대하기](${mark})`), `B hero ${path}`);
     check(() => eq((page.body.match(/chatbot\/invite/g) || []).length, INVITE_COUNT[path] || 1, `B ${path}: 초대 주소는 정해 둔 자리에만`), `B one ${path}`);
@@ -207,6 +209,7 @@ await withClock("2026-12-18", () => fixture(async (fx) => {
   check(() => ok(Object.keys(HEROES).every((path) => paths.has(path)), "B 다섯 쪽은 사이트맵에 있는 쪽이다"), "B in sitemap");
   // 사이트맵 밖으로 더 보는 곳: 소식·RSS(/updates.xml)·사이트맵 자신과 사이트맵에 없는 공개 화면. 모두 200 으로 열려야 하고 200 인 쪽만 센다(Codex 처음 검토 검사 P3 — 예전에는 없는 주소의 404 화면도 셌다).
   for (const path of ["/updates", "/updates.xml", "/sitemap.xml", "/support", "/guides", "/faq", "/kakao-sentences"]) paths.add(path);
+  invitesOn["/demo"] = invitesOf((await get("/demo")).body);
   paths.delete("/demo"); // V22.9.192: /demo 에도 초대 단추를 두었다(validate-v229192-room-door)
   let others = 0;
   for (const path of [...paths].sort()) {
@@ -225,6 +228,11 @@ await withClock("2026-12-18", () => fixture(async (fx) => {
   for (const path of Object.keys(HEROES)) {
     const page = await publicGet(fx, path);
     check(() => ok(page.status === 200 && String(heroesOn[path] || "").includes("chatbot/invite") && heroOf(page.body) === heroesOn[path], `B 운영 변수를 넣어도 ${path} 의 머리 단추(초대 단추 포함)는 같다`), `B off ${path}`);
+  }
+  // V22.9.192: 머리 밖의 초대 단추(첫 화면의 휴대폰 폭 묶음, /demo 의 머리와 띠, /kakao-guide 의 새 절)도 그 변수와 상관없다.
+  for (const [path, times] of [["/", 2], ["/demo", 2], ["/kakao-guide", 2]]) {
+    const page = await publicGet(fx, path);
+    check(() => ok(page.status === 200 && String(invitesOn[path] || "").split("\n").length === times && invitesOf(page.body) === invitesOn[path], `B 운영 변수를 넣어도 ${path} 의 초대 단추 ${times}개는 모두 같다`), `B off all ${path}`);
   }
 }));
 

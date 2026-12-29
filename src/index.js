@@ -6459,7 +6459,7 @@ function publicGuidePages(env = {}) {
       { title: "날짜와 금액을 분명하게 적기", paragraphs: ["‘어제’ 같은 날짜 표현을 쓸 수 있지만 다른 시점의 기록을 정리할 때는 날짜를 명확히 쓰는 편이 확인하기 쉽습니다. 카드 문자에서 누적 사용액과 이번 결제액을 혼동하지 마세요. 숫자만 보내기보다 ‘교통 4500원’처럼 내용을 함께 적습니다.", "입력 해석 결과가 의도와 다르면 새 거래를 다시 만들기 전에 저장된 기록을 수정합니다. 웹 빠른 입력의 숫자 칸과 카카오 자연어 문장의 입력 규칙은 같지 않을 수 있습니다."] },
       { title: "잘못 저장한 기록 수정하기", steps: ["‘오늘 기록 보기’로 현재 거래 번호와 내용을 확인합니다.", "예를 들어 금액만 고치려면 ‘수정 01번 금액 13000원’처럼 보냅니다.", "수정 응답 뒤에 목록에서 결과를 확인합니다.", "이전 날짜의 기록이나 여러 항목을 함께 고칠 때는 웹에서 해당 거래를 찾아 수정합니다."], note: "01번은 예시입니다. 실제 목록에서 확인한 번호를 사용하세요. 번호는 그날 가계부 기록 전체의 순서라 누가 보내도 같은 기록을 가리키고, 구성원도 다른 사람의 기록을 수정·삭제할 수 있습니다(소유자가 ‘기록만’으로 정한 가계부는 제외)." },
       // V22.9.192: 채팅방 메뉴의 글자(☰ · ‘챗봇’ · ‘추가’)와 넣을 수 있는 방·버전은 카카오의 ‘카톡설명서 > 챗봇 사용하기’ 그대로다(2026-12-29 확인). 그 글이 바뀌면 여기도 고친다.
-      { title: "단톡방에 말해가계부를 넣는 두 가지 길", paragraphs: ["말해가계부를 챗봇으로 넣으면 그 단톡방 사람들이 함께 적는 가계부로 쓸 수 있어요. 둘 가운데 편한 길로 넣으세요."], steps: ["채팅방 메뉴에서 넣기: 단톡방 오른쪽 위 ☰ 를 누르고 ‘챗봇’을 열어요. 말해가계부를 찾아 ‘추가’를 눌러요.", "초대 단추로 넣기: 휴대폰에서 아래 [단톡방에 초대하기]를 누르고 넣을 단톡방을 골라요."], note: "넣은 뒤에는 단톡방에 ‘@말해가계부 점심 12000원’처럼 보내요. @를 치면 챗봇을 고를 수 있어요. 카카오 안내에 따르면 챗봇은 일반채팅과 팀채팅에서만 쓸 수 있고, 일반채팅은 카카오톡 25.4.0 이상이어야 해요. 메뉴에 ‘챗봇’이 없으면 카카오톡을 업데이트해 보세요.", invite: "webguide", links: [["카카오 안내: 챗봇 사용하기", "https://talktips.kakao.com/content/84"]] },
+      { title: "단톡방에 말해가계부를 넣는 두 가지 길", paragraphs: ["말해가계부를 챗봇으로 넣으면 그 단톡방 사람들이 함께 적는 가계부로 쓸 수 있어요. 둘 가운데 편한 길로 넣으세요."], bullets: ["채팅방 메뉴에서 넣기: 단톡방 오른쪽 위 ☰를 누르고 ‘챗봇’을 열어요. 말해가계부를 찾아 ‘추가’를 눌러요.", "초대 단추로 넣기: 휴대폰에서 아래 [단톡방에 초대하기]를 누르고 넣을 단톡방을 골라요."], note: "넣은 뒤에는 단톡방에 ‘@말해가계부 점심 12000원’처럼 보내요. @를 치면 챗봇을 고를 수 있어요. 카카오 안내에 따르면 챗봇은 일반채팅과 팀채팅에서만 쓸 수 있고, 일반채팅은 카카오톡 25.4.0 이상이어야 해요. 메뉴에 ‘챗봇’이 없으면 카카오톡을 업데이트해 보세요.", invite: "webguide", links: [["카카오 안내: 챗봇 사용하기", "https://talktips.kakao.com/content/84"]] },
       { title: "단톡방에서 호출할 때", paragraphs: ["단톡방에서는 봇을 선택하거나 멘션한 뒤 요청을 보냅니다. 같은 사람이 여러 방에서 사용해도 각 방의 연결 가계부가 기준입니다. 1:1에서 선택한 개인 가계부와 단톡방 가계부를 혼동하지 마세요.", "채팅 응답에 개인 계정의 웹 연결 코드를 요구하지 마세요. 개인 웹 연결은 1:1에서 ‘웹 가계부 열기’로 진행합니다."], links: [["방별 연결과 참여 방법", "/group-accountbook"]] },
       { title: "응답이 늦거나 저장 확인이 지연될 때", steps: ["같은 문장을 연속으로 보내지 않습니다.", "‘오늘 기록 보기’ 또는 웹 거래 목록에서 이미 저장되었는지 확인합니다.", "이미 있다면 다시 입력하지 않습니다. 없다면 오류 안내에 따라 다시 시도합니다.", "계속 실패하면 발생 시각과 오류 문구를 적어 문의합니다. 연결 코드와 거래 원문은 가립니다."], links: [["문의에 필요한 정보", "/contact"]] },
     // V22.9.143 E3: 문서 제목은 V22.9.140 의 찾는 말 ‘카카오톡 가계부 입력 방법’ 으로 시작하고 1:1 채팅과 단톡방을 함께 적는다(화면의 h1 은 그대로).
@@ -11689,7 +11689,7 @@ async function supportUsageSummaryV22997(env) {
 // V22.9.192 단톡방으로 가는 문: 공개 웹의 [단톡방에 초대하기] 단추를 누른 수를 자리(표식)별로 하루 한 줄에 센다.
 // 단추의 주소는 카카오 초대 주소 그대로 두고(휴대폰에서 확인한 길이 그것뿐이라 경유 주소를 쓰지 않는다), 누를 때 이 화면이 신호 한 번(POST /invite/click?at=<표식>, 204)만 보낸다.
 // 방식은 후원 지표(public/support-page.js — /support/visit 의 신호, support_stats 의 하루 한 줄)와 같다: 설정 표 한 줄 invite_clicks:<KST 날짜>, 값 { 표식: 수 }. 새 표·SQL 은 없다.
-// 읽고-더하고-올리는 방식이라 같은 순간에 겹쳐 누른 것은 하나만 남을 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없다(백업에서 읽는다).
+// 읽고-더하고-올리는 방식이라 같은 순간에 겹쳐 누른 것은 하나만 남을 수 있다(대략의 수). 사용자 id·IP·UA·시각은 적지 않는다. 앱 안에 이 값을 보이는 화면은 없고 앱의 백업 파일에도 들지 않는다(운영자가 DB 덤프에서 읽는다).
 // 누른 수일 뿐이다 — 카카오톡에서 방을 골라 실제로 넣었는지는 우리에게 오지 않는다.
 const INVITE_CLICK_PATH_V229192 = "/invite/click";
 const INVITE_CLICKS_PREFIX_V229192 = "invite_clicks:";
@@ -11727,7 +11727,7 @@ function inviteClickResponseV229192(request, env, url, ctx) {
   const mark = String(url.searchParams.get("at") || "");
   if (inviteClickMarksV229192().includes(mark) && supportBeaconCountableV22997(request)) {
     const task = (async () => {
-      if (await verifyAdminSession(request, env).catch(() => false)) return;
+      if (await verifyAdminSession(request, env)) return; // 확인하지 못하면(던지면) 세지 않는다 — 운영자가 누른 것이 섞이지 않게
       await bumpInviteClicksV229192(env, mark);
     })().catch((error) => {
       console.warn(JSON.stringify({ level: "warn", event: "invite_clicks_failed", mark, error: String(error?.message || error).slice(0, 120) }));
@@ -13045,7 +13045,7 @@ const PUBLIC_INVITE_PAGES_V229177 = Object.freeze({
 // 그보다 넓은 폭은 예전 차례 그대로다 — 카카오의 PC 초대 화면에는 누를 단추가 보이지 않았다. 초대 주소는 휴대폰에서만 확인했다(2026-12-18).
 // 한쪽 묶음은 display:none 이라 보이는 차례·초점 차례·읽어 주는 차례가 같다(CSS order 로 차례만 바꾸면 셋이 어긋난다).
 const ROOM_DOOR_LEAD_HTML_V229192 = "같이 쓰는 단톡방에 넣고 <b>@말해가계부 점심 12000원</b>처럼 보내면 적혀요.";
-const ROOM_DOOR_CSS_V229192 = "@media(max-width:600px){.pubDoorWide{display:none}}@media not all and (max-width:600px){.pubDoorPhone{display:none}}.pubDoorLead b{color:#172033;white-space:nowrap}.pubHero .pubHeroActions>.pubDoorLead{margin:0;font-size:15px}";
+const ROOM_DOOR_CSS_V229192 = "@media(max-width:600px){.pubDoorWide{display:none}}@media not all and (max-width:600px){.pubDoorPhone{display:none}}.pubDoorLead b{color:#172033}@media(min-width:300px){.pubDoorLead b{white-space:nowrap}}.pubHero .pubHeroActions>.pubDoorLead{margin:0;font-size:15px}";
 function publicHeroActionsV229192(key, primary, secondary, invite) {
   const button = ([label, href], tone = " secondary", only = "") => `<a class="pubBtn${tone}${only}" href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
   if (key === "home") {

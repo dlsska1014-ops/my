@@ -520,7 +520,7 @@ const PUBLIC_INVITE_PAGES_V229177 = Object.freeze({
 // 그보다 넓은 폭은 예전 차례 그대로다 — 카카오의 PC 초대 화면에는 누를 단추가 보이지 않았다. 초대 주소는 휴대폰에서만 확인했다(2026-12-18).
 // 한쪽 묶음은 display:none 이라 보이는 차례·초점 차례·읽어 주는 차례가 같다(CSS order 로 차례만 바꾸면 셋이 어긋난다).
 const ROOM_DOOR_LEAD_HTML_V229192 = "같이 쓰는 단톡방에 넣고 <b>@말해가계부 점심 12000원</b>처럼 보내면 적혀요.";
-const ROOM_DOOR_CSS_V229192 = "@media(max-width:600px){.pubDoorWide{display:none}}@media not all and (max-width:600px){.pubDoorPhone{display:none}}.pubDoorLead b{color:#172033;white-space:nowrap}.pubHero .pubHeroActions>.pubDoorLead{margin:0;font-size:15px}";
+const ROOM_DOOR_CSS_V229192 = "@media(max-width:600px){.pubDoorWide{display:none}}@media not all and (max-width:600px){.pubDoorPhone{display:none}}.pubDoorLead b{color:#172033}@media(min-width:300px){.pubDoorLead b{white-space:nowrap}}.pubHero .pubHeroActions>.pubDoorLead{margin:0;font-size:15px}";
 function publicHeroActionsV229192(key, primary, secondary, invite) {
   const button = ([label, href], tone = " secondary", only = "") => `<a class="pubBtn${tone}${only}" href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
   if (key === "home") {

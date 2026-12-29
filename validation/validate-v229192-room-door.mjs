@@ -66,6 +66,7 @@ async function captureWarn(task) {
   console.warn = (...args) => { lines.push(args.map(String).join(" ")); };
   try { return { result: await task(), lines }; } finally { console.warn = previous; }
 }
+const show2 = (value) => (typeof value === "string" ? value : JSON.stringify(value) || "");
 const stat = (fx, key = KEY) => { const value = settingValue(fx, key); return typeof value === "string" ? JSON.parse(value) : value ?? null; };
 const clickRows = (fx) => fx.db.accountbook_settings.filter((row) => String(row.key).startsWith("invite_clicks:"));
 const clear = (fx) => { fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !String(row.key).startsWith("invite_clicks:")); };
@@ -126,7 +127,7 @@ await withClock(TODAY, () => fixture(async (fx) => {
     const at = guide.indexOf("<h2>단톡방에 말해가계부를 넣는 두 가지 길</h2>");
     ok(at > 0 && at < guide.indexOf("<h2>단톡방에서 호출할 때</h2>"), "C 새 절은 ‘단톡방에서 호출할 때’ 앞이다");
     const body = guide.slice(at, guide.indexOf("</section>", at));
-    eq((body.match(/<li>([^<]*)<\/li>/g) || []).map(plain), ["채팅방 메뉴에서 넣기: 단톡방 오른쪽 위 ☰ 를 누르고 ‘챗봇’을 열어요. 말해가계부를 찾아 ‘추가’를 눌러요.", "초대 단추로 넣기: 휴대폰에서 아래 [단톡방에 초대하기]를 누르고 넣을 단톡방을 골라요."], "C 두 가지 길(메뉴의 글자 ☰·챗봇·추가 = 카카오 ‘챗봇 사용하기’ 안내)");
+    eq((body.match(/<li>([^<]*)<\/li>/g) || []).map(plain), ["채팅방 메뉴에서 넣기: 단톡방 오른쪽 위 ☰를 누르고 ‘챗봇’을 열어요. 말해가계부를 찾아 ‘추가’를 눌러요.", "초대 단추로 넣기: 휴대폰에서 아래 [단톡방에 초대하기]를 누르고 넣을 단톡방을 골라요."], "C 두 가지 길(메뉴의 글자 ☰·챗봇·추가 = 카카오 ‘챗봇 사용하기’ 안내)");
     ok(plain(body).includes("‘@말해가계부 점심 12000원’처럼 보내요. @를 치면 챗봇을 고를 수 있어요.") && plain(body).includes("일반채팅과 팀채팅에서만 쓸 수 있고, 일반채팅은 카카오톡 25.4.0 이상"), "C 넣은 뒤 보내는 말과 카카오가 적은 조건(방 종류·버전)");
     ok(body.indexOf(`<p><a class="pubBtn secondary" href="${INVITE("webguide")}">단톡방에 초대하기</a></p>`) > body.indexOf("</ol>") && body.indexOf("chatbot/invite") < body.indexOf('<aside class="pubNote">'), "C 초대 단추는 두 길 바로 아래(‘아래’ 라는 말과 맞음)이고 머리 단추와 같은 표식이다");
     ok(body.includes('<a href="https://talktips.kakao.com/content/84" target="_blank" rel="noopener noreferrer">카카오 안내: 챗봇 사용하기'), "C 카카오 안내 링크");
@@ -179,9 +180,9 @@ await withClock(TODAY, () => fixture(async (fx) => {
     };
     const one = run();
     eq([one.listeners.map(([type]) => type), one.sent], [["click"], []], "E 듣는 것은 click 하나이고 화면을 여는 것만으로는 보내지 않는다");
-    const prevented = [INVITE("webhome"), INVITE("webhome"), CHAT, CALC, "/demo", INVITE("webdemo"), INVITE("webhome")].map((href) => one.click(href));
-    eq(one.sent, ["/invite/click?at=webhome", "/invite/click?at=webdemo"], "E 초대 단추만, 같은 화면에서 자리마다 한 번만 보낸다");
-    eq(prevented, [0, 0, 0, 0, 0, 0, 0], "E 단추의 이동을 막지 않는다");
+    const prevented = [INVITE("webhome"), INVITE("webhome"), CHAT, CALC, "/demo", INVITE("webdemo"), INVITE("webhome"), INVITE("chattogether"), INVITE("chatsettle")].map((href) => one.click(href));
+    eq(one.sent, ["/invite/click?at=webhome", "/invite/click?at=webdemo"], "E 공개 웹의 초대 단추만(카카오톡 카드의 자리는 아님), 같은 화면에서 자리마다 한 번만 보낸다");
+    eq(prevented, [0, 0, 0, 0, 0, 0, 0, 0, 0], "E 단추의 이동을 막지 않는다");
     const odd = run();
     odd.click(null); odd.click(null, null); odd.click(null, {});
     eq(odd.sent, [], "E 링크가 아닌 곳·글자 노드(closest 없음)를 눌러도 오류가 없다");
@@ -207,10 +208,18 @@ await withClock(TODAY, () => fixture(async (fx) => {
     await silent("미리 받기", [{ "sec-purpose": "prefetch" }, { "sec-purpose": "prefetch;prerender" }, { purpose: "prefetch" }].map((headers) => () => beacon(fx, "webhome", { headers })));
     await silent("같은 출처가 아닌 신호", ["same-site", "none"].map((site) => () => beacon(fx, "webhome", { headers: { "sec-fetch-site": site } })));
     await silent("관리자 세션", [() => beacon(fx, "webhome", { cookie: admin })], 1); // 관리자 세션을 확인하는 읽기 하나뿐
+    const unsure = await captureWarn(() => withDb(() => beacon(fx, "webhome", { cookie: admin }), ({ url, method }) => (method === "GET" && url.pathname.endsWith("/accountbook_admin_security") ? failure(503) : null)));
+    ok(unsure.result.result.status === 204 && unsure.result.log.some((row) => row.path.includes("/accountbook_admin_security")) && !unsure.result.log.some((row) => `${row.decoded}${row.body}`.includes("invite_clicks")) && show(stat(fx)) === before && unsure.lines.some((line) => line.includes('"event":"invite_clicks_failed"')), `F 관리자인지 확인하지 못하면 세지 않는다: ${show(unsure.lines)}`);
     const evil = await withDb(() => beacon(fx, "webhome", { headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } }));
     ok(evil.result.status === 403 && show(stat(fx)) === before, `F 다른 출처의 POST 는 받지 않는다: ${evil.result.status}`);
     for (const method of ["GET", "HEAD", "PUT", "DELETE"]) { const got = await withDb(() => beacon(fx, "webhome", { method })); ok(got.result.status !== 204 && show(stat(fx)) === before && !got.log.some((row) => row.decoded.includes("invite_clicks") || row.body.includes("invite_clicks")), `F ${method} /invite/click 은 세지 않는다(${got.result.status})`); }
-    ok((await beacon(fx, "webhome", { headers: { "sec-fetch-site": undefined } })).status === 204 && stat(fx).webhome === 3, "F Sec-Fetch-Site 를 보내지 않는 옛 브라우저는 센다");
+    // 공개 화면은 Referrer-Policy: no-referrer 라 지금 브라우저의 신호는 Origin 이 null 이고 Sec-Fetch-Site 가 same-origin 이다.
+    ok((await open(fx, "/")).headers.get("referrer-policy") === "no-referrer", "F 첫 화면의 Referrer-Policy 는 no-referrer 다(아래 두 조합의 까닭)");
+    ok((await beacon(fx, "webhome", { headers: { origin: "null" } })).status === 204 && stat(fx).webhome === 3, "F 지금 브라우저의 조합(Origin null · Sec-Fetch-Site same-origin)은 센다");
+    // Sec-Fetch-Site 를 보내지 않는 옛 브라우저: Origin 이 있으면 세고, null 이면 다른 출처와 가를 수 없어 받지 않는다(알고 둔 한계 — 후원 신호와 같다).
+    ok((await beacon(fx, "webhome", { headers: { "sec-fetch-site": undefined } })).status === 204 && stat(fx).webhome === 4, "F Sec-Fetch-Site 없이 Origin 이 같은 옛 브라우저는 센다");
+    const old = await captureWarn(() => beacon(fx, "webhome", { headers: { origin: "null", "sec-fetch-site": undefined } }));
+    ok(old.result.status === 403 && stat(fx).webhome === 4, `F Sec-Fetch-Site 없이 Origin 이 null 인 옛 브라우저는 세지 못한다: ${old.result.status}`);
 
     // 한국 날짜(UTC 15:30 = 다음 날 00:30 KST)
     const clock = globalThis.__AB_QA_FIXED_NOW_MS;
@@ -251,9 +260,30 @@ await withClock(TODAY, () => fixture(async (fx) => {
       ok(got.html.includes("getElementById('settlementCopy')") && got.html.includes("var text=box.innerText"), `G 웹 정산(${label}): 복사 단추는 보이는 그 칸의 글을 그대로 복사한다`);
     }
     putSetting(fx, "treasurer_v229157:house-home", { v: 1, on: true, source: "admin", by: "admin", at: "2026-11-19T00:00:00.000Z" });
-    const treasurer = await page(fx, "/settlement-summary/treasurer?household_id=house-home&range=month&month=2026-07");
-    const box = between(treasurer.html, '<div class="copy" id="treasurerCopy">', "</div>");
-    ok(treasurer.status === 200 && /총무 정산 · /.test(box) && box.endsWith(`<br/><br/>${SIGNATURE}`) && count(treasurer.html, SIGNATURE) === 1, `G 총무 정산의 공유 문구 맨 끝 한 줄: ${treasurer.status} · ${show(box.slice(-90))}`);
+    fx.db.users.push({ ...fx.db.users.find((row) => row.id === "user-wifi"), id: "user-view192", display_name: "보기만", kakao_user_key: "v192-view" });
+    fx.db.household_members.push({ household_id: "house-home", user_id: "user-view192", role: "viewer", created_at: "2026-07-04T00:00:00.000Z" });
+    const viewer = await fx.cookieFor("user-view192");
+    const T = "/settlement-summary/treasurer?household_id=house-home&month=2026-07&unit=";
+    for (const [label, path, head] of [["달", `${T}month`, "총무 정산 · 2026-07<br/>"], ["기간", `${T}period&start=2026-07-01&end=2026-07-08`, "총무 정산 · 2026-07-01~2026-07-08<br/>"], ["행사", `${T}event&event=${encodeURIComponent("캠핑")}&start=2026-07-01&end=2026-07-20`, "총무 정산 · 캠핑 (2026-07-01~2026-07-20)<br/>"]]) for (const [who, cookie] of [["쓰는 사람", fx.cookie], ["보기 전용", viewer]]) {
+      const treasurer = await open(fx, path, { cookie });
+      const box = between(treasurer.html, '<div class="copy" id="treasurerCopy">', "</div>");
+      ok(treasurer.status === 200 && box.includes(head) && box.endsWith(`<br/><br/>${SIGNATURE}`) && !box.endsWith(`<br/><br/><br/>${SIGNATURE}`) && count(treasurer.html, SIGNATURE) === 1, `G 총무 정산(${label} · ${who})의 공유 문구 맨 끝 한 줄: ${treasurer.status} · ${show(box.slice(-90))}`);
+      ok(treasurer.html.includes("box=document.getElementById('treasurerCopy')") && treasurer.html.includes("var text=box.innerText"), `G 총무 정산(${label} · ${who}): 복사 단추는 보이는 그 칸의 글을 그대로 복사한다`);
+    }
+    const seen = await open(fx, S, { cookie: viewer });
+    ok(seen.status === 200 && between(seen.html, '<div class="copy" id="settlementCopy">', "</div>").endsWith(`<br/><br/>${SIGNATURE}`), "G 웹 정산을 보기 전용으로 열어도 같다");
+    // 새지 않는 곳: 완료 이력(저장 값·화면), 내려받는 표, 카카오톡 정산 답
+    const saved = await post(fx, "/my/settlement/save", { household_id: "house-home", month: "2026-07", mode: "equal", confirmed: "yes", note: "" });
+    const history = show2(settingValue(fx, "settlement_history:house-home"));
+    ok(saved.location.includes("msg=settlement_completed") && history.includes("2026-07") && !history.includes("malhaebook"), `G 정산 완료 이력에는 그 줄이 없다: ${saved.location.slice(-60)} · ${history.slice(0, 120)}`);
+    const csv = await page(fx, "/my/backup.csv?household_id=house-home&month=2026-07");
+    ok(csv.status === 200 && csv.html.includes("28600") && !csv.html.includes("malhaebook"), "G 내려받는 표에는 그 줄이 없다");
+    putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
+    fx.env.KAKAO_SKILL_SECRET = "validate-v229192-room-door-secret";
+    const key = fx.db.users.find((row) => row.id === "user-bin").kakao_user_key;
+    const reply = await app.fetch(new Request(`${BASE}/skill`, { method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": fx.env.KAKAO_SKILL_SECRET }, body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest: { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: "7월 정산", lang: "ko", user: { id: key, type: "botUserKey", properties: { botUserKey: key } } }, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] }) }), fx.env, { waitUntil() {}, passThroughOnException() {} });
+    const said = await reply.text();
+    ok(reply.status === 200 && said.includes("정산") && /[\d,]+원/.test(said) && !said.includes(SIGNATURE), `G 카카오톡 정산 답에는 그 줄이 없다: ${show(said.slice(0, 300))}`);
     // 다른 복사 글·카카오톡 답에는 붙이지 않는다: 그 상수를 쓰는 원본은 정의와 두 정산 화면뿐이고, 글자를 따로 적은 곳도 없다.
     const walk = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith(".js") ? [`${dir}/${entry.name}`] : []));
     const files = walk("src/modules").filter((file) => !file.endsWith("historical-runtime-assets.js")).sort();
@@ -271,6 +301,7 @@ await withClock(TODAY, () => fixture(async (fx) => {
     eq([modified((await open(fx, "/privacy")).html), modified((await open(fx, "/terms")).html)], ["2026-12-16", "2026-11-13"], "H 방침·약관의 수정일은 그대로다");
     const added = [plain(LEAD_HTML), plain(between(html["/demo"], '<section class="pubDoorEnd', "</section>")), plain(between(html["/kakao-guide"], "<h2>단톡방에 말해가계부를 넣는 두 가지 길</h2>", "</section>")), body, SIGNATURE, plain(between(html["/"], '<div class="pubHeroActions pubDoorPhone">', "</div>"))];
     eq(added[0], LEAD, "H 한 줄의 글");
+    for (const path of ["/", "/demo"]) ok(html[path].includes(".pubDoorLead b{color:#172033}@media(min-width:300px){.pubDoorLead b{white-space:nowrap}}"), `H ${path}: 크게 확대해 폭이 300px 보다 좁아지면 굵은 예문도 줄을 바꾼다(글이 잘리지 않게)`);
     ok(added.every((text) => text.length > 10 && !/무료|평생|언제까지나|공짜/.test(text)), "H 이 판이 더한 글에 ‘무료’·앞날 약속이 없다");
   });
 }));
