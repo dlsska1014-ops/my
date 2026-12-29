@@ -129,7 +129,8 @@ await withClock(TODAY, () => fixture(async (fx) => {
     const body = guide.slice(at, guide.indexOf("</section>", at));
     eq((body.match(/<li>([^<]*)<\/li>/g) || []).map(plain), ["채팅방 메뉴에서 넣기: 단톡방 오른쪽 위 ☰를 누르고 ‘챗봇’을 열어요. 말해가계부를 찾아 ‘추가’를 눌러요.", "초대 단추로 넣기: 휴대폰에서 아래 [단톡방에 초대하기]를 누르고 넣을 단톡방을 골라요."], "C 두 가지 길(메뉴의 글자 ☰·챗봇·추가 = 카카오 ‘챗봇 사용하기’ 안내)");
     ok(plain(body).includes("‘@말해가계부 점심 12000원’처럼 보내요. @를 치면 챗봇을 고를 수 있어요.") && plain(body).includes("일반채팅과 팀채팅에서만 쓸 수 있고, 일반채팅은 카카오톡 25.4.0 이상"), "C 넣은 뒤 보내는 말과 카카오가 적은 조건(방 종류·버전)");
-    ok(body.indexOf(`<p><a class="pubBtn secondary" href="${INVITE("webguide")}">단톡방에 초대하기</a></p>`) > body.indexOf("</ol>") && body.indexOf("chatbot/invite") < body.indexOf('<aside class="pubNote">'), "C 초대 단추는 두 길 바로 아래(‘아래’ 라는 말과 맞음)이고 머리 단추와 같은 표식이다");
+    ok(count(body, "<ul>") === 1 && !body.includes("<ol"), "C 두 길은 차례가 아니라 고르는 목록이다");
+    ok(body.includes(`</ul><p><a class="pubBtn secondary" href="${INVITE("webguide")}">단톡방에 초대하기</a></p>`) && body.indexOf("chatbot/invite") < body.indexOf('<aside class="pubNote">'), "C 초대 단추는 두 길 바로 아래(‘아래’ 라는 말과 맞음)이고 머리 단추와 같은 표식이다");
     ok(body.includes('<a href="https://talktips.kakao.com/content/84" target="_blank" rel="noopener noreferrer">카카오 안내: 챗봇 사용하기'), "C 카카오 안내 링크");
     ok(guide.includes(">단톡방에 말해가계부를 넣는 두 가지 길</a>"), "C 목차에도 그 절이 있다");
     eq(count(guide, "chatbot/invite"), 2, "C /kakao-guide 의 초대 주소는 두 곳(머리·새 절)");
@@ -272,18 +273,20 @@ await withClock(TODAY, () => fixture(async (fx) => {
     }
     const seen = await open(fx, S, { cookie: viewer });
     ok(seen.status === 200 && between(seen.html, '<div class="copy" id="settlementCopy">', "</div>").endsWith(`<br/><br/>${SIGNATURE}`), "G 웹 정산을 보기 전용으로 열어도 같다");
-    // 새지 않는 곳: 완료 이력(저장 값·화면), 내려받는 표, 카카오톡 정산 답
-    const saved = await post(fx, "/my/settlement/save", { household_id: "house-home", month: "2026-07", mode: "equal", confirmed: "yes", note: "" });
-    const history = show2(settingValue(fx, "settlement_history:house-home"));
-    ok(saved.location.includes("msg=settlement_completed") && history.includes("2026-07") && !history.includes("malhaebook"), `G 정산 완료 이력에는 그 줄이 없다: ${saved.location.slice(-60)} · ${history.slice(0, 120)}`);
-    const csv = await page(fx, "/my/backup.csv?household_id=house-home&month=2026-07");
-    ok(csv.status === 200 && csv.html.includes("28600") && !csv.html.includes("malhaebook"), "G 내려받는 표에는 그 줄이 없다");
+    // 새지 않는 곳: 카카오톡 정산 답(완료로 저장하기 전 — 보낼 돈을 셈한 답), 완료 이력(저장 값·화면), 내려받는 표
     putSetting(fx, "kakao_selected_household_v2251:user-bin", "house-home");
     fx.env.KAKAO_SKILL_SECRET = "validate-v229192-room-door-secret";
     const key = fx.db.users.find((row) => row.id === "user-bin").kakao_user_key;
-    const reply = await app.fetch(new Request(`${BASE}/skill`, { method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": fx.env.KAKAO_SKILL_SECRET }, body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest: { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: "7월 정산", lang: "ko", user: { id: key, type: "botUserKey", properties: { botUserKey: key } } }, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] }) }), fx.env, { waitUntil() {}, passThroughOnException() {} });
+    const reply = await app.fetch(new Request(`${BASE}/skill`, { method: "POST", headers: { "content-type": "application/json", "x-kakao-skill-secret": fx.env.KAKAO_SKILL_SECRET }, body: JSON.stringify({ bot: { id: "bot1", name: "말해가계부" }, intent: { id: "i1", name: "폴백 블록" }, userRequest: { timezone: "Asia/Seoul", params: {}, block: { id: "b1", name: "폴백 블록" }, utterance: "2026년 7월 정산", lang: "ko", user: { id: key, type: "botUserKey", properties: { botUserKey: key } } }, action: { id: "a1", name: "스킬", params: {}, detailParams: {}, clientExtra: {} }, contexts: [] }) }), fx.env, { waitUntil() {}, passThroughOnException() {} });
     const said = await reply.text();
-    ok(reply.status === 200 && said.includes("정산") && /[\d,]+원/.test(said) && !said.includes(SIGNATURE), `G 카카오톡 정산 답에는 그 줄이 없다: ${show(said.slice(0, 300))}`);
+    ok(reply.status === 200 && said.includes("이렇게 보내면 돼요") && said.includes("23,700원") && !said.includes(SIGNATURE), `G 카카오톡 정산 답에는 그 줄이 없다: ${show(said.slice(0, 300))}`);
+    const saved = await post(fx, "/my/settlement/save", { household_id: "house-home", month: "2026-07", mode: "equal", confirmed: "yes", note: "" });
+    const history = show2(settingValue(fx, "settlement_history:house-home"));
+    ok(saved.location.includes("msg=settlement_completed") && history.includes("2026-07") && !history.includes("malhaebook"), `G 정산 완료 이력에는 그 줄이 없다: ${saved.location.slice(-60)} · ${history.slice(0, 120)}`);
+    const again = await page(fx, S), listed = between(again.html, "정산 완료·이력</h2>", "</section>");
+    ok(again.status === 200 && listed.includes("2026-07") && !listed.includes("malhaebook"), `G 정산 화면의 완료 이력에도 그 줄이 없다: ${show(listed.slice(0, 160))}`);
+    const csv = await page(fx, "/my/backup.csv?household_id=house-home&month=2026-07");
+    ok(csv.status === 200 && csv.html.includes("28600") && !csv.html.includes("malhaebook"), "G 내려받는 표에는 그 줄이 없다");
     // 다른 복사 글·카카오톡 답에는 붙이지 않는다: 그 상수를 쓰는 원본은 정의와 두 정산 화면뿐이고, 글자를 따로 적은 곳도 없다.
     const walk = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith(".js") ? [`${dir}/${entry.name}`] : []));
     const files = walk("src/modules").filter((file) => !file.endsWith("historical-runtime-assets.js")).sort();
