@@ -291,7 +291,8 @@ await withClock(TODAY, () => fixture(async (fx) => {
     const walk = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith(".js") ? [`${dir}/${entry.name}`] : []));
     const files = walk("src/modules").filter((file) => !file.endsWith("historical-runtime-assets.js")).sort();
     eq(files.filter((file) => read(`../${file}`).includes("SETTLEMENT_COPY_SIGNATURE_V229192")), ["src/modules/features/settlement-ops-pages.js", "src/modules/features/treasurer-settlement-v229157.js", "src/modules/public/site-config.js"], "G 그 한 줄을 쓰는 곳은 웹 정산과 총무 정산뿐이다");
-    eq(files.filter((file) => read(`../${file}`).includes(SIGNATURE)), ["src/modules/public/site-config.js"], "G 그 글자를 적은 원본은 한 곳뿐이다");
+    // 업데이트 소식처럼 그 줄을 따옴표(‘…’)로 말하는 글은 뺀다.
+    eq(files.filter((file) => read(`../${file}`).split(`‘${SIGNATURE}’`).join("").includes(SIGNATURE)), ["src/modules/public/site-config.js"], "G 그 글자를 적은 원본은 한 곳뿐이다");
     eq(files.filter((file) => read(`../${file}`).includes("invite_clicks")), ["src/modules/public/invite-clicks-v229192.js"], "F 집계 키는 한 모듈만 다룬다");
   });
 
