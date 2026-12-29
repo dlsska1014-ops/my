@@ -1,7 +1,7 @@
 // V22.9.177 검사 — 카카오 공식 ‘챗봇 초대하기 링크’(누르면 초대할 단톡방을 고르는 창이 뜬다 — 2026-12-18 휴대폰 카카오톡에서 확인)를 공개 웹 다섯 쪽과 1:1 채팅 두 곳에 둔다.
 // 새 DB 표·칸·설정 키·SQL·Secret·운영 변수는 없다. 1:1 의 두 단추는 V22.9.176 의 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 로 함께 꺼진다(공개 웹 단추는 그 변수와 상관없다).
 // 모든 길의 DB 호출 수는 그대로다 — 걸음마다 앞 판(1aa3afc0)의 같은 픽스처에서 잰 값으로 고정한다(켜고 끈 두 번이 함께 느는 것도 잡는다 — Codex 처음 검토 검사 P2-4).
-//  A. 주소 한 곳: site-config.js 가 채널 주소에서 1:1 채팅 주소와 초대 링크를 만든다. 표식(referer)은 정해 둔 일곱 값만 붙이고 그 밖의 값은 표식 없는 주소다.
+//  A. 주소 한 곳: site-config.js 가 채널 주소에서 1:1 채팅 주소와 초대 링크를 만든다. 표식(referer)은 정해 둔 값(V22.9.192 부터 여덟)만 붙이고 그 밖의 값은 표식 없는 주소다.
 //     원본 모듈에서 채널 주소 글자와 초대 링크 꼴은 그 파일 한 곳뿐이고, 운영 변수를 읽는 곳은 앞 판의 한 군데뿐이다.
 //  B. 공개 웹 다섯 쪽(/, /kakao-guide, /group-accountbook, /group-settlement, /shared-living-cost-rules): 머리 단추 묶음 끝에 [단톡방에 초대하기] 하나(쪽마다 표식).
 //     앞 두 단추·수정일은 앞 판 그대로이고 그 쪽의 초대 주소는 그 단추 하나다. 운영 변수 KAKAO_INVITE_BUTTON_DISABLED 를 넣어도 다섯 쪽의 머리 단추는 같다.
@@ -41,7 +41,7 @@ const check = (fn, label) => { try { fn(); } catch (error) { checks += 1; failur
 const CHANNEL = "https://pf.kakao.com/_WpNXX";
 const INVITE_URL = `${CHANNEL}/chatbot/invite`;
 const LABEL = "단톡방에 초대하기";
-const MARKS = ["webhome", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"];
+const MARKS = ["webhome", "webdemo", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"];
 const link = (mark) => ({ label: LABEL, action: "webLink", webLinkUrl: `${INVITE_URL}?referer=${mark}` });
 const msg = (text) => ({ label: text, action: "message", messageText: text });
 const SETTLE_CARD_TEXT = "함께 쓴 돈은 같은 가계부에 기록하면 정산할 수 있어요. 같이 쓰는 단톡방에 말해가계부가 없으면 아래 단추로 초대해 보세요.";
@@ -154,7 +154,7 @@ const sameJson = (actual, expected, message) => eq(JSON.stringify(actual), JSON.
 check(() => eq(SITE.KAKAO_CHANNEL_CHAT_URL_V229177, `${CHANNEL}/chat`, "A 1:1 채팅 주소는 앞 판 값 그대로"), "A chat url");
 check(() => eq(SITE.KAKAO_CHATBOT_INVITE_LABEL_V229177, LABEL, "A 단추 이름 ‘단톡방에 초대하기’"), "A label");
 // 표식 목록은 다른 모듈이 가져가지 않아 내보내지 않는다(빌드가 내보내기 묶음을 가져가는 이름으로 맞춘다) — 원본 글로 본다.
-check(() => eq((fs.readFileSync(new URL("../src/modules/public/site-config.js", import.meta.url), "utf8").match(/^const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object\.freeze\((\[[^\]]*\])\);$/m) || ["", ""])[1], JSON.stringify(MARKS).replace(/,/g, ", "), "A 정해 둔 표식은 일곱 값이고 바꿀 수 없다(Object.freeze)"), "A marks");
+check(() => eq((fs.readFileSync(new URL("../src/modules/public/site-config.js", import.meta.url), "utf8").match(/^const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object\.freeze\((\[[^\]]*\])\);$/m) || ["", ""])[1], JSON.stringify(MARKS).replace(/,/g, ", "), "A 정해 둔 표식은 여덟 값이고(V22.9.192 에 webdemo 를 더했다) 바꿀 수 없다(Object.freeze)"), "A marks");
 for (const mark of MARKS) check(() => ok(/^[a-z]+$/.test(mark) && SITE.kakaoChatbotInviteUrlV229177(mark) === `${INVITE_URL}?referer=${mark}`, `A 표식 ${mark} → 그 표식을 붙인 주소(영문 소문자)`), `A mark ${mark}`);
 for (const odd of [undefined, null, "", "news", "WebHome", "webhome ", " webhome", "webhome&x=1", "webhome#top", "web home", "chatsettle?x=1", "webhome\n", 1, true, ["webhome"], { toString: () => "webhome" }]) {
   check(() => eq(SITE.kakaoChatbotInviteUrlV229177(odd), INVITE_URL, `A 정해 두지 않은 값 ${oneLine(JSON.stringify(odd) ?? String(odd))} → 표식 없는 주소`), `A odd ${String(odd)}`);
@@ -177,12 +177,14 @@ check(() => eq(SITE.kakaoChatbotInviteUrlV229177(), INVITE_URL, "A 값 없이 �
 // 앞 두 단추와 수정일은 앞 판에서 그린 값이다.
 const HEROES = {
   "/": [`<a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="${CHANNEL}/chat">카카오톡에서 시작하기</a>`, "webhome", SITE.PAYDAY_GUIDE_DATE_V229184], // V22.9.184: 첫 화면 목록의 급여일 글을 고쳐 첫 화면의 수정일도 그 날이다(앞 값 2026-12-01)
-  "/kakao-guide": [`<a class="pubBtn" href="${CHANNEL}/chat">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="/demo">예제로 확인하기</a>`, "webguide", "2026-12-01"],
+  "/kakao-guide": [`<a class="pubBtn" href="${CHANNEL}/chat">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="/demo">예제로 확인하기</a>`, "webguide", "2026-12-29"], // V22.9.192: ‘단톡방에 말해가계부를 넣는 두 가지 길’ 절을 더한 날(앞 값 2026-12-01)
   "/group-accountbook": ['<a class="pubBtn" href="#inline-worksheet">모임 회비와 택시비 정산하기</a><a class="pubBtn secondary" href="/demo#tour-settle">카톡 정산 답변 예시 보기</a>', "webgroup", "2026-12-16"],
   "/group-settlement": ['<a class="pubBtn" href="#inline-worksheet">바로 계산하기</a><a class="pubBtn secondary" href="/group-accountbook">단톡방 정산 방법</a>', "websettle", "2026-11-26"],
   "/shared-living-cost-rules": ['<a class="pubBtn" href="#inline-worksheet">입력값을 바꿔 계산하기</a><a class="pubBtn secondary" href="/assets/living-worksheet-v229160-shared-living-cost-rules.html?download=1">계산표 파일 저장</a>', "webliving", "2026-11-22"],
 };
-const heroOf = (html) => (html.match(/<div class="pubHeroActions">([\s\S]*?)<\/div>/) || ["", ""])[1];
+// V22.9.192: 첫 화면은 600px 보다 넓은 폭의 묶음(pubDoorWide)이 앞 판 차례 그대로다. 휴대폰 폭의 묶음과 /demo·신호 스크립트는 validate-v229192-room-door 가 본다.
+const heroOf = (html) => (html.match(/<div class="pubHeroActions(?: pubDoorWide)?">([\s\S]*?)<\/div>/) || ["", ""])[1];
+const INVITE_COUNT = { "/": 2, "/kakao-guide": 2 }; // 첫 화면 = 두 폭의 묶음에 하나씩, /kakao-guide = 머리와 새 절. 나머지는 머리 단추 하나
 const heroesOn = {};
 const publicGet = (fx, path) => app.fetch(new Request(`${BASE}${path}`, { headers: { accept: "text/html", "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" }, redirect: "manual" }), fx.env, ctx)
   .then(async (res) => ({ status: res.status, body: await res.text() }));
@@ -196,15 +198,16 @@ await withClock("2026-12-18", () => fixture(async (fx) => {
     heroesOn[path] = heroOf(page.body);
     check(() => eq(page.status, 200, `B ${path} 열림`), `B status ${path}`);
     check(() => eq(heroOf(page.body), `${hero}<a class="pubBtn secondary" href="${INVITE_URL}?referer=${mark}">${LABEL}</a>`, `B ${path} 머리 단추: 앞 판 두 단추 + 끝에 [단톡방에 초대하기](${mark})`), `B hero ${path}`);
-    check(() => eq((page.body.match(/chatbot\/invite/g) || []).length, 1, `B ${path}: 초대 주소는 그 단추 한 곳`), `B one ${path}`);
-    check(() => eq(modifiedOf(page.body), modified, `B ${path}: 수정일은 앞 판 그대로(글은 고치지 않았다)`), `B modified ${path}`);
+    check(() => eq((page.body.match(/chatbot\/invite/g) || []).length, INVITE_COUNT[path] || 1, `B ${path}: 초대 주소는 정해 둔 자리에만`), `B one ${path}`);
+    check(() => eq(modifiedOf(page.body), modified, `B ${path}: 수정일은 그 쪽의 글을 마지막으로 고친 날`), `B modified ${path}`);
     check(() => ok(page.body.includes(".pubHeroActions{display:flex;flex-wrap:wrap;gap:10px;margin:24px 0}") && page.body.includes(".pubHeroActions .pubBtn{flex:1 1 auto}"), `B ${path}: 머리 단추 묶음은 예전부터 있는 규칙으로 줄을 바꿔 쌓인다`), `B css ${path}`);
   }
   const map = await get("/sitemap.xml");
   const paths = new Set([...map.body.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname));
   check(() => ok(Object.keys(HEROES).every((path) => paths.has(path)), "B 다섯 쪽은 사이트맵에 있는 쪽이다"), "B in sitemap");
   // 사이트맵 밖으로 더 보는 곳: 소식·RSS(/updates.xml)·사이트맵 자신과 사이트맵에 없는 공개 화면. 모두 200 으로 열려야 하고 200 인 쪽만 센다(Codex 처음 검토 검사 P3 — 예전에는 없는 주소의 404 화면도 셌다).
-  for (const path of ["/updates", "/updates.xml", "/sitemap.xml", "/support", "/demo", "/guides", "/faq", "/kakao-sentences"]) paths.add(path);
+  for (const path of ["/updates", "/updates.xml", "/sitemap.xml", "/support", "/guides", "/faq", "/kakao-sentences"]) paths.add(path);
+  paths.delete("/demo"); // V22.9.192: /demo 에도 초대 단추를 두었다(validate-v229192-room-door)
   let others = 0;
   for (const path of [...paths].sort()) {
     if (seen.has(path)) continue;
@@ -213,7 +216,7 @@ await withClock("2026-12-18", () => fixture(async (fx) => {
     if (page.status === 200) others += 1;
     check(() => ok(!page.body.includes("chatbot/invite") && !page.body.includes(`>${LABEL}<`), `B ${path}: 초대 주소·단추가 없다`), `B other ${path}`);
   }
-  check(() => ok(others >= 50, `B 다섯 쪽 밖의 공개 화면을 두루 봤다(200 으로 열린 ${others}곳)`), "B others");
+  check(() => ok(others >= 50, `B 여섯 쪽 밖의 공개 화면을 두루 봤다(200 으로 열린 ${others}곳)`), "B others");
 }));
 // 운영 변수를 넣은 트리: 다섯 쪽의 머리 단추는 넣지 않은 때와 글자까지 같다 — 공개 웹 단추는 그 변수와 상관없다(Codex 처음 검토 검사 P2-5). 새 픽스처·지운 전역 상태에서 연다.
 await withClock("2026-12-18", () => fixture(async (fx) => {

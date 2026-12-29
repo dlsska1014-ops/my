@@ -3,10 +3,11 @@ import { nluOpsConfig } from "../runtime/ops-telemetry.js";
 import {
   BUSINESS_FOOTER_INFO, KAKAO_CHATBOT_INVITE_LABEL_V229177, POLICY_NOTICE_DATE,
   POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS,
-  SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adsHeadMarkup, adsHeaders, adsPolicyLinks,
-  adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName,
-  kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml, policyDateLabel, publicAdsenseHead,
-  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
+  ROOM_DOOR_GUIDE_DATE_V229192, SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adsHeadMarkup,
+  adsHeaders, adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
+  adsensePublisherIdForTxt, appName, kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml,
+  policyDateLabel, publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl,
+  publicSiteFooter, publicSiteNav,
 } from "./site-config.js";
 import { kakaoSentenceCountV229145 } from "./kakao-sentences-v229145.js";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./living-cost-articles-v22974.js";
 import { publicLivingCostArticlesV22997 } from "./living-cost-articles-v22997.js";
 import { publicSupportPageV22995, withSupportVisitScriptV22997 } from "./support-page.js";
+import { withInviteClickScriptV229192 } from "./invite-clicks-v229192.js";
 import {
   PUBLIC_ALL_CALCULATORS_V229139, enrichPublicWorksheetsV229106, renderArticleDataChartV229139,
 } from "./worksheet-pages.js";
@@ -146,7 +148,7 @@ function publicPageCatalog(env = {}, url = null) {
         { title: "필수 쿠키", paragraphs: ["로그인 세션 유지, 요청 위조 방지, 사용자 화면 설정과 보안 기능에 필요한 쿠키입니다. 필수 쿠키를 차단하면 로그인이나 가계부 기능이 정상 작동하지 않을 수 있습니다."] },
         adfit ? { title: "광고 및 측정 기술", paragraphs: [adsPolicyText(env, "cookies"), adsPolicyText(env, "cookies-control")], links: adsPolicyLinks(env) } : { title: "광고 및 측정 기술", paragraphs: [adsPolicyText(env, "cookies") || "현재 공개 페이지에서는 Google 광고 실행 코드와 광고 쿠키를 사용하지 않습니다. 향후 광고 기능을 활성화하면 Google과 제3자 광고 사업자가 쿠키와 유사 기술을 사용해 광고를 제공하고 성과를 측정할 수 있습니다.", "사용자는 Google 광고 설정과 브라우저의 사이트별 쿠키 설정을 통해 광고 개인화와 저장된 쿠키를 관리할 수 있습니다."], links: [...adsPolicyLinks(env), ["Google 쿠키 사용 안내", "https://policies.google.com/technologies/cookies?hl=ko"], ["Google 광고 및 데이터 이용 안내", "https://policies.google.com/technologies/ads?hl=ko"], ["Google 개인정보처리방침", "https://policies.google.com/privacy?hl=ko"]] },
         // V22.9.142 E4: 공개 화면에서만 허용한 Cloudflare Web Analytics(쿠키 없음)를 알린다. 방침·약관과 동의 기준일(POLICY_REVISION_DATE)은 그대로다.
-        { title: "방문 측정", paragraphs: ["로그인 없이 읽는 안내·생활비 글 화면에서는 Cloudflare Web Analytics로 화면별 방문 수와 화면을 불러오는 데 걸린 시간을 셉니다. 이 측정은 쿠키나 브라우저 저장소를 쓰지 않고 방문자 한 사람을 구별하는 값을 만들지 않습니다(Cloudflare 안내 기준). 로그인 화면과 가계부 화면에서는 측정 스크립트가 실행되지 않게 막아 두었습니다."] },
+        { title: "방문 측정", paragraphs: ["로그인 없이 읽는 안내·생활비 글 화면에서는 Cloudflare Web Analytics로 화면별 방문 수와 화면을 불러오는 데 걸린 시간을 셉니다. 이 측정은 쿠키나 브라우저 저장소를 쓰지 않고 방문자 한 사람을 구별하는 값을 만들지 않습니다(Cloudflare 안내 기준). 로그인 화면과 가계부 화면에서는 측정 스크립트가 실행되지 않게 막아 두었습니다.", "공개 화면의 [단톡방에 초대하기] 단추는 어느 화면의 단추를 눌렀는지와 누른 횟수를 날짜별 합계로 셉니다. 누른 사람을 알아볼 수 있는 정보나 IP 주소는 이 합계에 적지 않으며, 이 집계를 위해 쿠키를 만들지 않습니다."] },
         { title: "쿠키 관리", bullets: ["브라우저 설정에서 쿠키 확인·삭제", "사이트별 쿠키 허용 또는 차단", adfit ? "카카오 맞춤형 광고 안내 확인" : "Google 광고 및 개인정보 안내 확인", "공용 기기 사용 후 로그아웃"] },
         ...(adfit ? [] : [{ title: "지역별 동의", paragraphs: ["유럽경제지역, 영국, 스위스 등 별도의 동의 요건이 적용되는 지역에 광고를 제공할 경우 Google이 요구하는 인증된 동의 관리 플랫폼과 관련 절차를 적용합니다."] }]),
       ],
@@ -166,8 +168,8 @@ function publicPageCatalog(env = {}, url = null) {
   // V22.9.146 B5: 방침은 이용 목적 추가 개정을 알리는 문단·알림 상자를 더해 수정일이 그 글을 고친 날이다(약관은 그대로).
   // V22.9.173: 후원 줄·쿠키 목록·12절을 고쳐 수정일을 그날로 옮겼다.
   catalog.privacy.updated = SUPPORT_REWARDS_REMOVED_DATE_V229173;
-  // V22.9.142 E4: 쿠키 안내는 ‘방문 측정’ 절을 더해 수정일이 2026-11-24 다(방침·약관 날짜는 그대로).
-  catalog.cookies.updated = "2026-11-24";
+  // V22.9.142 E4: 쿠키 안내는 ‘방문 측정’ 절을 더해 수정일이 2026-11-24 였다. V22.9.192: 그 절에 초대 단추를 누른 수 문단을 더해 그날로 옮겼다(방침·약관 날짜는 그대로).
+  catalog.cookies.updated = ROOM_DOOR_GUIDE_DATE_V229192;
   catalog.terms.updated = POLICY_NOTICE_DATE;
   // V22.9.74: 생활비 가이드 글(12편 + 20편)에 분류·작성일을 붙이고, 글 목록 허브와 사이트맵 절을 그 목록으로 만든다.
   publicNormalizeLivingArticles(catalog);
@@ -460,7 +462,9 @@ function publicTourStyles() {
     + `.pubChat{display:grid;gap:10px;padding:14px;border-radius:20px;background:#bacee0}.pubChat figcaption{color:#191f28}.pubTour .pubChatMe{justify-self:end;max-width:80%;margin:0;padding:8px 12px;border-radius:14px 4px 14px 14px;background:#fee500;color:#191919;font-size:14px;line-height:1.55}.pubChatBot{justify-self:start;max-width:94%}.pubChatBot b{display:block;margin:0 0 4px;color:#191f28;font-size:13px;font-weight:700}.pubTour .pubChatBot p{max-width:none;margin:0;padding:10px 12px;border-radius:4px 14px 14px 14px;background:#fff;color:#191919;font-size:14px;line-height:1.6;white-space:pre-line}`
     + `.pubTourReport table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid #dce3ef;border-radius:14px;overflow:hidden;background:#fff;font-size:14px;line-height:1.6}.pubTourReport th,.pubTourReport td{padding:10px 12px;border-top:1px solid #e1e7f0;text-align:left}.pubTourReport thead th{border-top:0;background:#f1f5fb;color:#1e293b}.pubTourReport td{color:#43516a}.pubTourReport td:nth-child(n+2),.pubTourReport th:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums}`
     // V22.9.97 모임 정산: 단톡방 예시의 다른 사람 말풍선(봇 말풍선과 같은 흰 바탕·이름표)과 생략을 알리는 가운데 줄.
-    + `.pubChatPeer{justify-self:start;max-width:80%}.pubChatPeer b{display:block;margin:0 0 4px;color:#191f28;font-size:13px;font-weight:700}.pubTour .pubChatPeer p{max-width:none;margin:0;padding:8px 12px;border-radius:4px 14px 14px 14px;background:#fff;color:#191919;font-size:14px;line-height:1.55}.pubTour p.pubChatNote{justify-self:center;max-width:94%;margin:0;padding:4px 12px;border-radius:12px;background:#d6e2ec;color:#191f28;font-size:13px;line-height:1.5;text-align:center}`;
+    + `.pubChatPeer{justify-self:start;max-width:80%}.pubChatPeer b{display:block;margin:0 0 4px;color:#191f28;font-size:13px;font-weight:700}.pubTour .pubChatPeer p{max-width:none;margin:0;padding:8px 12px;border-radius:4px 14px 14px 14px;background:#fff;color:#191919;font-size:14px;line-height:1.55}.pubTour p.pubChatNote{justify-self:center;max-width:94%;margin:0;padding:4px 12px;border-radius:12px;background:#d6e2ec;color:#191f28;font-size:13px;line-height:1.5;text-align:center}`
+    // V22.9.192: 맨 아래 띠(휴대폰 폭에서만 — ROOM_DOOR_CSS_V229192). 첫 화면의 띠(.pubBand)와 같은 모양이다.
+    + `.pubDoorEnd{margin:12px 0 4px;padding:26px 20px;border-radius:24px;background:#e8f3ff;text-align:center}.pubDoorEnd h2{margin:0 0 8px;font-size:20px}.pubDoorEnd p{margin:0 0 16px;color:#43516a;font-size:16px;line-height:1.7}.pubDoorEnd .pubBtn{width:100%}`;
 }
 
 // 카카오 로그인 띠: 카카오 로그인이 준비된 서버에서는 /my 와 같은 카카오 버튼(/auth/kakao/start), 아니면 /my 로 가는 주 버튼.
@@ -501,13 +505,35 @@ function publicOgImageMeta(origin) {
 }
 
 // V22.9.177: 머리 단추 묶음 끝에 [단톡방에 초대하기] 를 두는 쪽과 그 단추의 표식(referer — site-config.js 의 정해 둔 값). 단톡방에서 함께 쓰는 이야기가 중심인 쪽만이다.
+// V22.9.192: /demo 를 더했다. 첫 화면과 /demo 는 휴대폰 폭의 단추를 따로 둔다(아래 publicHeroActionsV229192).
 const PUBLIC_INVITE_PAGES_V229177 = Object.freeze({
   home: "webhome",
+  demo: "webdemo",
   "kakao-guide": "webguide",
   "group-accountbook": "webgroup",
   "group-settlement": "websettle",
   "shared-living-cost-rules": "webliving",
 });
+
+// V22.9.192 단톡방으로 가는 문(사용자 2026-12-29 “설계대로 만들어줘”): 휴대폰 폭(600px 이하 — 단추를 세로로 쌓는 폭)에서는 [단톡방에 초대하기] 를 앞에 둔다.
+// 첫 화면 = [단톡방에 초대하기] → [카카오톡에서 혼자 시작하기] → [가입 없이 계산만 해 보기] 와 그 위 한 줄. /demo = [계산 방법 읽기] 자리에 [단톡방에 초대하기](계산 방법 링크는 본문에 있다)와 맨 아래 띠.
+// 그보다 넓은 폭은 예전 차례 그대로다 — 카카오의 PC 초대 화면에는 누를 단추가 보이지 않았다. 초대 주소는 휴대폰에서만 확인했다(2026-12-18).
+// 한쪽 묶음은 display:none 이라 보이는 차례·초점 차례·읽어 주는 차례가 같다(CSS order 로 차례만 바꾸면 셋이 어긋난다).
+const ROOM_DOOR_LEAD_HTML_V229192 = "같이 쓰는 단톡방에 넣고 <b>@말해가계부 점심 12000원</b>처럼 보내면 적혀요.";
+const ROOM_DOOR_CSS_V229192 = "@media(max-width:600px){.pubDoorWide{display:none}}@media not all and (max-width:600px){.pubDoorPhone{display:none}}.pubDoorLead b{color:#172033;white-space:nowrap}.pubHero .pubHeroActions>.pubDoorLead{margin:0;font-size:15px}";
+function publicHeroActionsV229192(key, primary, secondary, invite) {
+  const button = ([label, href], tone = " secondary", only = "") => `<a class="pubBtn${tone}${only}" href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+  if (key === "home") {
+    return `<div class="pubHeroActions pubDoorWide">${button(primary, "")}${button(secondary)}${button(invite)}</div><div class="pubHeroActions pubDoorPhone"><p class="pubDoorLead">${ROOM_DOOR_LEAD_HTML_V229192}</p>${button(invite, "")}${button(["카카오톡에서 혼자 시작하기", secondary[1]])}${button(["가입 없이 계산만 해 보기", primary[1]])}</div>`;
+  }
+  if (key === "demo") return `<div class="pubHeroActions">${button(primary, "")}${button(secondary, " secondary", " pubDoorWide")}${button(invite, " secondary", " pubDoorPhone")}</div>`;
+  return `<div class="pubHeroActions">${button(primary, "")}${button(secondary)}${invite ? button(invite) : ""}</div>`;
+}
+
+// /demo 맨 아래 띠(휴대폰 폭에서만): 다 둘러본 뒤에 맨 위로 돌아가지 않고 바로 단톡방에 넣게 한다.
+function publicRoomDoorBandV229192(invite) {
+  return `<section class="pubDoorEnd pubDoorPhone" aria-labelledby="door-end"><h2 id="door-end">우리 단톡방에서 써 볼까요?</h2><p class="pubDoorLead">${ROOM_DOOR_LEAD_HTML_V229192}</p><a class="pubBtn" href="${escapeHtml(invite[1])}">${escapeHtml(invite[0])}</a></section>`;
+}
 
 function renderPublicContentPage(env = {}, url = null, key = "home") {
   const catalog = publicPageCatalog(env, url);
@@ -519,7 +545,7 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   const pageTitle = page.htmlTitle || `${page.title} · ${appName(env)}`;
   const sectionList = safeArray(page.sections);
   const living = publicArticleIsLiving(page);
-  const sections = sectionList.map((section, index) => `<section class="pubSection" id="section-${index + 1}"><h2>${escapeHtml(section.title)}</h2>${safeArray(section.paragraphs).map((p) => `<p>${escapeHtml(p)}</p>`).join("")}${section.table ? publicContentTable(section.table, `table-${index + 1}`) : ""}${section.shots ? realScreensSectionHtml(section.shots) : ""}${safeArray(section.steps).length ? `<ol>${section.steps.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ol>` : ""}${safeArray(section.bullets).length ? `<ul>${section.bullets.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>` : ""}${section.cards ? publicArticleCards(section.cards) : ""}${section.note ? `<aside class="pubNote">${escapeHtml(section.note)}</aside>` : ""}${section.links ? publicContentLinks(section.links) : ""}</section>${page.demo && index === 0 ? renderPublicDemo() : ""}`).join("");
+  const sections = sectionList.map((section, index) => `<section class="pubSection" id="section-${index + 1}"><h2>${escapeHtml(section.title)}</h2>${safeArray(section.paragraphs).map((p) => `<p>${escapeHtml(p)}</p>`).join("")}${section.table ? publicContentTable(section.table, `table-${index + 1}`) : ""}${section.shots ? realScreensSectionHtml(section.shots) : ""}${safeArray(section.steps).length ? `<ol>${section.steps.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ol>` : ""}${safeArray(section.bullets).length ? `<ul>${section.bullets.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>` : ""}${section.cards ? publicArticleCards(section.cards) : ""}${section.invite ? `<p><a class="pubBtn secondary" href="${escapeHtml(kakaoChatbotInviteUrlV229177(section.invite))}">${KAKAO_CHATBOT_INVITE_LABEL_V229177}</a></p>` : ""}${section.note ? `<aside class="pubNote">${escapeHtml(section.note)}</aside>` : ""}${section.links ? publicContentLinks(section.links) : ""}</section>${page.demo && index === 0 ? renderPublicDemo() : ""}`).join("");
   const faqs = safeArray(page.faqs).length ? `<section class="pubSection" id="questions"><h2>자주 묻는 질문</h2><div class="pubFaq">${page.faqs.map(([q, a, link]) => `<details><summary>${escapeHtml(q)}</summary><p>${escapeHtml(a)}</p>${link ? publicContentLinks([link]) : ""}</details>`).join("")}</div>${publicContentLinks(living ? [["다른 생활비 가이드 글 보기", "/articles"], ["틀린 내용 알려 주기", "/contact"]] : [["가이드에서 자세히 보기", "/guides"], ["해결되지 않았다면 문의하기", "/contact"]])}</section>` : "";
   // V22.9.97 모임 정산: FAQ 항목의 셋째 값은 답 아래 링크 한 줄이다(구조화 데이터 답에는 넣지 않는다). 그 링크 아래 여백 규칙은 링크를 단 답이
   // 있는 화면(/faq)에만 싣는다(다른 공개 화면의 바이트는 그대로).
@@ -533,9 +559,9 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   const primary = page.primary || ["예제로 확인하기", "/demo"];
   const secondary = page.secondary || ["전체 사용 가이드", "/guides"];
   // V22.9.177: 단톡방에서 쓰는 이야기가 중심인 다섯 쪽은 머리 단추 묶음 끝에 [단톡방에 초대하기](카카오 공식 챗봇 초대하기 링크 — site-config.js)를 하나 더 둔다.
-  // 있는 단추 모양(pubBtn secondary)을 그대로 쓰고 새 CSS 는 없다(묶음은 줄을 바꿔 쌓이고 좁은 화면에서는 세로로 선다). 그 밖의 쪽은 예전 마크업 그대로다.
+  // 있는 단추 모양(pubBtn secondary)을 그대로 쓴다(묶음은 줄을 바꿔 쌓이고 좁은 화면에서는 세로로 선다). V22.9.192: /demo 를 더하고, 첫 화면·/demo 만 휴대폰 폭의 단추를 따로 둔다.
   const inviteMark = Object.hasOwn(PUBLIC_INVITE_PAGES_V229177, key) ? PUBLIC_INVITE_PAGES_V229177[key] : "";
-  const tertiary = inviteMark ? [KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177(inviteMark)] : null;
+  const invite = inviteMark ? [KAKAO_CHATBOT_INVITE_LABEL_V229177, kakaoChatbotInviteUrlV229177(inviteMark)] : null;
   const chartHtml = living ? renderArticleDataChartV229139(key) : "";
   const chartCss = chartHtml ? ".pubDataChart{margin:20px 0 24px;padding:16px;border:1px solid #dce3ef;border-radius:16px;background:#fff}.pubChartSvg{display:block;width:100%;height:auto;max-height:220px}.pubDataChart figcaption{margin-top:8px;color:#526075;font-size:13.5px;line-height:1.6}" : "";
   // V22.9.147: 모임 정산 계산기(/group-settlement)는 계산기가 쪽의 본론이라 머리·목차 바로 아래에 둔다(page.toolFirst).
@@ -562,7 +588,7 @@ function renderPublicContentPage(env = {}, url = null, key = "home") {
   // V22.9.104 A-4: 글에 기준 한 줄(basis, 세무 글 8편의 귀속연도·확인한 법령 시점)이 있으면 작성·수정일 줄 바로 아래에 같은 모양(pubMeta)으로
   // 단다. 머리(pubHero) 안이라 본문 분량·40자 창 검사에는 들어가지 않고, 새 CSS 가 없어 다른 화면의 바이트는 그대로다.
   const readingNext = living ? `<a href="/articles">생활비 가이드 글 전체 목록 보기 →</a>` : `<a href="/guides">다른 사용 가이드 찾아보기 →</a>`;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}<div class="pubHeroActions"><a class="pubBtn" href="${primary[1]}">${escapeHtml(primary[0])}</a><a class="pubBtn secondary" href="${secondary[1]}">${escapeHtml(secondary[0])}</a>${tertiary ? `<a class="pubBtn secondary" href="${escapeHtml(tertiary[1])}">${escapeHtml(tertiary[0])}</a>` : ""}</div></header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${escapeHtml(pageTitle)}</title><meta name="description" content="${escapeHtml(page.description)}"/><meta name="robots" content="index,follow,max-image-preview:large"/><meta name="theme-color" content="#3182f6"/><link rel="canonical" href="${escapeHtml(canonical)}"/>${page.updatesFeed ? `<link rel="alternate" type="application/rss+xml" title="말해가계부 업데이트 소식" href="${escapeHtml(`${origin}/updates.xml`)}"/>` : ""}<meta property="og:type" content="${type === "Article" ? "article" : "website"}"/><meta property="og:site_name" content="${escapeHtml(appName(env))}"/><meta property="og:locale" content="ko_KR"/><meta property="og:title" content="${escapeHtml(pageTitle)}"/><meta property="og:description" content="${escapeHtml(page.description)}"/><meta property="og:url" content="${escapeHtml(canonical)}"/>${publicOgImageMeta(origin)}${key === "home" ? '<meta name="naver-site-verification" content="7b69a98f38f2f22517982e0b6ed7da0a16160e98"/>' : ""}${publicAdsenseHead(env)}<script type="application/ld+json">${structured}</script><style>${publicContentStyles()}${faqLinkCss}${tableStackCss}${demoInputCss}${page.updatesFeed ? PUBLIC_UPDATES_CSS_V229143 : ""}${chartCss}${inlineWorksheet ? inlineWorksheet.cssHtml : ""}${page.demo ? publicPreviewStyles(true) : ""}${page.landing || sectionList.some((section) => section && section.shots) ? REAL_SCREENS_CSS_V229146 : ""}${page.landing ? publicLandingStyles() : ""}${page.demo ? publicTourStyles() : ""}${page.landing || page.demo ? ROOM_DOOR_CSS_V229192 : ""}</style>${page.demo ? `<link rel="stylesheet" href="${HOME_V2_CSS_ASSET_PATH}"/>` : ""}${adsHeadMarkup(env, adKey)}</head><body${key === "home" ? ' class="pubHome"' : ""}><a class="pubSkip" href="#main">본문으로 건너뛰기</a>${publicSiteNav(key)}<main class="pubWrap" id="main">${crumb}<article><header class="pubHero"><span class="pubEyebrow">${escapeHtml(page.eyebrow || "말해가계부")}</span><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.intro)}</p>${page.demo ? publicAppPreviewHtml() : ""}<p class="pubMeta">${metaLine}</p>${page.basis ? `<p class="pubMeta pubBasis">${escapeHtml(page.basis)}</p>` : ""}${publicHeroActionsV229192(key, primary, secondary, invite)}</header>${page.notice ? `<p class="pubNote" id="revision-notice" role="note"><b>개정 알림</b> ${escapeHtml(page.notice)}</p>` : ""}${page.landing ? publicLandingHtml() : ""}${page.demo ? publicTourHtml() : ""}${toolHubHtml}${extras.summary}${toc}${chartHtml}${toolFirst ? inlineWorksheet.sectionHtml : ""}${sections}${page.updatesFeed ? publicUpdatesListV229143(PUBLIC_UPDATES_V229143) : ""}${inlineWorksheet && !toolFirst ? inlineWorksheet.sectionHtml : ""}${extras.sources}${faqs}${extras.service}${extras.related}</article>${adSlotMarkup(env, adKey)}<div class="pubReadingNext">${readingNext}</div>${page.landing ? publicLandingBand(env) : ""}${page.demo ? publicRoomDoorBandV229192(invite) : ""}${publicSiteFooter()}${inlineWorksheet ? inlineWorksheet.scriptHtml : ""}</main></body></html>`;
 }
 
 // V22.9.40 (B): 광고 게이트가 쓰는 화면 키는 정본 경로다. 정책·신원 페이지는 게이트의 허용 목록에 없다.
@@ -575,7 +601,9 @@ async function handlePublicContentPage(request, env, url, key = "home") {
   // GET 응답에서는 세지 않는다(미리 렌더링 규칙과 GET 무변경 약속, public/support-page.js).
   const html = renderPublicContentPage(env, url, key);
   // V22.9.142 E4: 공개 안내·글 화면은 Cloudflare Web Analytics 스크립트를 CSP 에서 허용한다(site-config.js publicAnalyticsHeadersV229142).
-  return htmlResponse(key === "support" ? withSupportVisitScriptV22997(html) : html, 200, publicAnalyticsHeadersV229142(adsHeaders(env, adsPublicRequestKeyV229106(env, url, publicContentAdKey(key)), { "cache-control": "public, max-age=300, stale-while-revalidate=600", "x-robots-tag": "index, follow" })));
+  // V22.9.192: 초대 단추가 있는 쪽에는 단추를 누를 때 신호를 보내는 작은 스크립트를 붙인다(public/invite-clicks-v229192.js).
+  const counted = key === "support" ? withSupportVisitScriptV22997(html) : Object.hasOwn(PUBLIC_INVITE_PAGES_V229177, key) ? withInviteClickScriptV229192(html) : html;
+  return htmlResponse(counted, 200, publicAnalyticsHeadersV229142(adsHeaders(env, adsPublicRequestKeyV229106(env, url, publicContentAdKey(key)), { "cache-control": "public, max-age=300, stale-while-revalidate=600", "x-robots-tag": "index, follow" })));
 }
 
 async function publicDocumentResponse(request, env, url) {

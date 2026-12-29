@@ -21,6 +21,7 @@ import {
   renderSkillGetHealthHtml,
 } from "../public/site-config.js";
 import { supportGoResponseV22997, supportVisitResponseV22997 } from "../public/support-page.js";
+import { inviteClickResponseV229192 } from "../public/invite-clicks-v229192.js";
 import { handlePublicContentPage, publicDocumentResponse } from "../public/content-pages.js";
 import { handleNoticeHideV22999, noticeBandResponse } from "../web/html-postprocess.js";
 import { logWorkerError, safeError } from "../runtime/leases.js";
@@ -497,6 +498,9 @@ const ACCOUNTBOOK_WORKER = {
       if (supportVisit) return supportVisit;
       const supportGo = await supportGoResponseV22997(request, env, url, ctx);
       if (supportGo) return supportGo;
+      // V22.9.192: 공개 웹의 [단톡방에 초대하기] 를 누를 때 그 화면이 보내는 신호(POST, 204 — public/invite-clicks-v229192.js). 자리별로 하루 한 줄에 센다.
+      const inviteClick = inviteClickResponseV229192(request, env, url, ctx);
+      if (inviteClick) return inviteClick;
 
       const publicDocument = await publicDocumentResponse(request, env, url);
       if (publicDocument) return publicDocument;

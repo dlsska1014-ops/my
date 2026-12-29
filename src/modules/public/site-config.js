@@ -91,11 +91,12 @@ function currentRequestBaseUrl(url = null) {
 // 1:1 채팅 주소(공개 웹의 [카카오톡에서 시작하기] — V22.9.140 에 guide-content.js 에 두었던 값을 옮겼다)와 카카오 공식 ‘챗봇 초대하기 링크’(그룹 챗봇 개발 가이드
 // ‘플러그인’ 절의 주소 꼴 — 누르면 초대할 단톡방을 고르는 창이 뜬다. 2026-12-18 휴대폰 카카오톡에서 확인)를 여기서 만든다.
 // referer 는 어디에 둔 단추인지 적는 표식이다. 확인한 꼴(영문 소문자)만 쓰고 정해 둔 값만 붙인다. 그 값은 채팅방 입장 알림(웹훅)을 카카오에 신청해야
-// 우리에게 오고 지금은 오지 않는다 — 표식으로 무엇을 잰다고 적지 않는다.
+// 우리에게 오고 지금은 오지 않는다 — 카카오가 이 표식으로 무엇을 재 준다고 적지 않는다.
+// V22.9.192: 둘러보기(/demo)의 단추 표식 webdemo 를 더했다. 공개 웹의 단추(web…)를 누른 수는 우리 화면이 보내는 신호로 따로 센다(public/invite-clicks-v229192.js).
 const KAKAO_CHANNEL_HOME_URL_V229177 = "https://pf.kakao.com/_WpNXX";
 const KAKAO_CHANNEL_CHAT_URL_V229177 = `${KAKAO_CHANNEL_HOME_URL_V229177}/chat`;
 const KAKAO_CHATBOT_INVITE_LABEL_V229177 = "단톡방에 초대하기";
-const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object.freeze(["webhome", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"]);
+const KAKAO_CHATBOT_INVITE_REFERERS_V229177 = Object.freeze(["webhome", "webdemo", "webguide", "webgroup", "websettle", "webliving", "chattogether", "chatsettle"]);
 function kakaoChatbotInviteUrlV229177(referer = "") {
   const mark = KAKAO_CHATBOT_INVITE_REFERERS_V229177.includes(referer) ? referer : "";
   return `${KAKAO_CHANNEL_HOME_URL_V229177}/chatbot/invite${mark ? `?referer=${mark}` : ""}`;
@@ -212,8 +213,12 @@ const PUBLIC_COPY_REVISION_DATE = POLICY_NOTICE_DATE;
 // V22.9.150: 홈을 새로 짜 실제 화면 사진 네 장과 /demo 의 홈 미리보기를 바꾼 날. 사진을 싣는 공개 화면 세 곳(첫 화면·/kakao-guide·/demo)의 수정일이다.
 // 사진을 싣는 /group-accountbook 은 V22.9.173 에 글을 더해 아래 SETTLED_GUIDE_DATE_V229173, 처리방침(/privacy)은 SUPPORT_REWARDS_REMOVED_DATE_V229173 이다.
 const REAL_SCREENS_SHOT_DATE_V229150 = "2026-12-01";
-// V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳐 수정일이 위 날짜다(그 앞 = 2026-11-16, V22.9.126).
-const KAKAO_GUIDE_COPY_REVISION_DATE = REAL_SCREENS_SHOT_DATE_V229150;
+// V22.9.192: /kakao-guide 에 ‘단톡방에 넣는 두 가지 길’ 절을, /cookies 의 ‘방문 측정’ 에 초대 단추를 누른 수를 센다는 문단을 더한 날 = 두 쪽의 수정일이다.
+const ROOM_DOOR_GUIDE_DATE_V229192 = "2026-12-29";
+// V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더하고 표 위 문단·표 이름의 ‘가상’ 을 고쳤다(그때 수정일 = 위 사진 날짜, 그 앞 = 2026-11-16, V22.9.126).
+const KAKAO_GUIDE_COPY_REVISION_DATE = ROOM_DOOR_GUIDE_DATE_V229192;
+// V22.9.192: 웹 정산·총무 정산의 ‘공유 문구’ 맨 끝에 붙는 한 줄. 단톡방에 붙여 넣은 글을 본 사람이 어디서 만든 정산인지 알게 한다. 복사하기 전에 화면에 그대로 보인다.
+const SETTLEMENT_COPY_SIGNATURE_V229192 = "말해가계부 · malhaebook.com";
 // V22.9.146 애드센스 B5(사용자 2026-11-25 결정 6 = 예): 처리방침 2절 이용 목적에 ‘개인을 알아볼 수 없게 집계한 이용 통계를 서비스 안내 글에
 // 공개’ 를 더하는 개정의 시행일. 이용 목적이 늘어나는 변경이라 12절에 따라 시행 30일 전부터 알린다. 화면에는 공고일을 적지 않는다(배포일이
 // 밀려도 틀린 날짜가 남지 않게) — 이 판을 2026-12-04 까지 운영에 올리면 시행일 0시까지 만 30일이 넘는다(12-05 낮에 올리면 모자란다)(검사가 CHANGELOG 머리 줄 날짜와 대조하고, 업로드 대조 때
@@ -644,18 +649,20 @@ function publicSiteFooter() {
 export {
   APP_MODE, APP_VERSION, BUSINESS_FOOTER_INFO, DEFAULT_PUBLIC_BASE_URL,
   KAKAO_CHANNEL_CHAT_URL_V229177, KAKAO_CHATBOT_INVITE_LABEL_V229177,
-  KAKAO_GUIDE_COPY_REVISION_DATE, KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS,
-  PAYDAY_GUIDE_DATE_V229184, POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146,
-  POLICY_REVISION_DATE, PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE,
-  REAL_SCREENS_SHOT_DATE_V229150, SETTLED_GUIDE_DATE_V229173, SUPPORT_REWARDS_REMOVED_DATE_V229173,
-  adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders, adsMode, adsPolicyLinks,
-  adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106, adsensePublisherIdForTxt, appName,
-  canonicalRedirectResponse, cardPerformanceEnabled, currentRequestBaseUrl, envFlagEnabled,
-  handleKakaoCommandSystemPage, hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled,
-  kakaoChatCommandCatalog, kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml,
-  kakaoRepresentativeCommands, ledgerMarkSvg, memeCardsEnabled, normalizeBaseUrl,
-  pageNotFoundResponse, policyDateLabel, premiumBetaEnabled, publicAdsenseHead,
-  publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav, publicSupportEmail,
-  renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml, termsNoticeLineHtml,
+  KAKAO_CHATBOT_INVITE_REFERERS_V229177, KAKAO_GUIDE_COPY_REVISION_DATE,
+  KAKAO_REPRESENTATIVE_COMMANDS, KAKAO_SECONDARY_COMMANDS, PAYDAY_GUIDE_DATE_V229184,
+  POLICY_NOTICE_DATE, POLICY_PURPOSE_REVISION_DATE_V229146, POLICY_REVISION_DATE,
+  PUBLIC_CONTENT_PATHS, PUBLIC_COPY_REVISION_DATE, REAL_SCREENS_SHOT_DATE_V229150,
+  ROOM_DOOR_GUIDE_DATE_V229192, SETTLED_GUIDE_DATE_V229173, SETTLEMENT_COPY_SIGNATURE_V229192,
+  SUPPORT_REWARDS_REMOVED_DATE_V229173, adSlotMarkup, adfitUnitStatus, adsHeadMarkup, adsHeaders,
+  adsMode, adsPolicyLinks, adsPolicyNetwork, adsPolicyText, adsPublicRequestKeyV229106,
+  adsensePublisherIdForTxt, appName, canonicalRedirectResponse, cardPerformanceEnabled,
+  currentRequestBaseUrl, envFlagEnabled, handleKakaoCommandSystemPage,
+  hiddenIncompleteFeatureResponse, incompleteFeatureQaEnabled, kakaoChatCommandCatalog,
+  kakaoChatbotInviteUrlV229177, kakaoLoginButtonHtml, kakaoRepresentativeCommands, ledgerMarkSvg,
+  memeCardsEnabled, normalizeBaseUrl, pageNotFoundResponse, policyDateLabel, premiumBetaEnabled,
+  publicAdsenseHead, publicAnalyticsHeadersV229142, publicBaseUrl, publicSiteFooter, publicSiteNav,
+  publicSupportEmail, renderBusinessInfoFooter, renderSkillGetHealthHtml, signupConsentFieldHtml,
+  termsNoticeLineHtml,
 };
 // @build:exports-end

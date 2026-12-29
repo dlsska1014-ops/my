@@ -280,7 +280,7 @@ async function supportUsageSummaryV22997(env) {
 }
 // @build:exports-start
 export {
-  publicSupportPageV22995, supportGoResponseV22997, supportUsageSummaryV22997,
-  supportVisitResponseV22997, withSupportVisitScriptV22997,
+  publicSupportPageV22995, supportBeaconCountableV22997, supportGoResponseV22997,
+  supportUsageSummaryV22997, supportVisitResponseV22997, withSupportVisitScriptV22997,
 };
 // @build:exports-end

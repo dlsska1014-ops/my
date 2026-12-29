@@ -40,7 +40,7 @@ async function get(target, { cookie = "" } = {}) {
 }
 const decode = (s) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || ["", ""])[1]);
-const heroOf = (html) => (html.match(/<div class="pubHeroActions">([\s\S]*?)<\/div>/) || ["", ""])[1];
+const heroOf = (html) => (html.match(/<div class="pubHeroActions(?: pubDoorWide)?">([\s\S]*?)<\/div>/) || ["", ""])[1]; // V22.9.192: 첫 화면은 600px 보다 넓은 폭의 묶음(pubDoorWide)
 const modifiedOf = (html) => (html.match(/수정 <time datetime="(\d{4}-\d{2}-\d{2})">/) || ["", ""])[1];
 const sectionOf = (html, heading) => (html.match(new RegExp(`<section class="pubSection" id="section-\\d+"><h2>${heading}</h2>[\\s\\S]*?</section>`)) || [""])[0];
 const visible = (html) => decode(html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");

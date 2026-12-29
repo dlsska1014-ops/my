@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import app from "../src/index.js";
 import { createV2265QaFixture } from "./qa-fixture.mjs";
 import { stripBuildBlocks } from "../tools/build-worker.mjs";
-import { REAL_SCREENS_SHOT_DATE_V229150, PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
+import { PAYDAY_GUIDE_DATE_V229184 } from "../src/modules/public/site-config.js";
 
 let checks = 0;
 const ok = (value, message) => { assert.ok(value, message); checks += 1; };
@@ -247,10 +247,11 @@ try {
   ok(guideDesc.startsWith("카카오톡 1:1 채팅과 단톡방에서 가계부에 기록하는 문장") && guideDesc.length >= 70 && guideDesc.length <= 110, `/kakao-guide 설명 (${guideDesc.length}자)`);
   eq((guide.match(/<h1>([^<]*)<\/h1>/) || [])[1], "카카오톡 가계부 입력 방법: 보낸 문장과 저장 결과", "/kakao-guide h1 은 그대로");
   ok(guide.includes("<h2>단톡방에서 호출할 때</h2>"), "/kakao-guide 에 단톡방 절이 있다(제목이 말하는 내용)");
-  ok(/updated: KAKAO_GUIDE_COPY_REVISION_DATE \}\),/.test(guideSource), "/kakao-guide 수정일은 그대로(본문을 바꾸지 않음 — 계획 A6)");
+  ok(/updated: KAKAO_GUIDE_COPY_REVISION_DATE \}\),/.test(guideSource), "/kakao-guide 수정일은 그 쪽의 상수를 쓴다(계획 A6)");
   // V22.9.146: /kakao-guide 는 실제 화면 사진 절을 더해 수정일이 그 판의 글 날짜다(V22.9.143 때는 2026-11-16 그대로였다).
   // V22.9.150: 그 절의 사진을 다시 찍어 수정일이 사진을 다시 찍은 날이다(쪽 정의는 위 단언대로 KAKAO_GUIDE_COPY_REVISION_DATE 를 쓰고, 그 상수가 이 날짜를 가리킨다).
-  eq(modifiedOf(guide), REAL_SCREENS_SHOT_DATE_V229150, "/kakao-guide 화면의 수정일(dateModified) = 실제 화면 사진을 다시 찍은 날");
+  // V22.9.192: ‘단톡방에 말해가계부를 넣는 두 가지 길’ 절을 더해 수정일이 그날이다.
+  eq(modifiedOf(guide), "2026-12-29", "/kakao-guide 화면의 수정일(dateModified) = 단톡방에 넣는 두 가지 길 절을 더한 날");
 } finally {
   fx.restore?.();
   globalThis.fetch = realFetch;

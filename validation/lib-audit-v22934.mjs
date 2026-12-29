@@ -349,9 +349,11 @@ export const homeSummaryOf = (html) => (String(html || "").match(/<section class
 export const withoutHomeSummary = (html) => String(html || "").replace(/<section class="homeSummary"[\s\S]*?<\/section>/, "");
 // V22.9.173: 정산 화면(/settlement-summary)이 더한 세 조각 — ‘정산 상태’ 카드·완료 칸으로 가는 이동 표식·완료 칸의 안내 한 줄 — 을 걷은 본문.
 // 앞 판들이 적어 둔 그 화면의 기대값(바이트·해시)은 이 조각만 걷으면 그대로여야 한다(계산·문장·폼은 표시가 없는 달에서 바뀌지 않았다).
+// V22.9.192: ‘공유 문구’ 맨 끝에 붙은 한 줄(말해가계부 · malhaebook.com — 복사 단추 바로 앞의 그 자리에서만)도 함께 걷는다. 붙는지는 validate-v229192-room-door 가 본다.
 export const withoutSettledPartsV229173 = (html) => String(html || "")
   .replace(/<section class="card" id="settledStatus">[\s\S]*?<\/section>/, "")
   .replace('<span id="settlementComplete" style="scroll-margin-top:84px"></span>', "")
+  .replace('<br/><br/>말해가계부 · malhaebook.com</div><p><button type="button" id="copySettlement">', '</div><p><button type="button" id="copySettlement">')
   .replace(/<p class="muted">저장하면 위 계산에 든 [\d,]+건에 ‘정산 완료’ 표시가 달려 다음 정산부터 빠져요\.<\/p>/, "");
 // V22.9.173: 카카오톡 ‘정산’ 답에 더한 것은 ‘<달> 정산 완료’ 단추 하나다(표시가 하나도 없는 달의 글은 그대로). 부른 쪽이 정한 그 단추(word — 이름과 보내는 글이 모두 같고
 // 딱 하나여야 한다)를 떼어 앞 판의 답 모양으로 되돌린 JSON 글. 단톡방은 단추가 붙으면 글 말풍선이 카드가 되므로 그 카드도 글 말풍선으로 되돌린다.
