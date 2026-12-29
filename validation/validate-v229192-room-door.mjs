@@ -218,6 +218,10 @@ await withClock(TODAY, () => fixture(async (fx) => {
     const readFail = await captureWarn(() => withDb(() => beacon(fx, "webhome"), ({ url, method }) => (method === "GET" && decodeURIComponent(url.search).includes("invite_clicks") ? failure(503) : null)));
     ok(readFail.result.result.status === 204 && !readFail.result.log.some((row) => row.method === "POST") && show(stat(fx)) === kept, "F 그날 줄을 읽지 못하면 쓰지 않는다(0 부터 다시 세어 덮지 않게)");
     ok(readFail.lines.some((line) => line.includes('"event":"invite_clicks_failed"') && line.includes('"mark":"webhome"')), "F 읽기 실패는 로그 한 줄");
+    for (const body of ["null", "{}"]) { // 오류는 아닌데 줄 목록이 아닌 답
+      const odd = await captureWarn(() => withDb(() => beacon(fx, "webhome"), ({ url, method }) => (method === "GET" && decodeURIComponent(url.search).includes("invite_clicks") ? new Response(body, { status: 200, headers: { "content-type": "application/json" } }) : null)));
+      ok(odd.result.result.status === 204 && !odd.result.log.some((row) => row.method === "POST") && show(stat(fx)) === kept, `F 읽은 답이 줄 목록이 아니면(${body}) 쓰지 않는다`);
+    }
     fx.db.__fail_next_settings_write = true;
     const writeFail = await captureWarn(() => beacon(fx, "webhome"));
     ok(writeFail.result.status === 204 && fx.db.__fail_next_settings_write === false && writeFail.lines.some((line) => line.includes('"event":"invite_clicks_failed"')), "F 쓰기 실패에도 답은 204, 로그 한 줄");

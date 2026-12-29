@@ -284,7 +284,8 @@ await scene("U-5", () => fixture(async (fx) => {
   const copyBlock = settlement.slice(copyStart, settlement.indexOf("</div>", copyStart));
   ok(!settlement.includes("초대/참여 문구"), "U-5 공유 문구에 초대코드(‘초대/참여 문구’) 줄이 없다");
   ok(copyBlock.includes("우리집 생활비 2026-07 정산") && copyBlock.includes("총 지출: 248,600원") && copyBlock.includes("참여자: 2명"), "U-5 공유 문구에 제목·총 지출·참여자 줄이 남아 있다");
-  ok(copyBlock.endsWith("<br/>Bin → WIFI♥ 23,700원"), `U-5 공유 문구 끝은 송금 줄이다(초대 줄 없이) (끝 ${JSON.stringify(copyBlock.slice(-60))})`);
+  // V22.9.192: 송금 줄 뒤에는 빈 줄 하나와 ‘말해가계부 · malhaebook.com’ 한 줄뿐이다.
+  ok(copyBlock.endsWith("<br/>Bin → WIFI♥ 23,700원<br/><br/>말해가계부 · malhaebook.com"), `U-5 공유 문구 끝은 송금 줄과 만든 곳 한 줄이다(초대 줄 없이) (끝 ${JSON.stringify(copyBlock.slice(-60))})`);
   ok(!/초대|참여 문구|HOME2265/.test(copyBlock), "U-5 공유 문구 상자에 초대코드·초대 문구가 없다");
   ok(settlement.includes('<select name="mode" aria-label="정산 방식">'), "U-13 정산 방식 select 에 이름(정산 방식)");
   const payment = (await page(fx, `/payment-methods?${H}`)).html;
