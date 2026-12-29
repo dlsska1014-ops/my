@@ -590,7 +590,8 @@ function run(command, args, label) {
 // V22.9.188: 외화 한 줄과 작은 고침의 검사 둘(validate-v229188-*)과 추적표 V188 항목이 더해지고, 바뀐 답과 새 자산 주소에 맞춰 옛 검사 35개를 고쳤다. 하한 = 하네스 두 모드 202,967 / 202,959 중 작은 값.
 // V22.9.190: 외화 환율의 날짜 검사 하나(validate-v229190-fx-date)와 추적표 V190 항목이 더해지고, 외화 검사의 가짜 환율 서버를 고쳤다. 하한 = 하네스 두 모드 203,146 / 203,138 중 작은 값.
 // V22.9.191: 번호와 명세서 고침의 검사 하나(validate-v229191-record-match)와 추적표 V191 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 6개를 고쳤다. 하한 = 하네스 두 모드 206,449 / 206,441 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 206441;
+// V22.9.192: 공개 화면과 신호의 검사 하나(validate-v229192-room-door)와 추적표 V192 항목이 더해지고, 바뀐 화면에 맞춰 옛 검사 7개를 고쳤다. 하한 = 하네스 두 모드 206,924 / 206,916 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 206916;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
