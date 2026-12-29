@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_191.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_192.sha256",
 );
 const validationScripts = [
   ["V22.9.192 단톡방으로 가는 문(휴대폰 폭의 첫 화면·/demo 단추와 맨 아래 띠 — 넓은 폭은 앞 판 차례, /kakao-guide 의 넣는 두 가지 길, 초대 단추를 누른 수를 자리별로 하루 한 줄에 — id·IP 없음·봇·관리자·다른 출처 제외, 웹 정산·총무 정산의 공유 문구 끝 한 줄, 쿠키 안내)", "validation/validate-v229192-room-door.mjs"],
