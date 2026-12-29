@@ -217,13 +217,13 @@ await fixture(async (fx) => {
 
   // ── T-21 공개 첫 화면 순서·문구 ──
   const home = pages.get("/").html;
-  const order = ["<h1>", '<div class="pubHeroActions">', '<section class="pubLand pubLandPreview" id="app-preview"', 'aria-labelledby="land-steps"', '<section class="pubLand pubLandGroup"', '<section class="pubLand pubLandNote"', '<section class="pubSection" id="section-1">', "</article>", '<div class="pubReadingNext">', '<section class="pubBand"', '<footer class="pubFooter">'];
+  const order = ["<h1>", '<div class="pubHeroActions pubDoorWide">', '<div class="pubHeroActions pubDoorPhone">', '<section class="pubLand pubLandPreview" id="app-preview"', 'aria-labelledby="land-steps"', '<section class="pubLand pubLandGroup"', '<section class="pubLand pubLandNote"', '<section class="pubSection" id="section-1">', "</article>", '<div class="pubReadingNext">', '<section class="pubBand"', '<footer class="pubFooter">'];
   // 미리보기 거래 행도 <article> 이라, 표지마다 앞 표지 뒤에서부터 찾는다.
   const at = [];
   for (const mark of order) at.push(home.indexOf(mark, at.length ? at[at.length - 1] + 1 : 0));
   t.ok(at.every((value) => value > 0), `홈 순서: 히어로 → 미리보기 → 세 걸음 → 공동 가계부 → 알아 둘 점 → 안내 절 → 카카오 로그인 띠 → 바닥글 (${at.join(" < ")})`);
   t.ok(home.indexOf('<section class="pubSection" id="section-1">') > home.indexOf('<section class="pubLand pubLandNote"'), "안내 절은 랜딩 묶음 뒤에 온다");
-  t.ok(home.includes('<div class="pubHeroActions"><a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="https://pf.kakao.com/_WpNXX/chat">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="https://pf.kakao.com/_WpNXX/chatbot/invite?referer=webhome">단톡방에 초대하기</a></div>'), "홈에서 공개 정산과 카카오톡 채널 1:1 채팅을 각각 열 수 있다(V22.9.140 — V22.9.177 부터 끝에 [단톡방에 초대하기])");
+  t.ok(home.includes('<div class="pubHeroActions pubDoorWide"><a class="pubBtn" href="/shared-living-cost-rules#inline-worksheet">가입 없이 생활비 정산하기</a><a class="pubBtn secondary" href="https://pf.kakao.com/_WpNXX/chat">카카오톡에서 시작하기</a><a class="pubBtn secondary" href="https://pf.kakao.com/_WpNXX/chatbot/invite?referer=webhome">단톡방에 초대하기</a></div>'), "홈에서 공개 정산과 카카오톡 채널 1:1 채팅을 각각 열 수 있다(V22.9.140 — V22.9.177 부터 끝에 [단톡방에 초대하기]. V22.9.192: 600px 보다 넓은 폭의 묶음이다 — 휴대폰 폭의 묶음은 validate-v229192-room-door)");
   t.ok(home.includes("<h1>말한 기록이, 함께 보는 생활비가 됩니다</h1>"), "히어로 제목은 지금 문구 그대로다");
   t.ok(!home.includes('<nav class="pubToc"'), "랜딩은 목차 대신 미리보기가 머리 바로 아래에 온다");
   t.ok(home.includes("<h2 id=\"land-steps\">기록은 세 걸음이면 끝나요</h2>") && ["카카오톡에 한 줄", "금액·내용·결제수단 정리", "웹에서 예산 확인"].every((step) => home.includes(`<b>${step}</b>`)), "세 걸음: 카톡에 한 줄 / 금액·내용·결제수단 정리 / 웹에서 예산 확인");
@@ -233,8 +233,7 @@ await fixture(async (fx) => {
   t.ok(between(home, '<section class="pubLand pubLandNote"', "</section>").includes(independent) && count(home, independent) === 1, "알아 둘 점은 지금 문구(은행·카드 자동 연결 안 함, 카카오 공식 아님) 그대로이고 한 번만 나온다");
   const band = between(home, '<section class="pubBand"', "</section>");
   t.ok(band.includes('<form class="kakaoStart" method="get" action="/auth/kakao/start"><button class="kakaoBtn" type="submit">') && band.includes('</form><p class="termsNote">계속하면 ') && band.includes('<a class="pubBtn secondary" href="/demo">예시 가계부 둘러보기</a>'), "카카오 로그인 띠: 카카오 로그인(설정된 서버) + 가상 가계부 둘러보기");
-  const heroActions = between(home, '<div class="pubHeroActions">', "</div>");
-  t.eq(count(heroActions, 'class="pubBtn"'), 1, "히어로의 채운 주 버튼은 하나다");
+  for (const width of ["pubDoorWide", "pubDoorPhone"]) t.eq(count(between(home, `<div class="pubHeroActions ${width}">`, "</div>"), 'class="pubBtn"'), 1, `히어로의 채운 주 버튼은 하나다(${width})`);
 
   // ── T-21 앱 화면 미리보기(T-12·T-13 과 같은 마크업) → V22.9.146(애드센스 B4) ──
   // 첫 화면의 그린 미리보기는 예시 데이터로 찍은 실제 웹 가계부 화면 사진(홈·내역)으로 바꿨다. 사진·사진 옆 문장·숫자 대조는

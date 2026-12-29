@@ -241,7 +241,8 @@ try {
   ok(liveCsp.get("script-src").includes("https:") && liveCsp.get("script-src").at(-1) === ANALYTICS_SCRIPT && liveCsp.get("connect-src").at(-1) === ANALYTICS_CONNECT, "광고 live 화면은 광고 확장 뒤에 측정 출처가 붙는다");
   const cookies = pages.get("/cookies").html;
   ok(cookies.includes("<h2>방문 측정</h2>") && decode(cookies).includes("Cloudflare Web Analytics로 화면별 방문 수와 화면을 불러오는 데 걸린 시간을 셉니다.") && decode(cookies).includes("쿠키나 브라우저 저장소를 쓰지 않고"), "쿠키 안내에 방문 측정 절이 있다");
-  ok(cookies.includes(`수정 <time datetime="${UPDATED}">`), "쿠키 안내 수정일은 11-24 다");
+  // V22.9.192: 같은 절에 초대 단추를 누른 수를 센다는 문단을 더해 수정일이 그날이다(앞 값 11-24).
+  ok(cookies.includes('수정 <time datetime="2026-12-29">'), "쿠키 안내 수정일은 그 절을 마지막으로 고친 날(12-29)이다");
   for (const path of ["/privacy", "/terms"]) ok(!pages.get(path).html.includes(`수정 <time datetime="${UPDATED}">`), `${path}: 방침·약관 날짜는 이 판에서 바꾸지 않는다`);
   ok(/const POLICY_REVISION_DATE = "2026-11-13";/.test(siteConfig), "동의 기준일 POLICY_REVISION_DATE 는 그대로다");
   ok(siteConfig.includes('const PUBLIC_ANALYTICS_CSP_ADDITIONS_V229142 = Object.freeze([\n  ["script-src", "https://static.cloudflareinsights.com"],\n  ["connect-src", "https://cloudflareinsights.com"],\n]);'), "원본: 더하는 출처는 두 개뿐이다");

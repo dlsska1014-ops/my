@@ -1,6 +1,6 @@
 // @build:imports-start
 import { rememberOpsEvent } from "../runtime/ops-telemetry.js";
-import { appName } from "../public/site-config.js";
+import { SETTLEMENT_COPY_SIGNATURE_V229192, appName } from "../public/site-config.js";
 import { safeError, withHouseholdSettingsRmw } from "../runtime/leases.js";
 import { htmlResponse, redirectResponse } from "../runtime/http.js";
 import { sha256Hex } from "../auth/crypto-admin-session.js";
@@ -1585,6 +1585,8 @@ function renderTreasurerPageV229157(view) {
         ...(model.fixedTotal ? [`정해진 금액: ${won(model.fixedTotal)}`] : []),
         "",
         transferText,
+        "",
+        SETTLEMENT_COPY_SIGNATURE_V229192,
       ].join("\n");
       copyHtml = `<section class="card abV5SectionCard"><h2>공유 문구</h2><div class="copy" id="treasurerCopy">${escapeHtml(copyText).replace(/\n/g, "<br/>")}</div><p><button type="button" id="copyTreasurer">문구 복사</button></p></section>`;
     }
