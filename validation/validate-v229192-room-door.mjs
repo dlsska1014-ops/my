@@ -144,7 +144,7 @@ await withClock(TODAY, () => fixture(async (fx) => {
       eq(scripts.length, 1, `D ${path}: 신호 스크립트 하나`);
       script ||= scripts[0] || "";
       eq(scripts[0], script, `D ${path}: 여섯 쪽의 스크립트는 같다`);
-      ok(html[path].includes(`</footer>`) && html[path].includes(`</main>${script}`), `D ${path}: 스크립트는 본문(main)이 모두 끝난 뒤에 있다`);
+      ok(html[path].indexOf(script) > html[path].indexOf(`<footer class="pubFooter">`) && html[path].indexOf(script) < html[path].lastIndexOf(`<footer class="abBusinessFooter`), `D ${path}: 스크립트는 화면 바닥글 뒤, 사업자 바닥글 앞에 있다`);
       ok([...html[path].matchAll(/chatbot\/invite\?referer=([a-z]*)/g)].every((m) => m[1] === mark), `D ${path}: 초대 주소의 표식은 모두 ${mark}`);
     }
     const map = (await open(fx, "/sitemap.xml")).html;
@@ -157,6 +157,10 @@ await withClock(TODAY, () => fixture(async (fx) => {
       others += 1;
     }
     ok(others >= 45, `D 여섯 쪽 밖의 공개 화면을 두루 봤다(${others}곳)`);
+    // 신호 스크립트 때문에 사업자 바닥글이 본문(main) 밖으로 밀려나면 안 된다 — 초대 단추가 없는 쪽과 끝이 같은 꼴이어야 한다.
+    const tail = (text) => { const at = text.lastIndexOf('<footer class="abBusinessFooter'); return at > 0 && at < text.lastIndexOf("</main>") && text.trimEnd().endsWith("</footer></main></body></html>") && text.split("</main>").length === 2; };
+    ok(tail((await open(fx, "/faq")).html), "D 견줄 쪽(/faq)의 사업자 바닥글은 본문 안의 끝이다");
+    for (const path of Object.keys(PAGES)) ok(tail(html[path]), `D ${path}: 사업자 바닥글은 본문 안의 끝 그대로다`);
     for (const path of ["/kakao-guide", "/group-accountbook", "/group-settlement", "/shared-living-cost-rules"]) ok(!/pubDoor/.test(html[path]), `D ${path}: 폭별 묶음을 두지 않았다`);
     const signedIn = await page(fx, "/app?household_id=house-home&month=2026-07");
     ok(signedIn.status === 200 && !signedIn.html.includes("/invite/click"), "D 가계부 화면에는 신호 스크립트가 없다");

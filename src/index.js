@@ -11738,9 +11738,10 @@ function inviteClickResponseV229192(request, env, url, ctx) {
 }
 
 // 초대 단추가 있는 공개 화면(200)에만 신호 스크립트를 붙인다(content-pages.js handlePublicContentPage).
+// 본문(main) 안의 끝에 둔다 — 사업자 바닥글은 문서 끝의 </main></body></html> 을 찾아 그 안에 들어가므로(web/html-postprocess.js attachBusinessInfoFooter), 그 사이에 무엇을 끼우면 바닥글이 본문 폭 밖으로 나간다.
 function withInviteClickScriptV229192(html) {
-  const text = String(html || "");
-  return text.includes("</body>") ? text.replace("</body>", () => `${INVITE_CLICK_SCRIPT_V229192}</body>`) : text;
+  const text = String(html || ""), end = "</main></body></html>";
+  return text.includes(end) ? text.replace(end, () => `${INVITE_CLICK_SCRIPT_V229192}${end}`) : text;
 }
 // Pure calculations shared by the public examples, offline worksheets and validation.
 // Keep this function self-contained: the downloadable HTML serializes it.
