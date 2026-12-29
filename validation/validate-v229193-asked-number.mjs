@@ -16,7 +16,7 @@ const said = (reply, at = -1) => [...bareReply(reply.text).matchAll(/‘([^’]+
 const ASK = (no, erase = true, day = "") => `지금 ${day}${no}번이 어느 기록인지 확인해 주세요. 아직 ${erase ? "지우지" : "고치지"} 않았어요.`;
 const GONE = (no, day = "") => `🗑️ ${day}${no}번 기록을 삭제했어요.`;
 const askedRows = (fx) => fx.db.accountbook_settings.filter((row) => row.key.startsWith(PREFIX));
-const items = (fx) => askedRows(fx).map((row) => JSON.parse(row.value));
+const items = (fx) => askedRows(fx).filter((row) => row.value).map((row) => JSON.parse(row.value));
 // 운영 DB 는 새로 넣은 기록(복구한 기록도)의 고친 시각을 기본값 now() 로, 고친 기록은 트리거로 새로 매긴다. 픽스처는 그러지 않는 길이 있어 말마다 여기서 매긴다.
 const stamp = (fx, before) => { for (const row of fx.db.transactions) if (!row.updated_at || (before.get(row.id) || "") !== face(row)) row.updated_at = new Date().toISOString(); };
 const face = ({ updated_at: _, ...row }) => JSON.stringify(row), faces = (fx) => new Map(fx.db.transactions.map((row) => [row.id, face(row)]));
@@ -44,7 +44,7 @@ for (const way of ["a 1:1", "a"]) {
   });
   // 그사이 다른 물음이 없어 설정 줄에 바로 그 기록의 물음이 남아 있을 때도, 복구한 기록은 고친 시각이 달라 다시 묻는다.
   await stage(async ({ cold, all, names }, fx) => {
-    await all(way, ["생수 910원", "커피 4500원", "지금 삭제 01번", "지금 삭제 01번", "복구"]); const [kept] = items(fx), row = fx.db.transactions.find((item) => item.memo === "생수");
+    await all(way, ["생수 910원", "커피 4500원", "지금 삭제 01번", "지금 삭제 01번", "복구"]); const [kept = {}] = items(fx), row = fx.db.transactions.find((item) => item.memo === "생수");
     eq([items(fx).length, kept.id === row.id, kept.rev === row.updated_at], [1, true, false], `${way} 복구 뒤의 설정 줄: 같은 기록, 다른 고친 시각`);
     eq([head(await cold(way, "지금 삭제 01번")), names().length], [ASK("01"), 2], `${way} 복구한 바로 그 기록도 다시 묻는다`);
   });
