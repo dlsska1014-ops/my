@@ -5,7 +5,7 @@
 // 물은 답은 바로 바꾸는 단추를 내지 않는다(번호와 금액만 담긴 단추는 번호가 또 바뀌거나 가계부를 바꾼 뒤 누르면 다른 기록을 지웠다). 대신 물은 답에 ‘지금 01번’ 으로 보인 기록을 그 사람 것으로 따로
 // 적어 두고(asked — 지우기와 고치기를 따로), ‘지금 삭제 01번’ 처럼 ‘지금’ 이 붙은 말은 그 기록이 아직 그 번호일 때만 한다. 고치는지 물은 답으로 지울 수 없고, 지울 때 쓴 답은 다시 쓰지 않는다.
 // 물은 답은 본 번호의 기억을 바꾸지 않는다 — 한 사람에게 물었다고 다른 사람의 물음이 풀리지 않는다.
-// 이 isolate 의 메모리에만 둔다(id 와 금액 — 내용은 두지 않는다. DB 에 쓰지 않는다). 10분이 지난 것은 다음에 적을 때 지운다. 다른 isolate 로 간 요청은 기억이 없어 앞 판과 같게 된다(‘지금’ 이 붙은 말과, 번호와 금액만 적은 지우는 말은 한 번 묻는다).
+// 이 isolate 의 메모리에만 둔다(id 와 금액 — 내용은 두지 않는다. DB 에 쓰지 않는다). 10분이 지난 것은 다음에 적을 때 지운다. 다른 isolate 로 간 요청은 기억이 없어 앞 판과 같게 된다(번호와 금액만 적은 지우는 말은 한 번 묻는다). 물은 기록(asked)만은 설정 표에도 적어 다른 isolate 도 안다(V22.9.193 — asked-number-v229193.js).
 const KAKAO_SHOWN_WINDOW_MS_V229191 = 10 * 60 * 1000;
 // 다른 분이 지운 답 바로 뒤에 온 같은 번호는 그 답을 읽기 전에 보낸 말일 수 있다. 내가 지운 것은 V22.9.185 의 규칙(20초)이 본다.
 const KAKAO_SHOWN_OTHERS_HOLD_MS_V229191 = 20 * 1000;
@@ -32,6 +32,7 @@ function whenKakaoShownV229191(talk = {}, write = () => {}) {
 }
 function settleKakaoShownV229191(env = {}, sent = true) {
   const request = env?.__AB_KAKAO_REQUEST, writes = request?.shownV229191;
+  if (request && !sent) request.unsentV229193 = true; // V22.9.193: 답 뒤에 물은 기록을 적는 일(asked-number-v229193.js)도 하지 않는다
   if (!writes) return;
   request.shownV229191 = null;
   if (sent) for (const write of writes) write();
@@ -93,12 +94,13 @@ function rememberKakaoShownDeletedV229191(talk = {}, date = "", seq = 0, deleted
 // 어느 기록인지 물은 답에 ‘지금 NN번’ 으로 보인 기록. 물은 그 사람 것으로만 적고, 본 번호의 기억(days·looked)은 건드리지 않는다.
 function rememberKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, erase = false) {
   if (!row?.id || !kakaoShownSeqOkV229191(date, seq)) return;
-  whenKakaoShownV229191(talk, () => { putRecentV229191(kakaoShownTalkStateV229191(talk).asked, kakaoAskedKeyV229191(talk, date, seq, erase), { id: String(row.id), at: Date.now() }, KAKAO_SHOWN_ASKED_MAX_V229191); });
+  whenKakaoShownV229191(talk, () => { putRecentV229191(kakaoShownTalkStateV229191(talk).asked, kakaoAskedKeyV229191(talk, date, seq, erase), { id: String(row.id), rev: String(row.updated_at || ""), at: Date.now() }, KAKAO_SHOWN_ASKED_MAX_V229191); });
 }
 // 물은 답이 이 사람에게 보인 바로 그 기록이 아직 그 번호인가(10분 안). 가계부·날짜가 바뀌었거나 번호가 또 당겨졌거나, 고치는지 물은 답인데 지우는 말이면 거짓이다. 지우는 말에는 한 번만 쓴다.
 function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, erase = false, now = Date.now()) {
   const list = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.asked, key = kakaoAskedKeyV229191(talk, date, seq, erase), asked = list?.get(key);
   if (!row?.id || !kakaoShownFreshV229191(asked, now) || asked.id !== String(row.id)) return false;
+  if (erase && asked.rev !== String(row.updated_at || "")) return false; // V22.9.193: 물은 뒤 고쳤거나 지웠다 복구한 기록은 다시 묻는다(asked-number-v229193.js)
   if (erase) list.delete(key);
   return true;
 }

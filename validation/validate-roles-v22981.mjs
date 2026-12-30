@@ -82,7 +82,7 @@ const flowOf = (fx, userId) => {
   const row = fx.db.accountbook_settings.find((item) => item.key.startsWith(`kakao_flow_v215:${userId}:`) && item.value && item.value !== "{}");
   try { return row ? JSON.parse(row.value) : {}; } catch (_) { return {}; }
 };
-const editSessionOf = (fx, kakaoKey) => String(fx.db.accountbook_settings.find((item) => item.key.startsWith("kakao_edit_v4:") && item.key.endsWith(`:${kakaoKey}`))?.value || "");
+const editSessionOf = (fx, kakaoKey) => String(fx.db.accountbook_settings.find((item) => item.key.startsWith("kakao_edit_v4:") && !item.key.startsWith("kakao_edit_v4:asked:") && item.key.endsWith(`:${kakaoKey}`))?.value || "");
 const linkedOf = (fx, group) => { try { return JSON.parse(settingValue(fx, kakaoGroupLinkItemSettingsKey(group)) || "{}").household_id || ""; } catch (_) { return ""; } };
 const totalBudget = (fx) => fx.db.accountbook_budgets.find((row) => row.household_id === "house-home" && row.month === "2026-07" && row.category === "__total")?.amount;
 const aliasOf = (fx, userId) => { try { return JSON.parse(settingValue(fx, "member_aliases:house-home") || "{}")[userId] || ""; } catch (_) { return ""; } };
