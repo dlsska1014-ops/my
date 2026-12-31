@@ -17,6 +17,7 @@ import {
 import {
   kakaoNumberAmountDeleteV229185, kakaoShiftedTargetV229185, stripKakaoNowNumberV229185,
 } from "./shifted-number-v229185.js";
+import { kakaoMovedIdsV229194 } from "./moved-number-v229194.js";
 import {
   KAKAO_EDIT_RO_WORD, KAKAO_EDIT_TWO_AMOUNTS, SESSION_TTL_MS, compact, isExactKakaoEditFieldStart,
   isKakaoClearAmount, isSessionExpired, startsWithKakaoEditField,
@@ -240,6 +241,9 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     if (shifted) throw Object.assign(new Error("kakao_delete_shifted"), { kakaoDeleteShifted: shifted });
     // V22.9.191: 다른 분이 지웠거나 날짜를 옮겨 당겨진 번호(shownV229191), 이 대화가 보인 적이 없는 기록을 번호와 금액으로 지우는 말(unseenV229191)
     if (shift?.shownV229191 || shift?.unseenV229191) throw Object.assign(new Error("kakao_delete_shown"), { kakaoDeleteShifted: { shownV229191: shift.shownV229191, unseenV229191: shift.unseenV229191 === true } });
+    // V22.9.194: 이 Worker 의 기억에는 없지만 최근 10분의 이력을 보면 그 번호가 다른 기록이었다(날짜를 옮김·다른 분이나 웹이 지움)
+    const moved = shift?.movesV229194 ? kakaoMovedIdsV229194({ ...shift, moves: shift.movesV229194, items: previous }) : [];
+    if (moved.length) throw Object.assign(new Error("kakao_delete_moved"), { kakaoDeleteShifted: { shownV229191: { ids: moved } } });
     const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);

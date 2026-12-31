@@ -312,7 +312,7 @@ for (const [way, room] of WAYS) {
   eq([cold.nlu, cold.removed.length], ["ok", 1], `${way} 기억이 없으면 앞 판과 같다`);
   // 묻지 않는 길은 DB 를 더 읽지 않는다(V22.9.188 과 같은 수). 다른 날을 물을 때만 그날 목록 한 번을 더 읽는다.
   const calls = async (steps) => (await talk(steps, { room })).calls;
-  eq([await calls(["오늘기록"]), await calls(["삭제 02번"]), await calls(["수정 02번 금액 5000"]), await calls(["빵 3000원"])], (process.env.AB_QA_CATEGORIES_ABSENT === "1" ? { "1:1": [6, 13, 15, 13], 단톡방: [7, 14, 17, 12] } : { "1:1": [6, 13, 16, 14], 단톡방: [7, 14, 19, 13] })[way], `${way} DB 호출 수`);
+  eq([await calls(["오늘기록"]), await calls(["삭제 02번"]), await calls(["수정 02번 금액 5000"]), await calls(["빵 3000원"])], (process.env.AB_QA_CATEGORIES_ABSENT === "1" ? { "1:1": [7, 14, 16, 13], 단톡방: [8, 15, 18, 12] } : { "1:1": [7, 14, 17, 14], 단톡방: [8, 15, 20, 13] })[way], `${way} DB 호출 수`); // V22.9.194: 번호가 바뀌었는지 이력을 읽어 앞의 셋이 하나씩 늘었다(기록은 그대로)
 }
 
 // ── 3. 여러 사람·여러 가계부·늦은 답 ──

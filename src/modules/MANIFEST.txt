@@ -154,6 +154,7 @@ kakao/edit-vocabulary.js
 kakao/shifted-number-v229185.js
 kakao/shown-number-v229191.js
 kakao/asked-number-v229193.js
+kakao/moved-number-v229194.js
 kakao/edit-session-v4.js
 kakao/edit-state-machine.js
 kakao/edit-flow-v4.js
