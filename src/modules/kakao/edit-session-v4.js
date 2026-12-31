@@ -229,7 +229,8 @@ async function writeKakaoEditUndoItemsV4(env, kakaoUserKey = "", payload = {}, i
 // V22.9.181 R2: onlyUnchanged(수정 창의 삭제)면 누구 기록이든 읽은 일곱 칸 그대로일 때만 지운다 — 조건부 삭제 함수만 쓰고, 그 함수가 없으면 지우지 않는다.
 // V22.9.185 N23: shift({ rows, householdId, date, seq, seenAt } — 번호로 지우는 말만)를 넘기면, 버퍼를 읽은 뒤·쓰기 전에 지우기 전 번호로 센 말인지 본다(shifted-number-v229185.js).
 // 그러면 아무것도 쓰거나 지우지 않고 kakaoDeleteShifted 오류를 올린다 — 부르는 곳이 어느 기록인지 묻는다. 잠금 안의 읽기를 그대로 쓰므로 DB 호출이 늘지 않는다.
-async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false, shift = null } = {}, row = {}, seq = 0) {
+// V22.9.194: untoldV229194 = 지운 답이 그 번호를 이어받은 기록을 알리지 않는다(수정 창의 삭제·끝 번호). 복구 목록에 적어 두면, 뒤이어 같은 번호로 보낸 말에 다른 Worker 도 먼저 묻는다(moved-number-v229194.js).
+async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, householdId = "", householdName = "", userId = "", role = "", onlyUnchanged = false, shift = null, untoldV229194 = false } = {}, row = {}, seq = 0) {
   return withKakaoEditUndoLeaseV4(env, kakaoUserKey, payload, async ({ assertFresh }) => {
     // V22.9.80 T-13: 환불 연결이 켜져 있으면 지우기 전에 이 기록의 연결 수를 함께 읽어 버퍼에 적는다(같은 단계라 왕복이 늘지 않는다).
     // 지우면 연결은 함께 지워지고 복구해도 되살아나지 않으므로 삭제·복구 답장이 그 사실을 말한다. 플래그가 꺼져 있으면 칸이 없다.
@@ -244,7 +245,7 @@ async function deleteKakaoRowWithUndoV4(env, { kakaoUserKey = "", payload = {}, 
     // V22.9.194: 이 Worker 의 기억에는 없지만 최근 10분의 이력을 보면 그 번호가 다른 기록이었다(날짜를 옮김·다른 분이나 웹이 지움)
     const moved = shift?.movesV229194 ? kakaoMovedIdsV229194({ ...shift, moves: shift.movesV229194, items: previous }) : [];
     if (moved.length) throw Object.assign(new Error("kakao_delete_moved"), { kakaoDeleteShifted: { shownV229191: { ids: moved } } });
-    const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
+    const entry = { row: { ...row, household_id: row.household_id || householdId }, seq: Number(seq || 0), household_name: String(householdName || "").slice(0, 60), expires_at: Date.now() + KAKAO_EDIT_UNDO_TTL_MS, ...(untoldV229194 ? { untold: true } : {}), ...(refundLinks === undefined ? {} : { refund_links: refundLinks }) };
     // 같은 기록을 두 번 담지 않는다. 나머지는 최근 삭제가 앞에 오도록 쌓는다.
     const items = [entry, ...previous.filter((item) => String(item?.row?.id || "") !== String(row.id || ""))].slice(0, KAKAO_EDIT_UNDO_MAX);
     assertFresh();

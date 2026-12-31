@@ -1,7 +1,7 @@
 // V22.9.194 ‘번호가 바뀐 것 알기’: 날짜를 옮기거나 다른 분·웹이 지워 하루 번호가 당겨진 뒤, 앞서 본 번호로 보낸 말이 다른 Worker 로 가도 묻지 않고 다른 기록을 지우거나 고치지 않는다
 // (moved-number-v229194.js — 저장소에 이미 남는 이력을 읽는다). 말마다 Worker 의 기억을 지워 다시 만든다. 오프라인(픽스처 + app.fetch)이고 예문은 지어낸 것이다.
 import { failure, fixture, withClock } from "./lib-audit-v22934.mjs";
-import { kakaoListSeenAtV229194, kakaoMovedIdsV229194, keepKakaoListSeenV229194, readKakaoMovesV229194 } from "../src/modules/kakao/moved-number-v229194.js";
+import { kakaoMovedIdsV229194, kakaoSeenAtV229194, keepKakaoListSeenV229194, keepKakaoPickedV229194, readKakaoMovesV229194 } from "../src/modules/kakao/moved-number-v229194.js";
 import { settleKakaoShownV229191 } from "../src/modules/kakao/shown-number-v229191.js";
 import { followTestClock, resetIsolate, say, suite } from "./lib-save-guard-v229181.mjs";
 import { bareReply, openSkill, quietly } from "./lib-talk-table-v229186.mjs";
@@ -110,8 +110,8 @@ for (const way of ["a 1:1", "a"]) {
     const { cold, warm, all, names } = at; await all(way, THREE); await shift(at); await cold(way, "오늘기록", { hook: (request) => (request.method === "POST" && String(request.init?.body || "").includes(SEEN) ? failure(503, "57014") : null) });
     eq([seenRows(fx).length, head(await warm(way, "삭제 02번")), names()], [0, GONE("02"), ["커피 4500"]], `${way} ${name} 지운 뒤 다시 본 목록을 적지 못해도 같은 Worker 는 안다`);
   });
-  await stage(async ({ cold, warm, web, all, names }) => {
-    await all(way, THREE); await web("생수"); await cold(way, "수정 02번 금액 5000"); await warm(way, "지금 수정 02번 금액 5000");
+  await stage(async ({ cold, warm, web, all, names }, fx) => {
+    await all(way, THREE); await web("생수"); await cold(way, "수정 02번 금액 5000"); await warm(way, "지금 수정 02번 금액 5000", { hook: (request) => (request.method === "POST" && String(request.init?.body || "").includes(SEEN) ? failure(503, "57014") : null) }); eq(seenRows(fx).length, 0, `${way} 고른 기록을 적지 못함`);
     eq([head(await warm(way, "수정 02번 금액 6000")), names()], ["✅ 02번 금액을 6,000원으로 변경했어요.", ["커피 4500", "택시 6000"]], `${way} 고른 기록을 잇달아 고칠 때`);
   });
   // 두 날의 번호가 함께 바뀌었으면 본 때도 날마다 따로다.
@@ -135,6 +135,26 @@ for (const way of ["a 1:1", "a"]) {
     await all(way, [...THREE, "수정 01번 날짜 어제"]);
     eq([head(await cold(way, "삭제 02번", { wait: 10 * MINUTE + 1000 })), names()], [GONE("02"), ["커피 4500"]], `${way} 10분이 지난 것은 보지 않는다`);
   });
+  // 물은 답에서 고른 기록은 같은 번호로 이어서 고치거나 지울 때 다른 Worker 도 다시 묻지 않는다. 그 뒤 번호가 또 바뀌었거나 다른 번호이면 묻는다.
+  for (const [text, want, left] of [["수정 01번 분류 외식", "✅ 01번 분류를 '외식'으로 변경했어요.", ["커피 5000", "택시 9000"]], ["삭제 01번", GONE("01"), ["택시 9000"]]]) await stage(async ({ cold, web, all, names }, fx) => {
+    await all(way, THREE); await web("생수"); const asked = await cold(way, "수정 02번 금액 5000"); eq([seenRows(fx).length, head(await cold(way, said(asked)))], [0, "✅ 01번 금액을 5,000원으로 변경했어요."], `${way} 묻기만 한 것은 고른 것이 아니다`);
+    const [row] = seenRows(fx), value = JSON.parse(row.value), coffee = fx.db.transactions.find((item) => item.memo === "커피"); eq([seenRows(fx).length, { ...value, at: typeof value.at }], [1, { householdId: coffee.household_id, date: DAY, at: "number", seq: 1, id: coffee.id }], `${way} 고른 기록의 줄`);
+    eq([head(await cold(way, "삭제 02번")), names().length], [MOVED(), 2], `${way} 고르지 않은 번호는 묻는다`);
+    eq([head(await cold(way, text)), names()], [want, left], `${way} 고른 번호로 이어서 ‘${text}’`);
+  });
+  await stage(async ({ cold, web, all, names }) => {
+    await all(way, [...THREE, "우유 2000원"]); await web("생수"); await cold(way, said(await cold(way, "수정 02번 금액 5000"))); await web("커피");
+    eq([lines(await cold(way, "삭제 01번")).slice(0, 2), names()], [[MOVED(), "지금 01번: 택시 · 9,000원"], ["택시 9000", "우유 2000"]], `${way} 고른 뒤 번호가 또 바뀌었으면 묻는다`);
+  });
+  // 수정 창에서 지운 답은 그 번호를 이어받은 기록을 알리지 않는다. 뒤이어 같은 번호로 지우거나 고치면 묻고, 알려 준 말로 지운 뒤에는(그 답은 알린다) 묻지 않는다.
+  for (const [text, erase] of [["삭제 01번", true], ["수정 01번 금액 7000", false]]) await stage(async ({ cold, all, names }) => {
+    await all(way, [...THREE, "우유 2000원", "수정 01번", "삭제"]); const asked = await cold(way, text, { wait: 30_000 });
+    eq([lines(asked), names()], [[MOVED(erase), "지금 01번: 커피 · 4,500원", "바뀌기 전 01번 기록은 지금 오늘 목록에 없어요.", `이 기록이 맞으면 ‘지금 ${text}’처럼 보내 주세요.`], ["커피 4500", "택시 9000", "우유 2000"]], `${way} 수정 창에서 지운 뒤 ‘${text}’`);
+    await cold(way, said(asked)); if (erase) eq([head(await cold(way, text, { wait: 30_000 })), names()], [GONE("01"), ["우유 2000"]], `${way} 지운 답이 알린 뒤의 같은 번호`); else eq(names()[0], "커피 7000", `${way} 알려 준 말로 고친다`);
+  });
+  await stage(async ({ cold, all }) => {
+    await all(way, [...THREE, "삭제 03번"]); const again = await cold(way, "삭제 03번", { wait: 30_000 }); eq([again.text.includes("03번"), again.text.includes("바뀌기 전")], [true, false], `${way} 끝 번호를 지운 뒤 같은 번호는 없다고 답한다`);
+  });
   // 기록의 다른 칸을 고친 것은 번호와 상관없다.
   await stage(async ({ cold, all, names }) => {
     await all(way, [...THREE, "수정 01번 금액 1000", "수정 02번 분류 외식"]); eq([head(await cold(way, "삭제 02번")), names()], [GONE("02"), ["생수 1000", "택시 9000"]], `${way} 금액·분류를 고친 뒤`);
@@ -142,7 +162,7 @@ for (const way of ["a 1:1", "a"]) {
 
   // ── 3. 읽지 못했을 때 ── 끊기면 바꾸지 않는다. 저장소가 분명히 거절하면 앞 판처럼 한다(읽는 꼴이 맞지 않아도 번호로 지우기가 막히지 않게).
   for (const text of ["삭제 02번", "수정 02번 금액 5000"]) await stage(async ({ cold, all, names }, fx) => {
-    await all(way, THREE); eq([head(await cold(way, text, { hook: onMoves(() => failure(503, "57014")) })), names().length], [UNREAD, 3], `${way} ‘${text}’ 이력을 읽지 못하면 바꾸지 않는다`);
+    await all(way, THREE); for (const [name, answer] of [["끊기면", () => failure(503, "57014")], ["몰려 거절되면", () => failure(429, "over_request_rate_limit")], ["한도까지 차면", () => new Response(JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ transaction_id: `t-${i}`, created_at: new Date().toISOString(), was: DAY, now: DAY, made: "" }))), { status: 200, headers: { "content-type": "application/json" } })]]) eq([head(await cold(way, text, { hook: onMoves(answer) })), names().length], [UNREAD, 3], `${way} ‘${text}’ 이력을 읽다 ${name} 바꾸지 않는다`);
     const refused = await cold(way, text, { hook: onMoves(() => failure(400, "PGRST100")) }); eq([head(refused), names()[1] === "커피 4500"], [text.startsWith("삭제") ? GONE("02") : "✅ 02번 금액을 5,000원으로 변경했어요.", false], `${way} ‘${text}’ 거절된 읽기는 앞 판처럼`);
     check(() => assert((globalThis.__AB_OPS_EVENTS || []).some((event) => event.kind === "kakao_moves_read_rejected"), "운영 표시가 없다"), `${way} ‘${text}’ 거절된 읽기의 운영 표시`);
   });
@@ -167,24 +187,54 @@ for (const way of ["a 1:1", "a"]) {
   });
 }
 
-// ── 5. 단톡방의 다른 분 ── 다른 분이 지우거나 옮긴 것도 안다. 방이 다시 본 목록은 방의 모두가 본 것이고, 1:1 에서 본 것은 방의 것이 아니다.
+// ── 5. 단톡방의 다른 분 ── 다른 분이 지우거나 옮긴 것도 안다. 다시 본 목록은 본 사람의 것이다 — 다른 분이 봤다고 내 옛 번호가 새 번호가 되지는 않는다.
 for (const text of ["삭제 01번", "수정 01번 날짜 어제"]) await stage(async ({ cold, all, names }) => {
   await all("a", [...THREE, "오늘기록"]); await cold("b", "오늘기록"); await cold("b", text);
   eq([lines(await cold("a", "삭제 02번")).slice(0, 3), names()], [[MOVED(), "지금 02번: 택시 · 9,000원", "바뀌기 전 02번: 커피 · 4,500원 (지금 01번)"], KEPT], `다른 분의 ‘${text}’ 뒤 ‘삭제 02번’`);
-  await cold("b", "오늘기록"); eq([head(await cold("a", "삭제 02번")), names()], [GONE("02"), ["커피 4500"]], `다른 분의 ‘${text}’ 뒤 방에서 목록을 다시 본 뒤`);
+  await cold("b", "오늘기록"); eq([head(await cold("a", "삭제 02번")), names()], [MOVED(), KEPT], `다른 분의 ‘${text}’ 뒤 다른 분만 목록을 다시 봤으면 묻는다`);
+  await cold("a", "오늘기록"); eq([head(await cold("a", "삭제 02번")), names()], [GONE("02"), ["커피 4500"]], `다른 분의 ‘${text}’ 뒤 내가 목록을 다시 본 뒤`);
+});
+// 내가 지워 당겨진 번호(V22.9.185)와 이 Worker 가 기억하는 옛 번호(V22.9.191)의 물음도, 다른 분이 목록을 봤다고 풀리지 않는다.
+for (const text of ["삭제 02번", "수정 02번 금액 5000"]) {
+  await stage(async ({ cold, all, names }) => {
+    await all("a", [...THREE, "오늘기록", "삭제 01번"]); await cold("b", "오늘기록"); const asked = await cold("a", text);
+    eq([lines(asked)[2], names()], ["지우기 전 02번: 커피 · 4,500원 (지금 01번)", KEPT], `내가 지운 뒤 다른 분이 목록을 본 다음의 ‘${text}’`);
+  });
+  // 한 Worker 가 이어 받아도 같다(앞 판은 방의 누가 보든 본 것으로 쳐서 묻지 않았다).
+  for (const [name, mine] of [["내가 지운", true], ["웹에서 지운", false]]) await stage(async ({ warm, web, all, names }) => {
+    await all("a", [...THREE, "오늘기록"], warm); if (mine) await warm("a", "삭제 01번"); else await web("생수"); await warm("b", "오늘기록"); const asked = await warm("a", text);
+    eq([lines(asked)[2], names()], [`${mine ? "지우기" : "바뀌기"} 전 02번: 커피 · 4,500원 (지금 01번)`, KEPT], `같은 Worker 에서 ${name} 뒤 다른 분이 목록을 본 다음의 ‘${text}’`);
+    eq([head(await warm("b", text)), names().includes("택시 9000")], [text.startsWith("삭제") ? GONE("02") : "✅ 02번 금액을 5,000원으로 변경했어요.", false], `같은 Worker 에서 ${name} 뒤 목록을 본 그분의 ‘${text}’`);
+  });
+  await stage(async ({ cold, warm, web, all, names }) => {
+    await all("a", [...THREE, "오늘기록"]); const map = globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229191, kept = new Map(map);
+    await web("생수"); await cold("b", "오늘기록"); resetIsolate(); for (const [key, value] of kept) globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229191.set(key, value);
+    eq([lines(await warm("a", text))[2], names()], ["앞서 본 02번: 커피 · 4,500원 (지금 01번)", KEPT], `옛 목록을 기억하는 Worker 로 가면 다른 분이 목록을 본 다음에도 ‘${text}’ 에 묻는다`);
+  });
+}
+// 지운 사이에 다른 분이 목록을 봤고 그 뒤 복구했으면, 그분의 번호는 밀렸다. 지우기 앞에 본 사람의 번호는 그대로다.
+await stage(async ({ cold, all, names }) => {
+  await all("a", [...THREE, "오늘기록"]); await cold("a", "삭제 01번"); await cold("b", "오늘기록"); await cold("a", "복구");
+  eq([lines(await cold("b", "삭제 01번")).slice(0, 3), names().length], [[MOVED(), "지금 01번: 생수 · 910원", "바뀌기 전 01번: 커피 · 4,500원 (지금 02번)"], 3], "지운 사이에 목록을 본 분이 복구 뒤에 보낸 번호");
+  eq([head(await cold("a", "삭제 02번")), names()], [GONE("02"), ["생수 910", "택시 9000"]], "지우기 앞에 본 번호는 복구 뒤에 그대로다");
 });
 await stage(async ({ cold, web, all, names }) => {
   await all("a", THREE); await web("생수"); await cold("b", "빵 3000원");
   eq([lines(await cold("a", "삭제 03번")).slice(0, 3), names().length], [[MOVED(), "지금 03번: 빵 · 3,000원", "바뀌기 전 03번: 택시 · 9,000원 (지금 02번)"], 3], "번호가 바뀐 뒤 다른 분이 적은 기록이 그 번호이면 묻는다");
 });
+await stage(async ({ cold, web, all, names }) => {
+  await all("a", ["생수 910원", "커피 4500원"]); await web("생수"); await cold("b", "빵 3000원");
+  eq([head(await cold("a", "삭제 03번")).includes("03번"), (await cold("a", "삭제 03번")).text.includes("바뀌기 전"), names()], [true, false, ["커피 4500", "빵 3000"]], "번호가 바뀐 뒤에 적은 기록을 그 앞 목록의 번호로 말하지 않는다");
+});
 
-// ── 6. DB 호출 ── 평소 기록·요약은 그대로다. 번호로 지우기·값까지 적은 고치기는 답 앞에 이력 읽기 하나(그날 번호가 바뀌었으면 다시 본 때까지 둘), 목록은 답 뒤에 하나(바뀌었으면 적기까지 둘).
+// ── 6. DB 호출 ── 평소 기록·요약은 그대로다. 번호로 지우기·값까지 적은 고치기는 답 앞에 이력 읽기 하나(그날 번호가 바뀌었으면 다시 본 때까지 둘), 목록은 답 뒤에 하나(바뀌었으면 적기까지 둘), 고른 기록을 고치는 말은 답 뒤에 적기 하나.
 for (const [way, who] of [["1:1", "a 1:1"], ["단톡방", "a"]]) await stage(async ({ cold, web, all }) => {
   await all(who, [...THREE, "우유 2000원"]);
   const count = async (text) => { const seen = []; let answered = 0; const reply = await cold(who, text, { hook: (request) => { answered += 1; const all = decodeURIComponent(request.url.pathname + request.url.search) + String(request.init?.body || ""); if (all.includes("made:")) seen.push([answered, "이력"]); else if (all.includes(SEEN)) seen.push([answered, request.method === "GET" ? "본 때 읽기" : "본 때 적기"]); return null; } }); return seen.map(([at, name]) => `${at <= reply.before ? "앞" : "뒤"} ${name}`); };
   eq([await count("오늘기록"), await count("수정 02번 금액 5000")], [["뒤 이력"], ["앞 이력"]], `${way} 번호가 바뀌지 않았을 때`);
   for (const text of ["빵 3000원", "이번달", "수정 02번", "취소", "방금 삭제", "02번 4500원 삭제", "지금 삭제 02번"]) eq(await count(text), [], `${way} ‘${text}’ 는 이력을 읽지 않는다`);
   await web("생수"); eq([await count("오늘기록"), await count("수정 02번 금액 5000"), await count("삭제 02번")], [["뒤 이력", "뒤 본 때 적기"], ["앞 이력", "앞 본 때 읽기"], ["앞 이력", "앞 본 때 읽기"]], `${way} 번호가 바뀐 뒤`);
+  const picked = await count("지금 수정 01번 금액 5000"); eq([picked, await count("지금 수정 01번 금액 5000")], [[], ["뒤 본 때 적기"]], `${way} 물은 답에서 고른 말`);
 });
 
 // ── 7. 읽는 칸과 판정 함수 ──
@@ -194,17 +244,21 @@ await stage(async ({ all, web }, fx) => {
   try {
     const [move, ...rest] = await readKakaoMovesV229194(fx.env, home); eq([Object.keys(move), move.was, move.now, rest.length], [["id", "at", "was", "now", "made"], DAY, "", 0], "읽은 이력 한 줄");
     const since = 10 * MINUTE - (Date.now() - Date.parse(asked[0].created_at.replace("gte.", ""))); check(() => assert(Math.abs(since) < 1000, String(since)), "최근 10분만 읽는다");
-    eq(asked.map(({ created_at: _, ...query }) => query), [{ select: "transaction_id,created_at,was:before_value->>transaction_date,now:after_value->>transaction_date,made:before_value->>created_at", household_id: `eq.${home}`, order: "created_at.desc,id.desc", limit: "200" }], "그 가계부의 이력만, 내용과 금액 없이 읽는다");
+    eq(asked.map(({ created_at: _, ...query }) => query), [{ select: "transaction_id,created_at,was:before_value->>transaction_date,now:after_value->>transaction_date,made:before_value->>created_at", household_id: `eq.${home}`, order: "created_at.desc,id.desc", limit: "1000" }], "그 가계부의 이력만, 내용과 금액 없이 읽는다");
     eq(await readKakaoMovesV229194(fx.env, "house-other"), [], "다른 가계부의 이력은 읽지 않는다");
   } finally { globalThis.fetch = keep; }
-  // 방에서 본 것은 방의 모두가 본 것이고, 같은 가계부라도 1:1 에서 본 것이 아니다.
-  const moves = await readKakaoMovesV229194(fx.env, home), at = Date.now(), talk = (room, userKey) => ({ request: null, room, userKey, householdId: home }); await keepKakaoListSeenV229194(fx.env, talk("r", "u"), DAY, at, 0);
-  eq([await kakaoListSeenAtV229194(fx.env, talk("r", "x"), moves, DAY, 1), await kakaoListSeenAtV229194(fx.env, talk("", "u"), moves, DAY, 1), await kakaoListSeenAtV229194(fx.env, talk("r2", "u"), moves, DAY, 1)], [at, 0, 0], "방·1:1 마다 따로 본다");
+  // 본 때는 사람·방·1:1·가계부·날짜마다 따로다. 고른 기록의 때는 그 번호가 아직 그 기록일 때만이다.
+  const moves = await readKakaoMovesV229194(fx.env, home), at = Date.now(), talk = (room, userKey, householdId = home) => ({ request: null, room, userKey, householdId }), seen = (who, seq = 1, id = "x", date = DAY) => kakaoSeenAtV229194(fx.env, who, moves, date, seq, { id }); await keepKakaoListSeenV229194(fx.env, talk("r", "u"), DAY, at, 1);
+  await keepKakaoListSeenV229194(fx.env, talk("r", ""), DAY, at, 0); await keepKakaoListSeenV229194(fx.env, talk("r", "u", ""), DAY, at, 0); eq(seenRows(fx).length, 1, "누구인지·어느 가계부인지 모르면 적지 않는다");
+  eq([await seen(talk("r", "u"), 2), await seen(talk("r", "u"), 1), await seen(talk("r", "x"), 2), await seen(talk("", "u"), 2), await seen(talk("r2", "u"), 2), await seen(talk("r", "u", "h2"), 2), await seen(talk("r", "u"), 2, "x", BEFORE), await seen(talk("r", ""), 2)], [at, 0, 0, 0, 0, 0, 0, 0], "본 때는 본 사람의 것이다");
+  await keepKakaoPickedV229194(fx.env, talk("r", "u"), DAY, 1, { id: "x" }, at + 5); await keepKakaoPickedV229194(fx.env, talk("r", "u"), DAY, 2, { id: "x" }, at - 5);
+  await keepKakaoPickedV229194(fx.env, talk("r", "u", "h2"), DAY, 1, { id: "z" }, at + 9);
+  eq([await seen(talk("r", "u"), 1), await seen(talk("r", "u"), 1, "y"), await seen(talk("r", "u"), 2), await seen(talk("r", "x"), 1), await seen(talk("r", "u"), 3)], [at + 5, 0, at, 0, at], "고른 기록의 때");
   // 답을 보내기 전에는 줄만 세우고, 늦은 답·오류 답이면 적지 않는다.
-  for (const [name, mark, want] of [["제때 나간 답", () => {}, 1], ["늦은 답", (request) => { request.lateV229173 = true; }, 0], ["오류 답", (request, env) => settleKakaoShownV229191(env, false), 0]]) {
+  for (const [name, mark, want] of [["제때 나간 답", () => {}, 2], ["늦은 답", (request) => { request.lateV229173 = true; }, 0], ["오류 답", (request, env) => settleKakaoShownV229191(env, false), 0]]) {
     fx.db.accountbook_settings = fx.db.accountbook_settings.filter((row) => !row.key.startsWith(SEEN));
     const request = { settings: new Map(), afterReply: [], messageLeases: [], createdUsers: new Set(), enabled: true }, env = { ...fx.env, __AB_KAKAO_REQUEST: request };
-    await keepKakaoListSeenV229194(env, { request, room: "r", userKey: "u", householdId: home }, DAY, Date.now(), 0); eq([request.afterReply.length, seenRows(fx).length], [1, 0], `${name}: 답 앞에는 적지 않는다`);
+    for (const keep of [() => keepKakaoListSeenV229194(env, { request, room: "r", userKey: "u", householdId: home }, DAY, Date.now(), 0), () => keepKakaoPickedV229194(env, { request, room: "r", userKey: "u", householdId: home }, DAY, 1, { id: "x" }, Date.now())]) await keep(); eq([request.afterReply.length, seenRows(fx).length], [2, 0], `${name}: 답 앞에는 적지 않는다`);
     mark(request, env); for (const { job } of request.afterReply) await job(); eq(seenRows(fx).length, want, `${name} 뒤에 적은 줄`);
   }
 });
@@ -221,6 +275,10 @@ await stage(async ({ all, web }, fx) => {
   const mine = (item, seq) => [{ row: item, seq }];
   eq([ids([b, c, d], [cut(a, 5)], 2, { items: mine(a, 1) }), ids([c, d], [cut(b, 9), cut(a, 5)], 2, { items: mine(b, 1) }), ids([c, d], [cut(b, 9), cut(a, 5)], 1, { items: mine(b, 1) }), ids([c, d], [cut(a, 9), cut(b, 5)], 2, { items: mine(b, 2) })], [[], [], [], ["c"]], "내가 지운 기록과 섞였을 때");
   eq([ids([b, c, d], [cut(a, 5)], 3, { mine: (item) => item === d }), ids([b, c, { ...d, created_at: new Date(T + 9).toISOString() }], [cut(a, 5)], 3, { mine: (item) => item.id === "d" })], [["c"], []], "번호가 바뀐 뒤 내가 적은 기록");
+  const later = { ...d, created_at: new Date(T + 9).toISOString() }; eq([ids([b, later], [cut(a, 5)], 3), ids([b, later], [cut(a, 5)], 2), ids([b, later], [cut(a, 12)], 3)], [[], ["b"], ["d"]], "바뀐 뒤에 적은 기록은 그 앞 목록에 없다");
+  const back = { ...a, updated_at: new Date(T + 8).toISOString() }; eq([ids([back, b, c], [cut(a, 5)], 1), ids([back, b, c], [cut(a, 5)], 1, { seenAt: 6 }), ids([back, b, c], [cut(a, 5)], 1, { seenAt: 8 }), ids([{ ...back, updated_at: "" }, b, c], [cut(a, 5)], 1, { seenAt: 4 }), ids([b, back, c], [away(a, 5)], 1, { seenAt: 6 })], [[], ["b"], [], [], []], "지웠다 복구한 기록");
+  eq([ids([{ ...a, updated_at: new Date(T + 9).toISOString() }, b, c], [into(a, 5)], 1, { seenAt: 6 }), ids([{ ...a, updated_at: new Date(T + 7).toISOString() }, c, d], [cut(b, 9), cut(a, 5)], 2, { seenAt: 6 })], [[], ["b"]], "옮겨 온 뒤 고친 것은 복구가 아니고, 복구는 일어난 차례에 끼운다");
+  const told = (seq, untold) => ({ items: [{ row: a, seq, ...(untold ? { untold } : {}) }] }); eq([ids([b, c], [cut(a, 5)], 1, told(1, true)), ids([b, c], [cut(a, 5)], 1, told(1, false)), ids([b, c], [cut(a, 5)], 2, told(1, true)), ids([c, d], [cut(b, 9), cut(a, 5)], 1, { items: [{ row: b, seq: 1 }, { row: a, seq: 1, untold: true }] })], [["a"], [], [], []], "지운 답이 이어받은 기록을 알리지 않은 번호");
   eq([ids([b], [], 1), ids([], [cut(a, 5)], 1), ids([b], undefined, 1), kakaoMovedIdsV229194()], [[], ["a"], [], []], "빈 자료");
 }
 finish();

@@ -41,7 +41,8 @@ import {
 } from "./shown-number-v229191.js";
 import { keepKakaoAskedV229193, useKakaoAskedV229193 } from "./asked-number-v229193.js";
 import {
-  kakaoListSeenAtV229194, kakaoMovedIdsV229194, keepKakaoListSeenV229194, readKakaoMovesV229194,
+  kakaoMovedIdsV229194, kakaoSeenAtV229194, keepKakaoListSeenV229194, keepKakaoPickedV229194,
+  readKakaoMovesV229194,
 } from "./moved-number-v229194.js";
 import {
   KAKAO_AUDIT_ACTOR_KIND, clearKakaoEditSessionHintV229126, dailySeqForKakaoRow,
@@ -677,7 +678,7 @@ async function processKakaoEditResultV4(env, ctx, session, result, config) {
     }
     let deleted = null;
     try {
-      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole, onlyUnchanged: true }, row, seq);
+      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: session.householdId, householdName: session.householdName || "", userId: session.userId, role: currentRole, onlyUnchanged: true, untoldV229194: true }, row, seq); // 이 답은 그 번호를 이어받은 기록을 알리지 않는다
     } catch (err) {
       if (err?.kakaoDeleteConflict) return sendKakaoEditReplyV4(env, ctx, session, "기록이 바뀌어 삭제하지 않았어요. ‘선택한 기록 보기’로 다시 확인해 주세요.", { ...session, step: "choose_record_or_edit", updatedAt: Date.now() }, { nlu: "handled" });
       const failed = kakaoEditDeleteFailedReplyV229148(err, row, seq); // 관제 결과는 갈래마다(V148:C-73)
@@ -1054,7 +1055,7 @@ async function resolveKakaoEditTargetRowV4(env, context, target = {}) {
 // V22.9.185 N23: 하루 번호는 지울 때마다 당겨진다. 지우기 전 번호로 센 말인지 판정할 자료(shifted-number-v229185.js) — 그날 목록을 다시 본 때는 대화마다(단톡방은 방, 1:1 은 사람) 기억한다.
 function kakaoDayListScopeV229185({ kakaoUserKey = "", payload = {} } = {}) {
   const room = getKakaoBotGroupKey(payload);
-  return room ? `room:${room}` : `user:${kakaoUserKey}`;
+  return room ? `room:${room}|${kakaoUserKey}` : `user:${kakaoUserKey}`; // V22.9.194: 단톡방에서도 본 사람마다 따로다 — 다른 분이 목록을 봤다고 내가 지운 뒤의 물음이 풀렸다
 }
 function kakaoShiftContextV229185(ctx = {}, { rows = [], date = "", seq = 0 } = {}) {
   const scope = kakaoDayListScopeV229185(ctx), mine = (row) => !!ctx.kakaoUserKey && String(row?.source_user_key || "").trim() === String(ctx.kakaoUserKey);
@@ -1095,10 +1096,10 @@ function kakaoShownFoundV229191(env, ctx, target = {}, rows = [], { skipDay = ""
   const amount = target.amountV229185;
   return kakaoShownMismatchV229191(kakaoShownTalkV229191(env, ctx), { date: target.date, seq: Number(target.seq), rows: safeArray(rows), bare: kakaoBareNumberV229185(target), amount, skipDay, seenAt });
 }
-// V22.9.194(moved-number-v229194.js): 최근 10분에 그날 번호가 바뀌었으면, 이 대화가 그 뒤 목록을 다시 본 때(다른 Worker 가 보인 것까지)를 판정 자료에 더한다. 이 대화가 그 번호를 지금 그 기록으로 보인 적이 있으면 이력을 볼 것이 없다.
+// V22.9.194(moved-number-v229194.js): 최근 10분에 그날 번호가 바뀌었으면, 묻는 사람이 그 뒤 그 번호를 다시 본 때(다른 Worker 가 보인 것까지)를 판정 자료에 더한다. 이 Worker 가 묻는 사람에게 그 번호를 지금 그 기록으로 보인 적이 있으면 이력을 볼 것이 없다.
 async function kakaoMovedShiftV229194(env, ctx, target = {}, shift = {}, moves = [], row = null) {
-  const talk = kakaoShownTalkV229191(env, ctx), seenAt = Math.max(shift.seenAt, await kakaoListSeenAtV229194(env, talk, moves, target.date, target.seq));
-  return { seenAt, movesV229194: kakaoShownKnownV229191(talk, target.date, row, target.seq) ? null : moves };
+  const talk = kakaoShownTalkV229191(env, ctx), seenAt = Math.max(shift.seenAt, await kakaoSeenAtV229194(env, talk, moves, target.date, target.seq, row));
+  return { seenAt, movesV229194: kakaoShownKnownV229191(talk, target.date, row, target.seq, Date.now(), true) ? null : moves };
 }
 function kakaoMovedFoundV229194(shift = {}, items = []) {
   const ids = kakaoMovedIdsV229194({ ...shift, moves: shift.movesV229194, items });
@@ -1725,7 +1726,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     let deleted = null;
     try {
       // Codex 재검토 P1-05: 금액을 적은 삭제는 지우는 순간에도 읽은 값 그대로일 때만 지운다(수정 창의 삭제와 같은 조건부 삭제) — 그사이 고친 기록을 지우고 ‘복구’ 가 옛 금액으로 되돌렸다.
-      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: household.id, householdName: household.name, userId: user.id, role: ctx.role, shift: confirmed ? null : shift, onlyUnchanged: priced }, row, seq);
+      deleted = await deleteKakaoRowWithUndoV4(env, { kakaoUserKey, payload, householdId: household.id, householdName: household.name, userId: user.id, role: ctx.role, shift: confirmed ? null : shift, onlyUnchanged: priced, untoldV229194: !safeArray(rows)[seq] }, row, seq);
     } catch (err) {
       if (err?.kakaoDeleteShifted?.shownV229191) return kakaoShownNumberAskV229191(env, ctx, raw, deleteTarget, rows, err.kakaoDeleteShifted.shownV229191, { erase: true });
       if (err?.kakaoDeleteShifted?.unseenV229191) return kakaoNowNumberAskV229191(env, ctx, raw, deleteTarget, row, { erase: true });
@@ -1855,7 +1856,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const notValue = !!editTarget.rest && isKakaoEditNotValue(editTarget.rest) && !/^구분(?:\s|$)/.test(editTarget.rest);
     const showOnly = notValue && (!complaint || deleteComplaint);
     const undoRead = !editTarget.latest && !editTarget.nowNumberV229185 && editTarget.rest && !showOnly ? readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => undefined) : null;
-    const movesRead = undoRead ? readKakaoMovesV229194(env, household.id) : null; // V22.9.194: 지우기와 같다
+    const movesRead = undoRead ? readKakaoMovesV229194(env, household.id) : null, readAt = Date.now(); // V22.9.194: 지우기와 같다
     const { row, rows, recent, seq, dailyLimit, ambiguousText, failedText, dayCount } = await resolveKakaoEditTargetRowV4(env, ctx, editTarget);
     if (failedText) return kakaoEditRowReplyV229148(env, "read_failed", failedText); // V148:C-78
     if (undoRead && (await undoRead === undefined || await movesRead === undefined)) return kakaoEditRowReplyV229148(env, "read_failed", KAKAO_NUMBER_UNREAD_TEXT_V229185);
@@ -1864,6 +1865,7 @@ async function handleKakaoEditCommandV4(env, ctx) {
     const misnamed = !!row && !!editTarget.namedWord && !editTarget.latest && !notValue && !kakaoEditNamesRowV4(row, editTarget.namedWord);
     const confirmed = !!editTarget.rest && !misnamed && await kakaoConfirmedNumberV229191(env, ctx, editTarget, row, erase);
     if (row && editTarget.rest && !showOnly && editTarget.nowNumberV229185 && !confirmed && !misnamed) return kakaoNowNumberAskV229191(env, ctx, raw, editTarget, row, { erase });
+    if (confirmed && !erase) await keepKakaoPickedV229194(env, kakaoShownTalkV229191(env, ctx), editTarget.date, seq, row, readAt); // V22.9.194: 고른 기록을 이어서 고칠 때 다른 Worker 도 다시 묻지 않는다
     const shift = undoRead && !confirmed ? kakaoShiftContextV229185(ctx, { rows, date: editTarget.date, seq }) : null;
     if (shift) Object.assign(shift, await kakaoMovedShiftV229194(env, ctx, editTarget, shift, await movesRead, row));
     const shifted = shift ? kakaoShiftedByUndoV229185(await undoRead, shift) : null;
