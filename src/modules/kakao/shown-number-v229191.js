@@ -106,10 +106,10 @@ function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, e
 }
 // 이 대화가 마지막으로 그 번호에 보인 것이 바로 그 기록·그 금액인가(10분 안). 번호와 금액만 적은 말(‘02번 9000원 삭제’ — 대화에 남은 앞 판의 단추도 이 꼴이다)은 그럴 때만 바로 지운다. 다른 번호로 보인
 // 기록이 그 번호로 당겨진 것이면 금액이 같아도 묻는다 — 금액이 같은 기록이 둘이면 어느 것을 말했는지 모른다.
-// mine = 묻는 사람에게 보인 것만(V22.9.194 — 번호가 바뀐 뒤 다른 분이 본 목록은 내가 본 것이 아니다).
-function kakaoShownKnownV229191(talk = {}, date = "", row = null, seq = 0, now = Date.now(), mine = false) {
+// mineSince = 묻는 사람에게 그때부터 뒤에 보인 것만(V22.9.194 — 번호가 바뀐 뒤 다른 분이 본 목록은 내가 본 것이 아니고, 그 뒤 다른 Worker 에서 목록을 다시 봤으면 이 기억은 옛 번호다).
+function kakaoShownKnownV229191(talk = {}, date = "", row = null, seq = 0, now = Date.now(), mineSince = null) {
   const entry = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date)?.get(Number(seq));
-  return !!row?.id && kakaoShownFreshV229191(entry, now) && entry.id === String(row.id) && entry.won === Math.round(Number(row.amount) || 0) && (!mine || entry.who === String(talk.userKey || ""));
+  return !!row?.id && kakaoShownFreshV229191(entry, now) && entry.id === String(row.id) && entry.won === Math.round(Number(row.amount) || 0) && (mineSince === null || entry.who === String(talk.userKey || "") && entry.at >= mineSince);
 }
 
 // rows = 지금 그날 목록(번호 순), bare = 날짜 없이 번호만 적은 말인가(‘오늘 삭제 01번’·번호와 금액을 적은 말은 아니다).

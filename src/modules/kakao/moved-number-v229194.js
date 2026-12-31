@@ -35,18 +35,23 @@ async function readKakaoMovesV229194(env, householdId = "") {
   }
 }
 const kakaoMovesOnV229194 = (moves, date = "") => safeArray(moves).filter((move) => move.was === date || move.now === date);
-// 복구: 지운 이력이 있는데 목록에 다시 있는 기록은, 그 기록이 마지막으로 바뀐 때(updated_at — 복구하면 새로 매겨진다)에 들어온 것으로 본다. 그 뒤에 고쳤으면 그때로 늦춰지지만 한 번 더 물을 뿐이다.
-function kakaoRestoredMovesV229194(rows, moves, date) {
-  return rows.flatMap((row) => {
-    const last = safeArray(moves).find((move) => move.id === String(row?.id || ""));
-    return last && !last.now ? [{ id: last.id, at: Math.max(last.at, Date.parse(String(row.updated_at || "")) || 0), was: "", now: date, made: String(row.created_at || "") }] : [];
-  });
+// 복구는 이력에 없다. 지운 기록이 목록에 다시 있으면 마지막으로 바뀐 때(updated_at — 복구하면 새로 매겨진다)에, 지운 뒤의 이력이 또 있으면 그 일이 일어난 때에 돌아온 것으로 보아 끼워 넣는다.
+// 실제 복구보다 늦은 때일 수 있지만 한 번 더 물을 뿐이다. moves·돌려주는 값 모두 나중 일부터다.
+function kakaoWithRestoresV229194(moves, rows) {
+  const next = new Map(), all = [];
+  for (const move of safeArray(moves)) {
+    const later = next.get(move.id), row = later ? null : rows.find((item) => String(item?.id || "") === move.id);
+    if (!move.now && (later || row)) all.push({ id: move.id, at: later ? later.at : Math.max(move.at, Date.parse(String(row.updated_at || "")) || 0), was: "", now: move.was, made: move.made });
+    all.push(move);
+    next.set(move.id, move);
+  }
+  return all;
 }
 
 // 바뀌기 전에 그 번호였던 기록의 id 들(지금 그 번호의 기록과 다른 것만). 빈 목록 = 묻지 않아도 된다. 나중 일부터 하나씩 되돌려 본다 — 그 사이 어느 때의 목록을 봤는지 모르기 때문이다.
 // rows = 지금 그날 목록(번호 순), items = 내가 이 대화에서 지운 기록(복구 목록), seenAt = 묻는 사람이 그날 목록을 마지막으로 본 때, mine(row) = 묻는 사람이 적은 기록인가.
 function kakaoMovedIdsV229194({ rows = [], moves = [], items = [], date = "", seq = 0, seenAt = 0, mine = () => false } = {}) {
-  const current = rows[seq - 1] || null, idOf = (row) => String(row?.id || ""), madeAt = (row) => Date.parse(String(row?.created_at || "")) || 0, later = [...kakaoRestoredMovesV229194(rows, moves, date), ...kakaoMovesOnV229194(moves, date)].filter((move) => move.at > seenAt).sort((a, b) => b.at - a.at);
+  const current = rows[seq - 1] || null, idOf = (row) => String(row?.id || ""), madeAt = (row) => Date.parse(String(row?.created_at || "")) || 0, later = kakaoMovesOnV229194(kakaoWithRestoresV229194(moves, rows), date).filter((move) => move.at > seenAt).sort((a, b) => b.at - a.at);
   const cutOf = (id) => safeArray(items).find((item) => idOf(item?.row) === id);
   // 기록마다 가장 먼저 일어난 일: 그 앞에도 그날 목록에 있었고 지금도 있으면(지웠다 복구·옮겼다 되돌림) 번호가 그대로다.
   const first = new Map(later.map((move) => [move.id, move])), same = ({ id }) => (first.get(id).was === date) === rows.some((row) => idOf(row) === id);

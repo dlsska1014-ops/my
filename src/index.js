@@ -68736,10 +68736,10 @@ function useKakaoAskedNumberV229191(talk = {}, date = "", seq = 0, row = null, e
 }
 // 이 대화가 마지막으로 그 번호에 보인 것이 바로 그 기록·그 금액인가(10분 안). 번호와 금액만 적은 말(‘02번 9000원 삭제’ — 대화에 남은 앞 판의 단추도 이 꼴이다)은 그럴 때만 바로 지운다. 다른 번호로 보인
 // 기록이 그 번호로 당겨진 것이면 금액이 같아도 묻는다 — 금액이 같은 기록이 둘이면 어느 것을 말했는지 모른다.
-// mine = 묻는 사람에게 보인 것만(V22.9.194 — 번호가 바뀐 뒤 다른 분이 본 목록은 내가 본 것이 아니다).
-function kakaoShownKnownV229191(talk = {}, date = "", row = null, seq = 0, now = Date.now(), mine = false) {
+// mineSince = 묻는 사람에게 그때부터 뒤에 보인 것만(V22.9.194 — 번호가 바뀐 뒤 다른 분이 본 목록은 내가 본 것이 아니고, 그 뒤 다른 Worker 에서 목록을 다시 봤으면 이 기억은 옛 번호다).
+function kakaoShownKnownV229191(talk = {}, date = "", row = null, seq = 0, now = Date.now(), mineSince = null) {
   const entry = KAKAO_SHOWN_V229191.get(kakaoShownKeyV229191(talk))?.days.get(date)?.get(Number(seq));
-  return !!row?.id && kakaoShownFreshV229191(entry, now) && entry.id === String(row.id) && entry.won === Math.round(Number(row.amount) || 0) && (!mine || entry.who === String(talk.userKey || ""));
+  return !!row?.id && kakaoShownFreshV229191(entry, now) && entry.id === String(row.id) && entry.won === Math.round(Number(row.amount) || 0) && (mineSince === null || entry.who === String(talk.userKey || "") && entry.at >= mineSince);
 }
 
 // rows = 지금 그날 목록(번호 순), bare = 날짜 없이 번호만 적은 말인가(‘오늘 삭제 01번’·번호와 금액을 적은 말은 아니다).
@@ -68851,18 +68851,23 @@ async function readKakaoMovesV229194(env, householdId = "") {
   }
 }
 const kakaoMovesOnV229194 = (moves, date = "") => safeArray(moves).filter((move) => move.was === date || move.now === date);
-// 복구: 지운 이력이 있는데 목록에 다시 있는 기록은, 그 기록이 마지막으로 바뀐 때(updated_at — 복구하면 새로 매겨진다)에 들어온 것으로 본다. 그 뒤에 고쳤으면 그때로 늦춰지지만 한 번 더 물을 뿐이다.
-function kakaoRestoredMovesV229194(rows, moves, date) {
-  return rows.flatMap((row) => {
-    const last = safeArray(moves).find((move) => move.id === String(row?.id || ""));
-    return last && !last.now ? [{ id: last.id, at: Math.max(last.at, Date.parse(String(row.updated_at || "")) || 0), was: "", now: date, made: String(row.created_at || "") }] : [];
-  });
+// 복구는 이력에 없다. 지운 기록이 목록에 다시 있으면 마지막으로 바뀐 때(updated_at — 복구하면 새로 매겨진다)에, 지운 뒤의 이력이 또 있으면 그 일이 일어난 때에 돌아온 것으로 보아 끼워 넣는다.
+// 실제 복구보다 늦은 때일 수 있지만 한 번 더 물을 뿐이다. moves·돌려주는 값 모두 나중 일부터다.
+function kakaoWithRestoresV229194(moves, rows) {
+  const next = new Map(), all = [];
+  for (const move of safeArray(moves)) {
+    const later = next.get(move.id), row = later ? null : rows.find((item) => String(item?.id || "") === move.id);
+    if (!move.now && (later || row)) all.push({ id: move.id, at: later ? later.at : Math.max(move.at, Date.parse(String(row.updated_at || "")) || 0), was: "", now: move.was, made: move.made });
+    all.push(move);
+    next.set(move.id, move);
+  }
+  return all;
 }
 
 // 바뀌기 전에 그 번호였던 기록의 id 들(지금 그 번호의 기록과 다른 것만). 빈 목록 = 묻지 않아도 된다. 나중 일부터 하나씩 되돌려 본다 — 그 사이 어느 때의 목록을 봤는지 모르기 때문이다.
 // rows = 지금 그날 목록(번호 순), items = 내가 이 대화에서 지운 기록(복구 목록), seenAt = 묻는 사람이 그날 목록을 마지막으로 본 때, mine(row) = 묻는 사람이 적은 기록인가.
 function kakaoMovedIdsV229194({ rows = [], moves = [], items = [], date = "", seq = 0, seenAt = 0, mine = () => false } = {}) {
-  const current = rows[seq - 1] || null, idOf = (row) => String(row?.id || ""), madeAt = (row) => Date.parse(String(row?.created_at || "")) || 0, later = [...kakaoRestoredMovesV229194(rows, moves, date), ...kakaoMovesOnV229194(moves, date)].filter((move) => move.at > seenAt).sort((a, b) => b.at - a.at);
+  const current = rows[seq - 1] || null, idOf = (row) => String(row?.id || ""), madeAt = (row) => Date.parse(String(row?.created_at || "")) || 0, later = kakaoMovesOnV229194(kakaoWithRestoresV229194(moves, rows), date).filter((move) => move.at > seenAt).sort((a, b) => b.at - a.at);
   const cutOf = (id) => safeArray(items).find((item) => idOf(item?.row) === id);
   // 기록마다 가장 먼저 일어난 일: 그 앞에도 그날 목록에 있었고 지금도 있으면(지웠다 복구·옮겼다 되돌림) 번호가 그대로다.
   const first = new Map(later.map((move) => [move.id, move])), same = ({ id }) => (first.get(id).was === date) === rows.some((row) => idOf(row) === id);
@@ -72050,10 +72055,10 @@ function kakaoShownFoundV229191(env, ctx, target = {}, rows = [], { skipDay = ""
   const amount = target.amountV229185;
   return kakaoShownMismatchV229191(kakaoShownTalkV229191(env, ctx), { date: target.date, seq: Number(target.seq), rows: safeArray(rows), bare: kakaoBareNumberV229185(target), amount, skipDay, seenAt });
 }
-// V22.9.194(moved-number-v229194.js): 최근 10분에 그날 번호가 바뀌었으면, 묻는 사람이 그 뒤 그 번호를 다시 본 때(다른 Worker 가 보인 것까지)를 판정 자료에 더한다. 이 Worker 가 묻는 사람에게 그 번호를 지금 그 기록으로 보인 적이 있으면 이력을 볼 것이 없다.
+// V22.9.194(moved-number-v229194.js): 최근 10분에 그날 번호가 바뀌었으면, 묻는 사람이 그 뒤 그 번호를 다시 본 때(다른 Worker 가 보인 것까지)를 판정 자료에 더한다. 그 뒤에 이 Worker 가 묻는 사람에게 그 번호를 지금 그 기록으로 보였으면 이력을 볼 것이 없다.
 async function kakaoMovedShiftV229194(env, ctx, target = {}, shift = {}, moves = [], row = null) {
   const talk = kakaoShownTalkV229191(env, ctx), seenAt = Math.max(shift.seenAt, await kakaoSeenAtV229194(env, talk, moves, target.date, target.seq, row));
-  return { seenAt, movesV229194: kakaoShownKnownV229191(talk, target.date, row, target.seq, Date.now(), true) ? null : moves };
+  return { seenAt, movesV229194: kakaoShownKnownV229191(talk, target.date, row, target.seq, Date.now(), seenAt) ? null : moves };
 }
 function kakaoMovedFoundV229194(shift = {}, items = []) {
   const ids = kakaoMovedIdsV229194({ ...shift, moves: shift.movesV229194, items });
@@ -72659,8 +72664,10 @@ async function handleKakaoEditCommandV4(env, ctx) {
     if (!row && shift) {
       const items = await readKakaoEditUndoItemsV4(env, kakaoUserKey, payload).catch(() => []), shifted = kakaoShiftedByUndoV229185(items, shift);
       if (shifted) return kakaoShiftedNumberReplyV229185(env, ctx, raw, deleteTarget, shifted, { erase: true });
-      const shown = await kakaoShownNumberAskV229191(env, ctx, raw, deleteTarget, rows, kakaoShownFoundV229191(env, ctx, deleteTarget, rows, shift) || kakaoMovedFoundV229194(shift, items), { erase: true });
-      if (shown) return shown;
+      for (const found of [kakaoShownFoundV229191(env, ctx, deleteTarget, rows, shift), kakaoMovedFoundV229194(shift, items)]) {
+        const shown = await kakaoShownNumberAskV229191(env, ctx, raw, deleteTarget, rows, found, { erase: true });
+        if (shown) return shown;
+      }
     }
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(deleteTarget, dailyLimit, { dayCount }));
     // V22.9.185 Codex ④: 번호와 금액을 적은 삭제(번호 물음의 단추)는 지금 그 번호의 금액이 같을 때만 지운다 — 이미 지운 뒤 다시 눌러도 다음 기록은 그대로다.
@@ -72828,12 +72835,15 @@ async function handleKakaoEditCommandV4(env, ctx) {
     // V22.9.191: 값까지 적은 번호 고치기만 본다(값 없는 말은 그 기록을 보여 주고 묻는다). 다른 날 기록의 수정 창이 열려 있으면 그 창을 아는 V22.9.185 N32 의 물음이 먼저다.
     // ‘어제기록’ 을 본 뒤의 ‘수정 01번 날짜 어제’ 는 어제의 번호가 아니다(어제 기록을 어제로 옮길 까닭이 없다) — 어제는 빼고 본다.
     const toDay = /^(?:날짜|일자|날자)\s*(.+)$/.exec(String(editTarget.rest || ""))?.[1];
-    const shownFound = shift ? kakaoShownFoundV229191(env, ctx, editTarget, rows, { skipDay: toDay && resolveKakaoEditDateV4(toDay), seenAt: shift.seenAt }) || kakaoMovedFoundV229194(shift, await undoRead) : null;
+    const shownFound = shift ? kakaoShownFoundV229191(env, ctx, editTarget, rows, { skipDay: toDay && resolveKakaoEditDateV4(toDay), seenAt: shift.seenAt }) : null;
     if (shownFound) {
       const window = shownFound.day ? await getKakaoEditSessionV4(env, kakaoUserKey, payload).catch(() => null) : null;
       const shownAsk = window && !isSessionExpired(window) && kakaoEditDayPrefixV4(window.entryDate) && String(window.householdId || "") === String(household.id) ? null : await kakaoShownNumberAskV229191(env, ctx, raw, editTarget, rows, shownFound, { erase });
       if (shownAsk) return shownAsk;
     }
+    // V22.9.194: 위에서 물을 것이 없었으면(다른 날의 번호로 보았는데 이어받은 기록이 없는 때 포함) 이력으로 한 번 더 본다.
+    const movedAsk = shift ? await kakaoShownNumberAskV229191(env, ctx, raw, editTarget, rows, kakaoMovedFoundV229194(shift, await undoRead), { erase }) : null;
+    if (movedAsk) return movedAsk;
     if (!row) return ambiguousText ? kakaoEditRowReplyV229148(env, "handled", ambiguousText) : kakaoText(kakaoEditRowNotFoundTextV4(editTarget, dailyLimit, { dayCount }));
     const bareNumber = !confirmed && kakaoBareNumberV229185(editTarget); // V22.9.185 N32
     // V22.9.93 Q-32: ‘방금 분류 이상해’ 는 그 칸을 다시 묻고, ‘아까 거 내용 뭐였지’ 는 기록을 보여 준다. 둘 다 값이 아니라 기록을 바꾸지 않는다.

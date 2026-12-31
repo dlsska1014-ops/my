@@ -36,7 +36,7 @@ const place = (fx) => {
   const cold = talk(true);
   return { names, cold, warm: talk(false), web, all: async (who, list, send = cold) => { let last; for (const text of list) last = await send(who, text); return last; } };
 };
-const stage = (work) => withClock(DAY, () => fixture((fx) => quietly(async () => { resetIsolate(); openSkill(fx); try { await work(place(fx), fx); } finally { resetIsolate(); } }), { auditDeletes: true, auditUpdates: true }));
+const stage = (work) => withClock(DAY, () => fixture((fx) => quietly(async () => { resetIsolate(); openSkill(fx); try { await work(place(fx), fx); } catch (error) { check(() => { throw error; }, "장면이 끝까지 돌지 못함"); } finally { resetIsolate(); } }), { auditDeletes: true, auditUpdates: true }));
 const THREE = ["생수 910원", "커피 4500원", "택시 9000원"], KEPT = ["커피 4500", "택시 9000"];
 const slow = async (fx, work) => { const kept = fx.env.KAKAO_RESPONSE_BUDGET_MS; fx.env.KAKAO_RESPONSE_BUDGET_MS = "200"; try { return await work({ hook: async (request) => { if (request.method === "GET" && /transaction_date=eq/.test(decodeURIComponent(request.url.search))) await new Promise((done) => setTimeout(done, 450)); return null; } }); } finally { fx.env.KAKAO_RESPONSE_BUDGET_MS = kept; } };
 const onMoves = (answer) => (request) => (request.method === "GET" && request.url.pathname.endsWith("/accountbook_transaction_audit") && String(request.url.searchParams.get("select")).includes("made:") ? answer() : null);
@@ -155,6 +155,17 @@ for (const way of ["a 1:1", "a"]) {
   await stage(async ({ cold, all }) => {
     await all(way, [...THREE, "삭제 03번"]); const again = await cold(way, "삭제 03번", { wait: 30_000 }); eq([again.text.includes("03번"), again.text.includes("바뀌기 전")], [true, false], `${way} 끝 번호를 지운 뒤 같은 번호는 없다고 답한다`);
   });
+  // 지난 날 기록을 창에서 지워 다른 날의 번호로 보이는 때에도, 오늘 번호가 바뀌었으면 묻는다.
+  for (const text of ["삭제 01번", "수정 01번 금액 7000"]) await stage(async ({ warm, cold, web, all, names }) => {
+    await all(way, ["어제 국수 7000원", ...THREE]); await web("생수"); await cold(way, "어제 수정 01번"); await warm(way, "삭제");
+    eq([lines(await warm(way, text, { wait: 30_000 })).slice(0, 3), names()], [[MOVED(text.startsWith("삭제")), "지금 01번: 커피 · 4,500원", "바뀌기 전 01번 기록은 지금 오늘 목록에 없어요."], KEPT], `${way} 지난 날을 창에서 지운 뒤 오늘의 ‘${text}’`);
+  });
+  // 이 Worker 가 기억하는 번호가 지금과 같아도, 그 뒤 다른 Worker 에서 목록을 다시 봤으면 그 목록의 번호다(지운 사이에 보고 복구했다).
+  for (const text of ["삭제 02번", "수정 02번 금액 5000"]) await stage(async ({ cold, warm, all, names }) => {
+    await all(way, [...THREE, "오늘기록"]); const map = globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229191, kept = new Map(map);
+    await all(way, ["삭제 01번", "오늘기록", "복구"]); resetIsolate(); for (const [key, value] of kept) globalThis.__AB_KAKAO_SHOWN_NUMBERS_V229191.set(key, value);
+    eq([lines(await warm(way, text)).slice(0, 3), names().length], [[MOVED(text.startsWith("삭제")), "지금 02번: 커피 · 4,500원", "바뀌기 전 02번: 택시 · 9,000원 (지금 03번)"], 3], `${way} 옛 기억이 지금 번호와 같은 Worker 로 간 ‘${text}’`);
+  });
   // 기록의 다른 칸을 고친 것은 번호와 상관없다.
   await stage(async ({ cold, all, names }) => {
     await all(way, [...THREE, "수정 01번 금액 1000", "수정 02번 분류 외식"]); eq([head(await cold(way, "삭제 02번")), names()], [GONE("02"), ["생수 1000", "택시 9000"]], `${way} 금액·분류를 고친 뒤`);
@@ -218,6 +229,10 @@ await stage(async ({ cold, all, names }) => {
   eq([lines(await cold("b", "삭제 01번")).slice(0, 3), names().length], [[MOVED(), "지금 01번: 생수 · 910원", "바뀌기 전 01번: 커피 · 4,500원 (지금 02번)"], 3], "지운 사이에 목록을 본 분이 복구 뒤에 보낸 번호");
   eq([head(await cold("a", "삭제 02번")), names()], [GONE("02"), ["생수 910", "택시 9000"]], "지우기 앞에 본 번호는 복구 뒤에 그대로다");
 });
+await stage(async ({ cold, all, names }) => {
+  await all("a", THREE); await cold("a", "삭제 01번"); await cold("b", "오늘기록"); await all("a", ["복구", "수정 01번 날짜 어제", "어제 수정 01번 날짜 오늘"]);
+  eq([lines(await cold("b", "삭제 01번")).slice(0, 3), names().length], [[MOVED(), "지금 01번: 생수 · 910원", "바뀌기 전 01번: 커피 · 4,500원 (지금 02번)"], 3], "복구한 뒤 옮겼다 되돌렸어도 지운 사이에 본 번호는 밀렸다");
+});
 await stage(async ({ cold, web, all, names }) => {
   await all("a", THREE); await web("생수"); await cold("b", "빵 3000원");
   eq([lines(await cold("a", "삭제 03번")).slice(0, 3), names().length], [[MOVED(), "지금 03번: 빵 · 3,000원", "바뀌기 전 03번: 택시 · 9,000원 (지금 02번)"], 3], "번호가 바뀐 뒤 다른 분이 적은 기록이 그 번호이면 묻는다");
@@ -277,7 +292,9 @@ await stage(async ({ all, web }, fx) => {
   eq([ids([b, c, d], [cut(a, 5)], 3, { mine: (item) => item === d }), ids([b, c, { ...d, created_at: new Date(T + 9).toISOString() }], [cut(a, 5)], 3, { mine: (item) => item.id === "d" })], [["c"], []], "번호가 바뀐 뒤 내가 적은 기록");
   const later = { ...d, created_at: new Date(T + 9).toISOString() }; eq([ids([b, later], [cut(a, 5)], 3), ids([b, later], [cut(a, 5)], 2), ids([b, later], [cut(a, 12)], 3)], [[], ["b"], ["d"]], "바뀐 뒤에 적은 기록은 그 앞 목록에 없다");
   const back = { ...a, updated_at: new Date(T + 8).toISOString() }; eq([ids([back, b, c], [cut(a, 5)], 1), ids([back, b, c], [cut(a, 5)], 1, { seenAt: 6 }), ids([back, b, c], [cut(a, 5)], 1, { seenAt: 8 }), ids([{ ...back, updated_at: "" }, b, c], [cut(a, 5)], 1, { seenAt: 4 }), ids([b, back, c], [away(a, 5)], 1, { seenAt: 6 })], [[], ["b"], [], [], []], "지웠다 복구한 기록");
+  eq([ids([a, b, c], [into(a, 9), away(a, 8), cut(a, 5)], 1, { seenAt: 6 }), ids([a, b, c], [into(a, 9), away(a, 8), cut(a, 5)], 1), ids([b, c], [away(a, 8), cut(a, 5)], 1, { seenAt: 6 })], [["b"], [], []], "복구한 뒤 또 옮긴 기록");
   eq([ids([{ ...a, updated_at: new Date(T + 9).toISOString() }, b, c], [into(a, 5)], 1, { seenAt: 6 }), ids([{ ...a, updated_at: new Date(T + 7).toISOString() }, c, d], [cut(b, 9), cut(a, 5)], 2, { seenAt: 6 })], [[], ["b"]], "옮겨 온 뒤 고친 것은 복구가 아니고, 복구는 일어난 차례에 끼운다");
+  eq(ids([{ ...a, updated_at: new Date(T + 12).toISOString() }, c, d], [cut(b, 9), cut(a, 5)], 2, { seenAt: 6 }), ["d"], "나중에 복구한 것을 먼저 되돌린다");
   const told = (seq, untold) => ({ items: [{ row: a, seq, ...(untold ? { untold } : {}) }] }); eq([ids([b, c], [cut(a, 5)], 1, told(1, true)), ids([b, c], [cut(a, 5)], 1, told(1, false)), ids([b, c], [cut(a, 5)], 2, told(1, true)), ids([c, d], [cut(b, 9), cut(a, 5)], 1, { items: [{ row: b, seq: 1 }, { row: a, seq: 1, untold: true }] })], [["a"], [], [], []], "지운 답이 이어받은 기록을 알리지 않은 번호");
   eq([ids([b], [], 1), ids([], [cut(a, 5)], 1), ids([b], undefined, 1), kakaoMovedIdsV229194()], [[], ["a"], [], []], "빈 자료");
 }
