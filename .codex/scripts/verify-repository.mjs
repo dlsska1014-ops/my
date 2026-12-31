@@ -12,7 +12,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_193.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_194.sha256",
 );
 const validationScripts = [
   ["V22.9.194 하루 번호가 바뀐 것을 안다(날짜를 옮기거나 다른 분·웹이 지워 번호가 당겨진 뒤 앞서 본 번호로 지우거나 고치는 말은 다른 Worker 로 가도 바꾸지 않고 묻음, 최근 10분의 이력을 내용·금액 없이 한 번 읽음, 목록을 다시 봤거나 결국 그대로인 번호는 묻지 않음, 읽지 못하면 바꾸지 않음, 평소 기록의 DB 호출은 그대로)", "validation/validate-v229194-moved-number.mjs"],
@@ -594,7 +594,8 @@ function run(command, args, label) {
 // V22.9.191: 번호와 명세서 고침의 검사 하나(validate-v229191-record-match)와 추적표 V191 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 6개를 고쳤다. 하한 = 하네스 두 모드 206,449 / 206,441 중 작은 값.
 // V22.9.192: 공개 화면과 신호의 검사 하나(validate-v229192-room-door)와 추적표 V192 항목이 더해지고, 바뀐 화면에 맞춰 옛 검사 7개를 고쳤다. 하한 = 하네스 두 모드 206,924 / 206,916 중 작은 값.
 // V22.9.193: 카카오톡 대화 검사 하나(validate-v229193-asked-number)와 추적표 V193 항목이 더해지고, 새 줄에 맞춰 옛 검사 1개를 고쳤다. 하한 = 하네스 두 모드 207,238 / 207,230 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 207230;
+// V22.9.194: 카카오톡 대화 검사 하나(validate-v229194-moved-number)와 추적표 V194 항목이 더해지고, 새 줄에 맞춰 옛 검사 3개를 고쳤다. 하한 = 하네스 두 모드 207,701 / 207,693 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 207693;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);
