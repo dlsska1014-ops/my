@@ -12,9 +12,10 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "..", "..");
 const checksumManifest = resolve(
   repositoryRoot,
-  "BUNDLE_FILE_CHECKSUMS_V22_9_193.sha256",
+  "BUNDLE_FILE_CHECKSUMS_V22_9_194.sha256",
 );
 const validationScripts = [
+  ["V22.9.194 하루 번호가 바뀐 것을 안다(날짜를 옮기거나 다른 분·웹이 지워 번호가 당겨진 뒤 앞서 본 번호로 지우거나 고치는 말은 다른 Worker 로 가도 바꾸지 않고 묻음, 최근 10분의 이력을 내용·금액 없이 한 번 읽음, 목록을 다시 봤거나 결국 그대로인 번호는 묻지 않음, 읽지 못하면 바꾸지 않음, 평소 기록의 DB 호출은 그대로)", "validation/validate-v229194-moved-number.mjs"],
   ["V22.9.193 물은 기록을 다음 요청도 안다(어느 기록인지 물은 답이 알려 준 ‘지금 삭제 01번’ 이 다른 Worker 로 가도 한 번에 끝남, 물은 기록의 id·날짜·번호·고친 시각만 설정 표에 답 뒤로 적음, 물은 뒤 고쳤거나 복구한 기록은 다시 물음, 이름이 다른 말은 고칠 말을 한 번에 알려 줌, 번호가 바뀌었거나 10분이 지났거나 다른 분의 물음이면 다시 물음, 평소 말의 DB 호출은 그대로)", "validation/validate-v229193-asked-number.mjs"],
   ["V22.9.192 단톡방으로 가는 문(휴대폰 폭의 첫 화면·/demo 단추와 맨 아래 띠 — 넓은 폭은 앞 판 차례, /kakao-guide 의 넣는 두 가지 길, 초대 단추를 누른 수를 자리별로 하루 한 줄에 — id·IP 없음·봇·관리자·다른 출처 제외, 웹 정산·총무 정산의 공유 문구 끝 한 줄, 쿠키 안내)", "validation/validate-v229192-room-door.mjs"],
   ["V22.9.191 딴 기록 지우기·명세서 가져오기(본 번호와 지금 번호의 기록이 다르면 바꾸지 않고 물음 — 날짜 옮기기·다른 분의 삭제·다른 날 목록·수정 창, 물은 답에 보인 그 기록일 때만 ‘지금 …’ 을 함 — 번호가 또 바뀜·가계부 전환·자정·다른 사람·늦은 답, 명세서의 할인·세금·외화 금액 칸과 취소 칸, 앞 판이 맞게 읽던 표는 그대로)", "validation/validate-v229191-record-match.mjs"],
@@ -593,7 +594,8 @@ function run(command, args, label) {
 // V22.9.191: 번호와 명세서 고침의 검사 하나(validate-v229191-record-match)와 추적표 V191 항목이 더해지고, 바뀐 답에 맞춰 옛 검사 6개를 고쳤다. 하한 = 하네스 두 모드 206,449 / 206,441 중 작은 값.
 // V22.9.192: 공개 화면과 신호의 검사 하나(validate-v229192-room-door)와 추적표 V192 항목이 더해지고, 바뀐 화면에 맞춰 옛 검사 7개를 고쳤다. 하한 = 하네스 두 모드 206,924 / 206,916 중 작은 값.
 // V22.9.193: 카카오톡 대화 검사 하나(validate-v229193-asked-number)와 추적표 V193 항목이 더해지고, 새 줄에 맞춰 옛 검사 1개를 고쳤다. 하한 = 하네스 두 모드 207,238 / 207,230 중 작은 값.
-const EXPECTED_MINIMUM_CHECKS = 207230;
+// V22.9.194: 카카오톡 대화 검사 하나(validate-v229194-moved-number)와 추적표 V194 항목이 더해지고, 새 줄에 맞춰 옛 검사 3개를 고쳤다. 하한 = 하네스 두 모드 207,701 / 207,693 중 작은 값.
+const EXPECTED_MINIMUM_CHECKS = 207693;
 
 function runValidation(script, label) {
   console.log(`\n[실행] ${label}`);

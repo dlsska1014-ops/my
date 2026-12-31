@@ -1,12 +1,13 @@
 {
   "name": "kakao-accountbook",
-  "version": "22.9.193",
+  "version": "22.9.194",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22 <23"
   },
   "scripts": {
+    "validate:v229194-moved-number": "node validation/validate-v229194-moved-number.mjs",
     "validate:v229193-asked-number": "node validation/validate-v229193-asked-number.mjs",
     "validate:v229192-room-door": "node validation/validate-v229192-room-door.mjs",
     "validate:v229191-record-match": "node validation/validate-v229191-record-match.mjs",
